@@ -110,31 +110,63 @@ const usage: MonthlyUsage = {
 };
 
 describe("Token usage dashboard section", () => {
-  it("separates platform monthly breakdowns with partial counters and without Today or Daily charts", () => {
+  it("groups rolling usage across models or machines and sorts numeric totals", () => {
+    const rows = [
+      ...usage.rows,
+      { ...usage.rows[0]!, actor_id: "machine-b", unit_count: 10, input_tokens: 200 },
+    ];
     render(
       <UsageSection
         usage={usage}
-        timezone="Asia/Shanghai"
-        month="2026-11"
+        range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
+        rangeWindow="7d"
+        timezone="UTC"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
+        onWindowChange={() => undefined}
+      />,
+    );
+    const breakdown = within(screen.getByRole("group", { name: "Rolling breakdown summary" }));
+    const table = () =>
+      within(breakdown.getByRole("table", { name: /Usage breakdown for Codex/u }));
+    fireEvent.click(screen.getByRole("button", { name: "By machine" }));
+    const machine = table().getByRole("row", { name: /machine-b/u });
+    expect(within(machine).getByText("13")).toBeTruthy();
+    expect(within(machine).getByText("200")).toBeTruthy();
+    expect(within(machine).getAllByLabelText("2 of 13 requests metered")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "By model" }));
+    const model = table().getByRole("row", { name: /gpt-5 12/u });
+    expect(within(model).getByText("300")).toBeTruthy();
+    const requests = table().getByRole("button", { name: "Requests" });
+    fireEvent.click(requests);
+    expect(table().getAllByRole("row")[1]).toBe(model);
+    fireEvent.click(requests);
+    expect(table().getAllByRole("row")[2]).toBe(model);
+  });
+
+  it("separates platform rolling breakdowns with partial counters and without Today or Daily charts", () => {
+    render(
+      <UsageSection
+        usage={usage}
+        range={{ ...buildPopulatedRange("UTC", "24h"), rows: usage.rows }}
+        timezone="Asia/Shanghai"
+        onTimezoneChange={() => undefined}
       />,
     );
 
     expect(screen.getByText("Token usage")).toBeTruthy();
     expect(screen.getByLabelText<HTMLSelectElement>("Timezone").value).toBe("Asia/Shanghai");
-    expect(screen.getByLabelText<HTMLInputElement>("Month").value).toBe("2026-11");
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
+    expect(screen.queryByLabelText("Month")).toBeNull();
+    expect(screen.getByText("Rolling breakdown · 24h")).toBeTruthy();
 
     // Today and duplicate Daily requests charts are intentionally absent from /usage.
     expect(screen.queryByText(/^Today · /u)).toBeNull();
     expect(screen.queryByText("Daily requests")).toBeNull();
 
     const codexTable = screen.getByLabelText(
-      "Monthly detail for Codex · debitmetre-audit-v1 · request",
+      "Usage breakdown for Codex · debitmetre-audit-v1 · request",
     );
     const openCodeTable = screen.getByLabelText(
-      "Monthly detail for OpenCode Go · orihsus-audit-v1 · request",
+      "Usage breakdown for OpenCode Go · orihsus-audit-v1 · request",
     );
     expect(codexTable).toBeTruthy();
     expect(openCodeTable).toBeTruthy();
@@ -209,11 +241,10 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
+        range={{ ...buildPopulatedRange("UTC", "24h"), rows: optionalUsage.rows }}
         usage={optionalUsage}
         timezone="Asia/Shanghai"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
       />,
     );
 
@@ -223,7 +254,7 @@ describe("Token usage dashboard section", () => {
     expect(screen.getAllByText("1/3").length).toBeGreaterThan(0);
   });
 
-  it("formats large token totals compactly by default and switches to exact numbers across rolling and monthly", () => {
+  it("formats large token totals compactly by default and switches to exact numbers across charts and breakdown", () => {
     const bigUsage: MonthlyUsage = {
       ...usage,
       rows: [
@@ -241,17 +272,15 @@ describe("Token usage dashboard section", () => {
     render(
       <UsageSection
         usage={bigUsage}
-        range={rolling}
+        range={{ ...rolling, rows: bigUsage.rows }}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={() => undefined}
       />,
     );
 
-    const breakdownSummary = screen.getByRole("group", { name: "Monthly breakdown summary" });
+    const breakdownSummary = screen.getByRole("group", { name: "Rolling breakdown summary" });
     expect(within(breakdownSummary).getAllByText("11.3B").length).toBeGreaterThan(0);
     expect(within(breakdownSummary).getAllByText("20.8M").length).toBeGreaterThan(0);
     expect(within(breakdownSummary).getAllByText("87.5K").length).toBeGreaterThan(0);
@@ -262,30 +291,21 @@ describe("Token usage dashboard section", () => {
     expect(within(breakdownSummary).getAllByText("87,467").length).toBeGreaterThan(0);
   });
 
-  it("reports timezone and month changes to the dashboard", () => {
+  it("reports timezone changes to the dashboard", () => {
     const onTimezoneChange = vi.fn();
-    const onMonthChange = vi.fn();
 
     render(
-      <UsageSection
-        usage={usage}
-        timezone="Asia/Shanghai"
-        month="2026-11"
-        onTimezoneChange={onTimezoneChange}
-        onMonthChange={onMonthChange}
-      />,
+      <UsageSection usage={usage} timezone="Asia/Shanghai" onTimezoneChange={onTimezoneChange} />,
     );
 
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "UTC" } });
     expect(onTimezoneChange).toHaveBeenCalledWith("UTC");
-
-    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
-    expect(onMonthChange).toHaveBeenCalledWith("2026-10");
   });
 
-  it("shows an explicit empty state for a historical month without inventing token totals", () => {
+  it("shows an explicit empty state for an empty rolling window without inventing token totals", () => {
     render(
       <UsageSection
+        range={{ ...buildPopulatedRange("UTC", "30d"), rows: [], series: [] }}
         usage={{
           ...usage,
           timezone: "UTC",
@@ -296,14 +316,12 @@ describe("Token usage dashboard section", () => {
           source_freshness: [],
         }}
         timezone="UTC"
-        month="2026-10"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
       />,
     );
 
-    expect(screen.getByText("Monthly breakdown · October 2026")).toBeTruthy();
-    expect(screen.getByText("No token usage for this month")).toBeTruthy();
+    expect(screen.getByText("Rolling breakdown · 30d")).toBeTruthy();
+    expect(screen.getByText("No token usage for this range")).toBeTruthy();
     expect(screen.queryByText(/^0$/u)).toBeNull();
   });
 
@@ -326,9 +344,7 @@ describe("Token usage dashboard section", () => {
         }}
         rangeWindow="24h"
         timezone="Asia/Kolkata"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={() => undefined}
       />,
     );
@@ -339,25 +355,21 @@ describe("Token usage dashboard section", () => {
     expect(screen.getByText(/Asia\/Kolkata has a non-whole-hour/u)).toBeTruthy();
   });
 
-  it("keeps monthly breakdown visible when rolling usage fails", () => {
+  it("hides the breakdown when rolling usage fails", () => {
     render(
       <UsageSection
         usage={usage}
         range={null}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
-        month="2026-11"
-        rangeError="Rolling usage could not be loaded. Monthly breakdown remains available."
+        rangeError="Rolling usage could not be loaded."
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={() => undefined}
       />,
     );
 
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
-    expect(
-      screen.getByText("Rolling usage could not be loaded. Monthly breakdown remains available."),
-    ).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText("Rolling usage could not be loaded.")).toBeTruthy();
     expect(screen.queryByText("Usage could not be loaded")).toBeNull();
   });
 
@@ -371,15 +383,15 @@ describe("Token usage dashboard section", () => {
       />,
     );
 
-    const link = screen.getByRole("link", { name: /Open usage/u });
-    expect(link.getAttribute("href")).toBe("/usage?tz=UTC&month=2026-11");
+    const link = screen.getByRole("link", { name: /Open rolling usage/u });
+    expect(link.getAttribute("href")).toBe("/usage?tz=UTC&range=24h");
     fireEvent.click(link);
     expect(onOpenUsage).toHaveBeenCalled();
     expect(screen.getByText(/This month · November 2026/u)).toBeTruthy();
     expect(screen.getByText(/Today 2026-11-27/u)).toBeTruthy();
   });
 
-  it("shows rolling requests, token and cache trends alongside monthly breakdown", () => {
+  it("shows rolling requests, token and cache trends alongside rolling breakdown", () => {
     const onWindowChange = vi.fn();
     const rolling = buildPopulatedRange("Asia/Shanghai", "24h");
 
@@ -389,9 +401,7 @@ describe("Token usage dashboard section", () => {
         range={rolling}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={onWindowChange}
       />,
     );
@@ -431,8 +441,8 @@ describe("Token usage dashboard section", () => {
     });
     expect(within(codex).getAllByLabelText(/Cache hit rate \d/u).length).toBeGreaterThan(0);
 
-    // Monthly breakdown remains visible below the rolling interval.
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
+    // Rolling breakdown remains visible below the rolling interval.
+    expect(screen.getByText("Rolling breakdown · 24h")).toBeTruthy();
   });
 
   it("keeps missing cache coverage unavailable while a measured zero stays 0%", () => {
@@ -467,9 +477,7 @@ describe("Token usage dashboard section", () => {
         range={missing}
         rangeWindow="24h"
         timezone="UTC"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={() => undefined}
       />,
     );
@@ -492,17 +500,15 @@ describe("Token usage dashboard section", () => {
     render(
       <UsageSection
         usage={usage}
-        range={{ ...buildPopulatedRange("UTC", "7d"), series: [] }}
+        range={{ ...buildPopulatedRange("UTC", "7d"), rows: [], series: [] }}
         rangeWindow="7d"
         timezone="UTC"
-        month="2026-11"
         onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
         onWindowChange={() => undefined}
       />,
     );
 
     expect(screen.getByText(/No usage in this rolling last 7 days range/u)).toBeTruthy();
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
+    expect(screen.getByText("Rolling breakdown · 7d")).toBeTruthy();
   });
 });

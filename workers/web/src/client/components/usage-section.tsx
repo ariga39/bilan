@@ -3,15 +3,14 @@ import { BarChart3, Clock3, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { formatAge } from "@/lib/format";
 import { sourceLabel } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
-import { groupMonthlyRows } from "@/lib/usage-summary";
+import { groupBreakdownRows } from "@/lib/usage-summary";
 import { cn } from "@/lib/utils";
 
 import { RollingUsageSection } from "./usage-range";
-import { MonthlyBreakdown, sourceAccent } from "./usage-tables";
+import { RollingBreakdown, sourceAccent } from "./usage-tables";
 
 const TIMEZONES = [
   { value: "Asia/Shanghai", label: "Asia/Shanghai (UTC+8)" },
@@ -67,36 +66,28 @@ export function UsageSection({
   range = null,
   rangeWindow,
   timezone,
-  month,
-  isUpdating = false,
   rangeLoading = false,
   rangeUpdating = false,
   rangeError = null,
   onTimezoneChange,
-  onMonthChange,
   onWindowChange,
 }: {
   usage: MonthlyUsage | null;
   range?: UsageRangeResponse | null;
   rangeWindow?: UsageRangeWindow;
   timezone: string;
-  month: string;
-  isUpdating?: boolean;
   rangeLoading?: boolean;
   rangeUpdating?: boolean;
   rangeError?: string | null;
   onTimezoneChange: (timezone: string) => void;
-  onMonthChange: (month: string) => void;
   onWindowChange?: (window: UsageRangeWindow) => void;
 }) {
   const [numberMode, setNumberMode] = useState<NumberMode>("compact");
   const timezoneOptions = TIMEZONES.some((option) => option.value === timezone)
     ? TIMEZONES
     : [{ value: timezone, label: timezone }, ...TIMEZONES];
-  const attributionApproximate =
-    usage?.bucket_attribution === "approximate" || range?.bucket_attribution === "approximate";
-  const attributionNote = usage?.bucket_attribution_note ?? range?.bucket_attribution_note;
-  const monthGroups = usage ? groupMonthlyRows(usage.rows) : [];
+  const attributionApproximate = range?.bucket_attribution === "approximate";
+  const attributionNote = range?.bucket_attribution_note;
 
   return (
     <div className="min-w-0 space-y-4">
@@ -198,21 +189,12 @@ export function UsageSection({
         />
       ) : null}
 
-      {usage === null ? (
-        <Card className="border-dashed py-8 text-center">
-          <CardContent className="px-4">
-            <p className="font-medium text-starlight-parchment">Usage could not be loaded</p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className={cn("min-w-0 transition-opacity duration-150", isUpdating && "opacity-65")}>
-          <MonthlyBreakdown
-            groups={monthGroups}
-            month={month}
-            mode={numberMode}
-            onMonthChange={onMonthChange}
-          />
-        </div>
+      {range && (
+        <RollingBreakdown
+          groups={groupBreakdownRows(range.rows)}
+          window={range.window}
+          mode={numberMode}
+        />
       )}
     </div>
   );

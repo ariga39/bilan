@@ -19,6 +19,7 @@ import {
   buildEmptyHistory,
   buildEmptyOverview,
   buildEmptyRange,
+  buildSparseRange,
   buildPopulatedDaily,
   buildPopulatedHistory,
   buildPopulatedOverview,
@@ -29,6 +30,7 @@ import {
 import type { StorybookScenario } from "./scenarios";
 import { STORYBOOK_SCENARIOS, buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
+import { usageHref } from "../../search";
 import { routeTree } from "../../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
@@ -64,6 +66,9 @@ function dailyFor(input: UsageInput, scenario: StorybookScenario): UsageDailyRes
 }
 
 function rangeFor(input: UsageRangeInput, scenario: StorybookScenario): UsageRangeResponse {
+  if (scenario === "usage-sparse") {
+    return buildSparseRange(input.timezone, input.window);
+  }
   return scenario === "empty"
     ? buildEmptyRange(input.timezone, input.window)
     : buildPopulatedRange(input.timezone, input.window);
@@ -130,11 +135,9 @@ function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
         context: { queryClient, dataSource: createDataSource(scenario) },
         history: createMemoryHistory({
           initialEntries: [
-            `${
-              view === "usage" ? "/usage" : "/"
-            }?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}&month=${
-              month ?? FIXTURE_MONTH
-            }${range ? `&range=${range}` : ""}`,
+            view === "usage"
+              ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE, range })
+              : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}&month=${month ?? FIXTURE_MONTH}`,
           ],
         }),
         defaultPreload: "intent",
@@ -198,7 +201,7 @@ export const FundedProvider: Story = {
   args: { scenario: "funded-provider" },
 };
 export const Usage: Story = {
-  name: "Usage (rolling 24h and monthly history)",
+  name: "Usage (rolling 24h)",
   args: { scenario: "populated", view: "usage" },
 };
 export const UsageRolling30d: Story = {
@@ -214,11 +217,11 @@ export const UsageSparse: Story = {
   name: "Usage (sparse partial and unknown coverage)",
   args: { scenario: "usage-sparse", view: "usage" },
 };
-export const UsageEmptyMonth: Story = {
-  name: "Usage (empty historical month)",
-  args: { scenario: "populated", view: "usage", month: "2026-10" },
+export const UsageEmptyRange: Story = {
+  name: "Usage (empty rolling window)",
+  args: { scenario: "empty", view: "usage" },
 };
 export const UsageKolkata: Story = {
   name: "Usage (Asia/Kolkata approximation)",
-  args: { scenario: "populated", view: "usage", timezone: "Asia/Kolkata" },
+  args: { scenario: "populated", view: "usage", timezone: "Asia/Kolkata", range: "7d" },
 };

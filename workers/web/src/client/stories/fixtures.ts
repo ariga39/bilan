@@ -905,17 +905,55 @@ export function buildPopulatedRange(
     });
   }
 
+  const series = [
+    rangeSeries("codex", "debitmetre-audit-v1", codexPoints),
+    rangeSeries("opencode", "orihsus-audit-v1", openCodePoints),
+  ];
   return {
     ...metadata,
-    series: [
-      rangeSeries("codex", "debitmetre-audit-v1", codexPoints),
-      rangeSeries("opencode", "orihsus-audit-v1", openCodePoints),
-    ],
+    series,
+    rows: series.map((item) => ({
+      ...item.totals,
+      source: item.source,
+      accounting_basis: item.accounting_basis,
+      unit_kind: item.unit_kind,
+      actor_kind: item.source === "codex" ? "machine" : "identity",
+      actor_id: item.source === "codex" ? "machine-a" : "key-fp-1",
+      model: item.source === "codex" ? "gpt-5" : "deepseek-chat",
+      effort: "",
+    })),
+  };
+}
+
+export function buildSparseRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
+  const metadata = rangeMetadata(timezone, window);
+  const start = metadata.current_hour_start;
+  const rows = MONTHLY_ROWS.filter((row) => row.is_partial);
+  return {
+    ...metadata,
+    rows,
+    series: rows.map((row) => {
+      const totals = { ...row, cache_hit_rate: cacheHitRate(row) };
+      return {
+        source: row.source,
+        accounting_basis: row.accounting_basis,
+        unit_kind: row.unit_kind,
+        totals,
+        points: [
+          {
+            ...totals,
+            start,
+            date: localDateInTimeZone(start, timezone),
+            includes_current_hour: true,
+          },
+        ],
+      };
+    }),
   };
 }
 
 export function buildEmptyRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
-  return { ...rangeMetadata(timezone, window), series: [] };
+  return { ...rangeMetadata(timezone, window), rows: [], series: [] };
 }
 
 function monthlyUsage(timezone: string, month: string): MonthlyUsage {

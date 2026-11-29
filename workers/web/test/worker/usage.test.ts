@@ -514,6 +514,11 @@ describe("GET /api/v1/usage/range", () => {
       current_hour_start: "2026-12-01T00:00:00Z",
       bucket_attribution: "exact",
     });
+    expect(body.rows.map((row) => [row.actor_id, row.unit_count, row.input_tokens])).toEqual([
+      ["machine-a", 2, 100],
+      ["machine-b", 1, 50],
+      ["laptop-key", 3, 300],
+    ]);
     expect(body.series.map((series) => series.source).sort()).toEqual(["codex", "opencode"]);
 
     const codex = body.series.find((series) => series.source === "codex");

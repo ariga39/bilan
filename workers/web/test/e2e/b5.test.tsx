@@ -21,7 +21,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_startWorker } from "wrangler";
 
 import { BalanceCard } from "@/components/balance-card";
-import { UsageSection } from "@/components/usage-section";
 
 type DevWorker = Awaited<ReturnType<typeof unstable_startWorker>>;
 
@@ -812,21 +811,11 @@ describe("B5 multi-host acceptance", () => {
       .sort();
     expect(openCodeQuotaAccounts).toEqual(["fp_a", "fp_b"]);
 
-    const usageHtml = renderToStaticMarkup(
-      <UsageSection
-        usage={overview.usage}
-        timezone={TIMEZONE}
-        month={MONTH}
-        onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
-      />,
+    // The fixed historical replay stays available through the monthly overview.
+    expect(overview.usage.rows.map((row) => row.actor_id)).toEqual(
+      expect.arrayContaining(["machine-a", "laptop-key"]),
     );
-    expect(usageHtml).toContain("Monthly detail for Codex · debitmetre-audit-v1 · request");
-    expect(usageHtml).toContain("Monthly detail for OpenCode Go · orihsus-audit-v1 · request");
-    expect(usageHtml).toContain("machine-a");
-    expect(usageHtml).toContain("laptop-key");
-    expect(usageHtml).not.toContain("AGY");
-    expect(usageHtml).not.toContain("Antigravity");
+    expect(overview.usage.rows.map((row) => row.source)).not.toContain("agy");
 
     // Quota cards are verified through the normal shipped SSR overview path,
     // not a standalone render of a legacy component. Parse only visible markup

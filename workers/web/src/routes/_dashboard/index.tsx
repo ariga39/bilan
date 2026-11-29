@@ -6,7 +6,7 @@ import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-s
 import { OverviewDashboard } from "@/overview";
 import { historyQueryOptions, overviewQueryOptions } from "../../query/dashboard";
 import type { OverviewSearch } from "../../search";
-import { validateOverviewSearch } from "../../search";
+import { usageSearch, validateOverviewSearch } from "../../search";
 
 export const Route = createFileRoute("/_dashboard/")({
   validateSearch: (search: unknown): OverviewSearch => validateOverviewSearch(search),
@@ -15,7 +15,7 @@ export const Route = createFileRoute("/_dashboard/")({
       // oxlint-disable-next-line typescript/only-throw-error -- TanStack Router redirect is a control-flow signal
       throw redirect({
         to: "/usage",
-        search: { tz: search.tz, month: search.month },
+        search: usageSearch(search),
         replace: true,
       });
     }
@@ -78,7 +78,7 @@ function OverviewRoute() {
       onOpenUsage={() => {
         void navigate({
           to: "/usage",
-          search: { tz: search.tz, month: search.month },
+          search: usageSearch(search),
         });
       }}
     />

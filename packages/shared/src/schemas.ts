@@ -237,6 +237,7 @@ const usageRangeTotalsSchema = z.object({
 });
 
 export const usageRangeResponseSchema: z.ZodType<UsageRangeResponse> = z.object({
+  rows: z.array(usageBreakdownRowSchema),
   generated_at: z.string(),
   timezone: z.string(),
   window: z.enum(["24h", "7d", "30d"]),
