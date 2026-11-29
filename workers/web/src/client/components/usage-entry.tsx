@@ -61,7 +61,7 @@ export function UsageEntry({
                 onOpenUsage();
               }}
             >
-              Open usage
+              Open rolling usage
               <ArrowRight className="size-3.5" />
             </a>
           </Button>

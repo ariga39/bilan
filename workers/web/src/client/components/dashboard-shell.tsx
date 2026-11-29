@@ -10,6 +10,8 @@ import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { DashboardSearch, DashboardView } from "../../search";
 
+import { usageSearch } from "../../search";
+
 function NavLink({
   to,
   active,
@@ -24,7 +26,7 @@ function NavLink({
   return (
     <Link
       to={to}
-      search={{ tz: search.tz, month: search.month }}
+      search={to === "/usage" ? usageSearch(search) : { tz: search.tz, month: search.month }}
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all",

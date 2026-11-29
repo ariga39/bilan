@@ -580,7 +580,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       throw new Error("daily usage response did not match the shared schema");
     }
 
-    const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&range=7d&month=${usageMonth}`);
+    const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&range=7d`);
     expect(usagePageResponse.status, usagePageResponse.body).toBe(200);
     expect(usagePageResponse.body).toContain("Token usage");
     expect(usagePageResponse.body).toContain("Rolling usage");
@@ -595,7 +595,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     const legacyLocation = new URL(legacyUsagePage.location ?? "", webUrl);
     expect(legacyLocation.pathname).toBe("/usage");
     expect(legacyLocation.searchParams.get("tz")).toBe("UTC");
-    expect(legacyLocation.searchParams.get("month")).toBe(usageMonth);
+    expect(legacyLocation.searchParams.has("month")).toBe(false);
+    expect(legacyLocation.searchParams.get("range")).toBe("24h");
 
     expect(overview.usage.rows).toEqual(
       expect.arrayContaining([

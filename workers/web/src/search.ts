@@ -50,14 +50,10 @@ export function validateOverviewSearch(search: unknown): OverviewSearch {
   return raw.view === "usage" ? { ...normalized, view: "usage" } : normalized;
 }
 
-function searchString(search: DashboardSearch): string {
-  const params = new URLSearchParams({ tz: search.tz, month: search.month });
-  if (search.range !== undefined) {
-    params.set("range", search.range);
-  }
-  return params.toString();
+export function usageSearch(search: Pick<DashboardSearch, "tz" | "range">) {
+  return { tz: search.tz, range: search.range ?? "24h" };
 }
 
-export function usageHref(search: DashboardSearch): string {
-  return `/usage?${searchString(search)}`;
+export function usageHref(search: Pick<DashboardSearch, "tz" | "range">): string {
+  return `/usage?${new URLSearchParams(usageSearch(search))}`;
 }

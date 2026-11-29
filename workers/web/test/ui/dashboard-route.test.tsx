@@ -131,7 +131,6 @@ describe("shipped dashboard route", () => {
     });
     expect(router.state.location.search).toMatchObject({
       tz: "UTC",
-      month: FIXTURE_MONTH,
       range: "7d",
     });
     await waitFor(() => {
@@ -175,7 +174,7 @@ describe("shipped dashboard route", () => {
     });
   });
 
-  it("redirects legacy usage deep links while retaining tz and month", async () => {
+  it("redirects legacy month links to the rolling window", async () => {
     const dataSource: DashboardDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
       daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
@@ -196,7 +195,7 @@ describe("shipped dashboard route", () => {
 
     expect(await screen.findByText("Rolling breakdown · 24h")).toBeTruthy();
     expect(router.state.location.pathname).toBe("/usage");
-    expect(router.state.location.search).toMatchObject({ tz: "UTC", month: FIXTURE_MONTH });
+    expect(router.state.location.search).toEqual({ tz: "UTC", range: "24h" });
     expect(screen.queryByLabelText("Month")).toBeNull();
   });
 

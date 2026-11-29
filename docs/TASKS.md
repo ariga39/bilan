@@ -70,7 +70,7 @@ flowchart TD
   - **Actor / Caller**: Operator running the `debitmetre` shipper on any host (single or migrated host), and opening the web dashboard to inspect Codex token consumption.
   - **Behavior & Observable Result**: Periodic Codex usage facts from `debitmetre`'s `usage.jsonl` (including historical `--backfill`) are pushed via a scoped, replay-safe authenticated ingest endpoint into D1 and displayed on the dashboard sliced by chosen timezone (default `Asia/Shanghai`) and calendar month, broken down by machine, model, and declared reasoning effort, with partial/incomplete token sums explicitly flagged—while stale retries (`batch_seq < last_batch_seq`), duplicate retries (`batch_seq == last_batch_seq`), unauthorized scopes, and idle heartbeats behave strictly per contract without double-counting or falsifying data freshness.
 * **Authority**:
-  - Canonical design: [docs/DESIGN.md](DESIGN.md) (§1–§6, §8–§9) and user decisions (unified normalized Push schema, in-repo `shippers/`, Codex token usage exclusively from `debitmetre`, monthly breakdown including `effort`).
+  - Canonical design: [docs/DESIGN.md](DESIGN.md) (§1–§6, §8–§9) and user decisions (unified normalized Push schema, in-repo `shippers/`, Codex token usage exclusively from `debitmetre`, usage breakdown including `effort`).
   - **Permitted external effects**: Local tests using synthetic `debitmetre` JSONL fixtures and local Miniflare/D1.
   - **Requires new authority**: Modifying the upstream `debitmetre` repository, changing `debitmetre`'s audit format, or adding Codex quota collection to `debitmetre`.
 * **Current contract**:

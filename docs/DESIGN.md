@@ -481,15 +481,15 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - Balance time-series for sparklines/tables.
 
 ### Minimal v1 Page Sections
-0. **TanStack Start Overview / Usage routes**: dedicated file routes `/` (overview) and `/usage` (token usage) with validated URL search (`tz`, `month`), a shared layout shell for navigation/loading/error chrome, TanStack Router back/forward, and TanStack Query route-loader prefetch with SSR dehydration/hydration. Legacy `/?view=usage&tz=…&month=…` links redirect to `/usage` with the same search. No custom bootstrap, history layer or manual query cache. The first document is server-rendered with real data; 30-day history and charts load secondarily.
+0. **TanStack Start Overview / Usage routes**: dedicated file routes `/` (overview) and `/usage` (token usage) with validated URL search (overview: `tz`, `month`; usage: `tz`, `range`), a shared layout shell for navigation/loading/error chrome, TanStack Router back/forward, and TanStack Query route-loader prefetch with SSR dehydration/hydration. Legacy `/?view=usage&tz=…&month=…` links redirect to the rolling `/usage` view with the same timezone and a default 24h window. Historical month summaries remain available on Overview. No custom bootstrap, history layer or manual query cache. The first document is server-rendered with real data; 30-day history and charts load secondarily.
 1. **Overview quotas first**: compact Codex, AGY and recently observed OpenCode Go summaries with the limiting reading, reset time and sample age visible; expandable details retain every window and status. OpenCode Go keys whose latest trustworthy observation is seven days old or older are omitted from the dashboard display (the read API still returns them), while a newer failed/empty attempt restores visibility.
 2. **Health Strip**: Producer liveness (`last_heartbeat_at` / errors) clearly distinguished from each data source's own `sampled_at` / `bucket_start` freshness. Healthy collectors collapse to one line.
 3. **Balances & history**:
    - OpenRouter & DeepSeek current balances (+ Net Balance Change; + Reported Usage Delta for OpenRouter). Empty balances collapse to one line and do not request history.
    - 30-day balance history loads after the first useful content; each currency keeps its own series and axis.
-4. **Token Usage Summary (Month / Timezone / Rolling interval switchable)**: the Overview links to the dedicated Usage view.
+4. **Token Usage Summary (Timezone / Rolling interval switchable)**: the Overview links to the dedicated Usage view.
    - **Rolling intervals (`24h` / `7d` / `30d`)**: hour-bounded windows that include the current partial hour, with requests, input/output tokens, weighted input-token cache hit rate, and hourly (`24h`) or daily (`7d`/`30d`) trends split by source and accounting basis. Missing/incompatible cache counters and zero denominators show unavailable, not `0%`.
-   - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) calendar-month breakdown tables with separate token columns, explicit partial/coverage-gap badges, and daily detail available in the rolling usage section.
+   - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) sortable breakdown tables for the selected rolling window, with detail, machine/identity and model views. The range API returns dimensional rows alongside time series for the same window, with separate token columns and explicit coverage.
    - AGY token usage is not shown (and never displayed as `0`).
 
 ---

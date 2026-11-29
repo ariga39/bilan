@@ -18,8 +18,8 @@ describe("dashboard search contract", () => {
       tz: "Asia/Kolkata",
       month: "2026-10",
     });
-    expect(usageHref({ tz: "Asia/Kolkata", month: "2026-10" })).toBe(
-      "/usage?tz=Asia%2FKolkata&month=2026-10",
+    expect(usageHref(validateDashboardSearch({ tz: "Asia/Kolkata", month: "2026-10" }))).toBe(
+      "/usage?tz=Asia%2FKolkata&range=24h",
     );
   });
 

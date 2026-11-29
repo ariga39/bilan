@@ -383,8 +383,8 @@ describe("Token usage dashboard section", () => {
       />,
     );
 
-    const link = screen.getByRole("link", { name: /Open usage/u });
-    expect(link.getAttribute("href")).toBe("/usage?tz=UTC&month=2026-11");
+    const link = screen.getByRole("link", { name: /Open rolling usage/u });
+    expect(link.getAttribute("href")).toBe("/usage?tz=UTC&range=24h");
     fireEvent.click(link);
     expect(onOpenUsage).toHaveBeenCalled();
     expect(screen.getByText(/This month · November 2026/u)).toBeTruthy();

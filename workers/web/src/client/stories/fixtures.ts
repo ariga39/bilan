@@ -925,6 +925,33 @@ export function buildPopulatedRange(
   };
 }
 
+export function buildSparseRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
+  const metadata = rangeMetadata(timezone, window);
+  const start = metadata.current_hour_start;
+  const rows = MONTHLY_ROWS.filter((row) => row.is_partial);
+  return {
+    ...metadata,
+    rows,
+    series: rows.map((row) => {
+      const totals = { ...row, cache_hit_rate: cacheHitRate(row) };
+      return {
+        source: row.source,
+        accounting_basis: row.accounting_basis,
+        unit_kind: row.unit_kind,
+        totals,
+        points: [
+          {
+            ...totals,
+            start,
+            date: localDateInTimeZone(start, timezone),
+            includes_current_hour: true,
+          },
+        ],
+      };
+    }),
+  };
+}
+
 export function buildEmptyRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
   return { ...rangeMetadata(timezone, window), rows: [], series: [] };
 }

@@ -1,20 +1,21 @@
 /* oxlint-disable typescript/no-unsafe-assignment -- TanStack Router generated search types */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 
 import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
 import { UsageDashboard } from "@/usage";
 import { overviewQueryOptions, usageRangeQueryOptions } from "../../query/dashboard";
-import type { DashboardSearch } from "../../search";
-import { validateDashboardSearch } from "../../search";
+import { usageSearch, validateDashboardSearch } from "../../search";
 
 export const Route = createFileRoute("/_dashboard/usage")({
-  validateSearch: (search: unknown): DashboardSearch => validateDashboardSearch(search),
-  loaderDeps: ({ search }) => ({
-    tz: search.tz,
-    month: search.month,
-    range: search.range,
-  }),
+  validateSearch: (raw: unknown) => usageSearch(validateDashboardSearch(raw)),
+  beforeLoad: ({ location, search }) => {
+    if (new URLSearchParams(location.searchStr).has("month")) {
+      // oxlint-disable-next-line typescript/only-throw-error -- Redirect historical bookmarks to the rolling URL.
+      throw redirect({ to: "/usage", search: usageSearch(search), replace: true });
+    }
+  },
+  loaderDeps: ({ search }) => validateDashboardSearch(search),
   loader: async ({ context, deps }) => {
     await context.queryClient.query(overviewQueryOptions(context.dataSource, deps));
     // Secondary rolling usage failures must not replace the route or navigation.
@@ -31,7 +32,7 @@ function UsageError({ error }: { error: unknown }) {
 }
 
 function UsageRoute() {
-  const search = Route.useSearch();
+  const search = validateDashboardSearch(Route.useSearch());
   const { dataSource } = Route.useRouteContext();
   const navigate = useNavigate();
   const overview = useQuery({
@@ -68,10 +69,10 @@ function UsageRoute() {
       }
       refreshError={refreshError}
       onTimezoneChange={(tz) => {
-        void navigate({ to: "/usage", search: { ...search, tz } });
+        void navigate({ to: "/usage", search: usageSearch({ ...search, tz }) });
       }}
       onWindowChange={(window) => {
-        void navigate({ to: "/usage", search: { ...search, range: window } });
+        void navigate({ to: "/usage", search: usageSearch({ ...search, range: window }) });
       }}
     />
   );

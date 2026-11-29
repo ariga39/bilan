@@ -95,7 +95,7 @@ instructions for adding a scenario are in [docs/STORYBOOK.md](docs/STORYBOOK.md)
   from windows and freshness, identity/machine usage separation, push-to-read
   integration over one D1 binding, and the absence of write routes.
 - `bilan-web` jsdom tests: currency labels, partial-history labels, delayed
-  samples, usage timezone/month controls, selection safety, initial-load retry,
+  samples, usage timezone and rolling-window controls, selection safety, initial-load retry,
   machine/identity/model/effort rows, OpenCode Go/AGY/Codex quota windows and
   warnings, daily rows, and partial-counter rendering.
 
