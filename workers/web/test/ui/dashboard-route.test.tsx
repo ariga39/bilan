@@ -86,7 +86,7 @@ describe("shipped dashboard route", () => {
     expect(screen.queryByText("Dashboard data could not be loaded.")).toBeNull();
   });
 
-  it("keeps monthly breakdown and navigation when rolling usage fails", async () => {
+  it("keeps navigation available when rolling usage fails", async () => {
     const overview = buildPopulatedOverview("UTC", FIXTURE_MONTH);
     const dataSource: DashboardDataSource = {
       overview: async () => overview,
@@ -100,42 +100,13 @@ describe("shipped dashboard route", () => {
     rendered(router, queryClient);
 
     expect(await screen.findByText("Token usage")).toBeTruthy();
-    expect((await screen.findAllByText("machine-a")).length).toBeGreaterThan(0);
-    expect(
-      await screen.findByText(
-        "Rolling usage could not be loaded. Monthly breakdown remains available.",
-      ),
-    ).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(await screen.findByText("Rolling usage could not be loaded.")).toBeTruthy();
     expect(screen.queryByText("Dashboard data could not be loaded.")).toBeNull();
     expect(screen.getByRole("link", { name: "Overview" })).toBeTruthy();
   });
 
-  it("deep-links the usage view and preserves the selected month through navigation", async () => {
-    const dataSource: DashboardDataSource = {
-      overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
-      range: async (input) => buildPopulatedRange(input.timezone, input.window),
-      history: async (provider) => buildPopulatedHistory(provider),
-    };
-    const { router, queryClient } = createRouterFor(dataSource, "usage");
-    rendered(router, queryClient);
-
-    expect(await screen.findByText("Monthly breakdown · November 2026")).toBeTruthy();
-    expect(screen.getByLabelText<HTMLSelectElement>("Timezone").value).toBe("UTC");
-    expect(screen.getByLabelText<HTMLInputElement>("Month").value).toBe(FIXTURE_MONTH);
-
-    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
-
-    expect(await screen.findByText("No token usage for this month")).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Month").value).toBe("2026-10");
-
-    router.history.back();
-
-    expect(await screen.findByText("Monthly breakdown · November 2026")).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Month").value).toBe(FIXTURE_MONTH);
-  });
-
-  it("switches rolling intervals through route search while keeping monthly breakdown", async () => {
+  it("switches rolling intervals through route search and updates the breakdown", async () => {
     const rangeCalls: Array<UsageRangeInput> = [];
     const dataSource: DashboardDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
@@ -166,7 +137,7 @@ describe("shipped dashboard route", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "7d" }).getAttribute("aria-pressed")).toBe("true");
     });
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
+    expect(await screen.findByText("Rolling breakdown · 7d")).toBeTruthy();
   });
 
   it("keeps the usage page mounted without flashing a loader while switching timezone", async () => {
@@ -196,7 +167,7 @@ describe("shipped dashboard route", () => {
     });
     expect(screen.queryByText("Loading usage…")).toBeNull();
     expect(screen.getByText("Rolling usage")).toBeTruthy();
-    expect(screen.getByText("Monthly breakdown · November 2026")).toBeTruthy();
+    expect(screen.getByText("Rolling breakdown · 24h")).toBeTruthy();
 
     resolveNextOverview!(buildPopulatedOverview("Asia/Shanghai", FIXTURE_MONTH));
     await waitFor(() => {
@@ -223,10 +194,10 @@ describe("shipped dashboard route", () => {
     });
     rendered(router, queryClient);
 
-    expect(await screen.findByText("Monthly breakdown · November 2026")).toBeTruthy();
+    expect(await screen.findByText("Rolling breakdown · 24h")).toBeTruthy();
     expect(router.state.location.pathname).toBe("/usage");
     expect(router.state.location.search).toMatchObject({ tz: "UTC", month: FIXTURE_MONTH });
-    expect(screen.getByLabelText<HTMLInputElement>("Month").value).toBe(FIXTURE_MONTH);
+    expect(screen.queryByLabelText("Month")).toBeNull();
   });
 
   it("loads each route's own data without starting the other route's queries", async () => {

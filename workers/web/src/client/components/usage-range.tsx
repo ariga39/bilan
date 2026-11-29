@@ -1,3 +1,4 @@
+import type { ColumnDef } from "@tanstack/react-table";
 import type {
   UsageRangePoint,
   UsageRangeResponse,
@@ -27,29 +28,19 @@ import {
   rangeWindowLabel,
   sourceLabel,
 } from "@/lib/usage";
-import type { NumberMode, TokenAggregate } from "@/lib/usage-summary";
-import { formatMetric, meteredCaption, overallCoverageBasis } from "@/lib/usage-summary";
+import type { NumberMode } from "@/lib/usage-summary";
+import {
+  TOKEN_COLUMNS,
+  formatMetric,
+  meteredCaption,
+  overallCoverageBasis,
+} from "@/lib/usage-summary";
 import { cn } from "@/lib/utils";
 
-import { TokenCell, sourceAccent } from "./usage-tables";
+import { TokenCell, metricColumns, SortableUsageTable, sourceAccent } from "./usage-tables";
 
 const SELECTOR_BUTTON =
   "rounded-full px-2.5 py-0.5 transition-all text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-function tokenAggregate(row: UsageRangePoint, column: "input" | "output"): TokenAggregate {
-  if (column === "input") {
-    return {
-      value: row.input_tokens,
-      counted: row.input_counted,
-      units: row.unit_count,
-    };
-  }
-  return {
-    value: row.output_tokens,
-    counted: row.output_counted,
-    units: row.unit_count,
-  };
-}
 
 function CacheRate({ series }: { series: UsageRangeSeries }) {
   const { totals } = series;
@@ -256,6 +247,41 @@ function RangeDetailTable({
     timeZoneName: "shortOffset",
   });
   const tableTitle = range.granularity === "hour" ? "Hourly data" : "Daily data";
+  const columns: Array<ColumnDef<UsageRangePoint>> = [
+    {
+      accessorKey: "start",
+      header: "Start",
+      cell: ({ row: { original: point } }) => (
+        <span>
+          {point.date}
+          {range.granularity === "hour" ? " " + hour.format(new Date(point.start)) : ""}
+          {point.includes_current_hour ? " (partial)" : ""}
+        </span>
+      ),
+    },
+    ...metricColumns<UsageRangePoint>(
+      mode,
+      TOKEN_COLUMNS.filter((column) =>
+        ["input_tokens", "cached_tokens", "output_tokens"].includes(column.value),
+      ),
+    ),
+    {
+      id: "cache_hit_rate",
+      header: "Cache hit",
+      accessorFn: (point) => point.cache_hit_rate ?? undefined,
+      sortingFn: "basic",
+      sortUndefined: "last",
+      sortDescFirst: true,
+      cell: ({ row: { original: point } }) =>
+        point.cache_hit_rate === null ? (
+          <span aria-label="Cache hit rate unavailable" className="text-muted-foreground/70">
+            —
+          </span>
+        ) : (
+          formatCacheHitRate(point.cache_hit_rate)
+        ),
+    },
+  ];
   return (
     <details className="group rounded-xl border border-starlight-gold/15 bg-starlight-abyss/65 text-xs">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
@@ -268,71 +294,12 @@ function RangeDetailTable({
         />
       </summary>
       <div className="border-t border-starlight-gold/12 p-2.5">
-        <div className="max-w-full overflow-x-auto rounded-xl border border-starlight-gold/15 bg-starlight-abyss/75">
-          <table
-            className="w-full text-xs sm:text-sm"
-            aria-label={`Rolling detail for ${sourceLabel(series.source)} · ${series.accounting_basis} · ${series.unit_kind}`}
-          >
-            <thead className="bg-starlight-night/90 text-left text-[11px] uppercase tracking-wider text-starlight-gold/75">
-              <tr>
-                <th className="px-3 py-2 font-medium">Start</th>
-                <th className="px-3 py-2 text-right font-medium">Requests</th>
-                <th className="px-3 py-2 text-right font-medium">Input</th>
-                <th className="px-3 py-2 text-right font-medium">Cached</th>
-                <th className="px-3 py-2 text-right font-medium">Output</th>
-                <th className="px-3 py-2 text-right font-medium">Cache hit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {series.points.map((point) => (
-                <tr
-                  key={`${series.source}-${point.start}`}
-                  className="border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10"
-                >
-                  <td className="px-3 py-2 font-mono text-xs text-starlight-violet-muted">
-                    {point.date}
-                    {range.granularity === "hour" ? " " + hour.format(new Date(point.start)) : ""}
-                    {point.includes_current_hour ? " (partial)" : ""}
-                  </td>
-                  <td
-                    className="px-3 py-2 text-right font-medium text-starlight-mist tabular-nums"
-                    title={formatNumber(point.unit_count)}
-                  >
-                    {formatMetric(point.unit_count, mode)}
-                  </td>
-                  <td className="px-3 py-2 text-right text-foreground/90">
-                    <TokenCell aggregate={tokenAggregate(point, "input")} mode={mode} />
-                  </td>
-                  <td className="px-3 py-2 text-right text-foreground/90">
-                    <TokenCell
-                      aggregate={{
-                        value: point.cached_tokens,
-                        counted: point.cached_counted,
-                        units: point.unit_count,
-                      }}
-                      mode={mode}
-                    />
-                  </td>
-                  <td className="px-3 py-2 text-right text-foreground/90">
-                    <TokenCell aggregate={tokenAggregate(point, "output")} mode={mode} />
-                  </td>
-                  <td className="px-3 py-2 text-right text-starlight-teal-soft tabular-nums">
-                    {point.cache_hit_rate === null ? (
-                      <span
-                        aria-label="Cache hit rate unavailable"
-                        className="text-muted-foreground/70"
-                      >
-                        —
-                      </span>
-                    ) : (
-                      formatCacheHitRate(point.cache_hit_rate)
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <SortableUsageTable
+          data={series.points}
+          columns={columns}
+          initialSort={{ id: "start", desc: false }}
+          label={`Rolling detail for ${sourceLabel(series.source)} · ${series.accounting_basis} · ${series.unit_kind}`}
+        />
       </div>
     </details>
   );
@@ -570,9 +537,7 @@ export function RollingUsageSection({
       <CardContent className="space-y-3 px-4">
         {range === null ? (
           <p className="rounded-xl border border-dashed border-starlight-gold/20 bg-starlight-abyss/60 px-4 py-6 text-sm text-muted-foreground">
-            {loading
-              ? "Loading rolling usage…"
-              : (error ?? "Rolling usage is unavailable. Monthly breakdown remains available.")}
+            {loading ? "Loading rolling usage…" : (error ?? "Rolling usage is unavailable.")}
           </p>
         ) : range.series.length === 0 ? (
           <p className="rounded-xl border border-dashed border-starlight-gold/20 bg-starlight-abyss/60 px-4 py-6 text-sm text-muted-foreground">

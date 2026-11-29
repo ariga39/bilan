@@ -297,6 +297,7 @@ export interface UsageRangeSeries {
 }
 
 export interface UsageRangeResponse {
+  rows: Array<UsageBreakdownRow>;
   generated_at: string;
   timezone: string;
   window: UsageRangeWindow;

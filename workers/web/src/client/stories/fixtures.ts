@@ -905,17 +905,28 @@ export function buildPopulatedRange(
     });
   }
 
+  const series = [
+    rangeSeries("codex", "debitmetre-audit-v1", codexPoints),
+    rangeSeries("opencode", "orihsus-audit-v1", openCodePoints),
+  ];
   return {
     ...metadata,
-    series: [
-      rangeSeries("codex", "debitmetre-audit-v1", codexPoints),
-      rangeSeries("opencode", "orihsus-audit-v1", openCodePoints),
-    ],
+    series,
+    rows: series.map((item) => ({
+      ...item.totals,
+      source: item.source,
+      accounting_basis: item.accounting_basis,
+      unit_kind: item.unit_kind,
+      actor_kind: item.source === "codex" ? "machine" : "identity",
+      actor_id: item.source === "codex" ? "machine-a" : "key-fp-1",
+      model: item.source === "codex" ? "gpt-5" : "deepseek-chat",
+      effort: "",
+    })),
   };
 }
 
 export function buildEmptyRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
-  return { ...rangeMetadata(timezone, window), series: [] };
+  return { ...rangeMetadata(timezone, window), rows: [], series: [] };
 }
 
 function monthlyUsage(timezone: string, month: string): MonthlyUsage {

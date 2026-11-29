@@ -1,10 +1,19 @@
-import { ChevronDown, Layers } from "lucide-react";
+import type { UsageBreakdownRow, UsageRangeWindow, UsageCounters } from "@bilan/shared";
+import {
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, ChevronDown, Layers } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatNumber } from "@/lib/format";
-import { monthLabel, sourceLabel } from "@/lib/usage";
+import { sourceLabel } from "@/lib/usage";
 import type {
-  MonthlyUsageGroup,
+  BreakdownGroup,
   NumberMode,
   TokenAggregate,
   UsageGroupFields,
@@ -12,6 +21,7 @@ import type {
 import {
   TOKEN_COLUMNS,
   aggregateTitle,
+  aggregateToken,
   formatCoverageTag,
   formatMetric,
   isAggregatePartial,
@@ -88,69 +98,176 @@ export function TokenCell({ aggregate, mode }: { aggregate: TokenAggregate; mode
   );
 }
 
-export function MonthlyDetailTable({
+type View = "Detail" | "By machine" | "By model";
+type TableRow = UsageCounters & Pick<UsageBreakdownRow, "actor_id" | "model" | "effort">;
+
+function groupedRows(rows: Array<UsageBreakdownRow>, view: View): Array<TableRow> {
+  if (view === "Detail") {
+    return rows;
+  }
+  const buckets = new Map<string, [UsageBreakdownRow, ...Array<UsageBreakdownRow>]>();
+  for (const row of rows) {
+    const key = view === "By model" ? row.model : JSON.stringify([row.actor_kind, row.actor_id]);
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      buckets.set(key, [row]);
+    }
+  }
+  return Array.from(buckets.values(), (bucket) => {
+    const total: TableRow = { ...bucket[0], unit_count: 0, coverage_gaps: 0 };
+    for (const row of bucket) {
+      total.unit_count += row.unit_count;
+      total.coverage_gaps += row.coverage_gaps;
+    }
+    for (const column of TOKEN_COLUMNS) {
+      const metric = aggregateToken(bucket, column.value, column.counted);
+      total[column.value] = metric.value;
+      total[column.counted] = metric.counted;
+    }
+    return total;
+  });
+}
+
+function DetailTable({
   group,
   mode,
+  view,
 }: {
-  group: MonthlyUsageGroup;
+  group: BreakdownGroup;
   mode: NumberMode;
+  view: View;
 }) {
+  const data = useMemo(() => groupedRows(group.rows, view), [group.rows, view]);
+  const columns: Array<ColumnDef<TableRow>> = [
+    ...(view === "By model"
+      ? []
+      : [{ accessorKey: "actor_id", header: actorLabel(group.rows[0]?.actor_kind ?? "") }]),
+    ...(view === "By machine" ? [] : [{ accessorKey: "model", header: "Model" }]),
+    ...(view === "Detail"
+      ? [
+          {
+            accessorKey: "effort",
+            header: "Effort",
+            accessorFn: (row: TableRow) => row.effort || "—",
+          },
+        ]
+      : []),
+    ...metricColumns<TableRow>(mode, TOKEN_COLUMNS),
+  ];
+  return (
+    <SortableUsageTable
+      data={data}
+      columns={columns}
+      initialSort={{ id: "input_tokens", desc: true }}
+      label={`Usage breakdown for ${sourceLabel(group.source)} · ${group.accountingBasis} · ${group.unitKind}`}
+    />
+  );
+}
+
+export function metricColumns<Row extends UsageCounters>(
+  mode: NumberMode,
+  tokens: typeof TOKEN_COLUMNS,
+): Array<ColumnDef<Row>> {
+  return [
+    {
+      accessorKey: "unit_count",
+      header: "Requests",
+      cell: ({ row }) => (
+        <span title={formatNumber(row.original.unit_count)}>
+          {formatMetric(row.original.unit_count, mode)}
+        </span>
+      ),
+    },
+    ...tokens.map((column): ColumnDef<Row> => ({
+      id: column.value,
+      header: column.label,
+      accessorFn: (row) => row[column.value] ?? undefined,
+      sortingFn: "basic",
+      sortUndefined: "last",
+      sortDescFirst: true,
+      cell: ({ row: { original } }) => (
+        <TokenCell
+          aggregate={{
+            value: original[column.value],
+            counted: original[column.counted],
+            units: original.unit_count,
+          }}
+          mode={mode}
+        />
+      ),
+    })),
+  ];
+}
+
+export function SortableUsageTable<Row>({
+  data,
+  columns,
+  initialSort,
+  label,
+}: {
+  data: Array<Row>;
+  columns: Array<ColumnDef<Row>>;
+  initialSort: { id: string; desc: boolean };
+  label: string;
+}) {
+  // oxlint-disable-next-line react/incompatible-library -- Consume the table instance directly in this render.
+  const table = useReactTable({
+    columns,
+    data,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    initialState: { sorting: [initialSort] },
+    enableSortingRemoval: false,
+    enableMultiSort: false,
+    autoResetPageIndex: false,
+  });
   return (
     <div className="max-w-full overflow-x-auto rounded-xl border border-starlight-gold/15 bg-starlight-abyss/75">
       <table
-        className="w-full text-xs sm:text-sm"
-        aria-label={`Monthly detail for ${sourceLabel(group.source)} · ${group.accountingBasis} · ${group.unitKind}`}
+        className="w-full whitespace-nowrap text-right text-xs tabular-nums sm:text-sm"
+        aria-label={label}
       >
-        <thead className="bg-starlight-night/90 text-left text-[11px] uppercase tracking-wider text-starlight-gold/75">
-          <tr>
-            <th className="px-3 py-2.5 font-medium">
-              {actorLabel(group.rows[0]?.actor_kind ?? "")}
-            </th>
-            <th className="px-3 py-2.5 font-medium">Model</th>
-            <th className="px-3 py-2.5 font-medium">Effort</th>
-            <th className="px-3 py-2.5 text-right font-medium">Requests</th>
-            {TOKEN_COLUMNS.map((column) => (
-              <th key={column.value} className="px-3 py-2.5 text-right font-medium">
-                {column.label}
-              </th>
-            ))}
-          </tr>
+        <thead className="bg-starlight-night/90 text-[11px] tracking-wider text-starlight-gold/80">
+          {table.getHeaderGroups().map((headers) => (
+            <tr key={headers.id}>
+              {headers.headers.map((header) => {
+                const sorted = header.column.getIsSorted();
+                const Icon =
+                  sorted === "desc" ? ArrowDown : sorted === "asc" ? ArrowUp : ChevronsUpDown;
+                return (
+                  <th
+                    key={header.id}
+                    scope="col"
+                    aria-sort={
+                      sorted ? (sorted === "desc" ? "descending" : "ascending") : undefined
+                    }
+                    className="px-3 py-2 first:text-left"
+                  >
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 py-1 uppercase hover:text-foreground"
+                      onClick={header.column.getToggleSortingHandler()}
+                    >
+                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      <Icon aria-hidden="true" className="size-3" />
+                    </button>
+                  </th>
+                );
+              })}
+            </tr>
+          ))}
         </thead>
         <tbody>
-          {group.rows.map((row) => (
+          {table.getRowModel().rows.map((row) => (
             <tr
-              key={`${group.key}-${row.actor_kind}-${row.actor_id}-${row.model}-${row.effort}`}
-              className="border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10"
+              key={row.id}
+              className="border-t border-starlight-gold/10 hover:bg-starlight-violet/10"
             >
-              <td className="px-3 py-2 font-medium text-starlight-mist">{row.actor_id}</td>
-              <td className="px-3 py-2 font-mono text-xs text-starlight-parchment/95">
-                {row.model}
-              </td>
-              <td className="px-3 py-2 text-xs">
-                {row.effort === "" ? (
-                  <span className="text-muted-foreground/70">—</span>
-                ) : (
-                  <span className="inline-flex rounded-full border border-starlight-gold/20 bg-starlight-night/80 px-2 py-0.5 text-[10px] font-medium text-starlight-lilac">
-                    {row.effort}
-                  </span>
-                )}
-              </td>
-              <td
-                className="px-3 py-2 text-right font-medium text-starlight-mist tabular-nums"
-                title={formatNumber(row.unit_count)}
-              >
-                {formatMetric(row.unit_count, mode)}
-              </td>
-              {TOKEN_COLUMNS.map((column) => (
-                <td key={column.value} className="px-3 py-2 text-right text-foreground/90">
-                  <TokenCell
-                    aggregate={{
-                      value: row[column.value],
-                      counted: row[column.counted],
-                      units: row.unit_count,
-                    }}
-                    mode={mode}
-                  />
+              {row.getVisibleCells().map((cell) => (
+                <td key={cell.id} className="px-3 py-2 first:text-left first:font-medium">
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </td>
               ))}
             </tr>
@@ -161,17 +278,16 @@ export function MonthlyDetailTable({
   );
 }
 
-export function MonthlyBreakdown({
+export function RollingBreakdown({
   groups,
-  month,
+  window,
   mode,
-  onMonthChange,
 }: {
-  groups: ReadonlyArray<MonthlyUsageGroup>;
-  month: string;
+  groups: ReadonlyArray<BreakdownGroup>;
+  window: UsageRangeWindow;
   mode: NumberMode;
-  onMonthChange: (month: string) => void;
 }) {
+  const [view, setView] = useState<View>("Detail");
   return (
     <Card className="min-w-0 gap-3 py-4">
       <CardHeader className="px-4 pb-0">
@@ -183,25 +299,25 @@ export function MonthlyBreakdown({
             <span className="flex size-6 items-center justify-center rounded-full border border-violet-300/40 bg-violet-400/15 text-violet-200">
               <Layers className="size-3.5" aria-hidden="true" />
             </span>
-            Monthly breakdown · {monthLabel(month)}
+            Rolling breakdown · {window}
           </CardTitle>
 
-          <div>
-            <label className="sr-only" htmlFor="usage-month">
-              Month
-            </label>
-            <input
-              id="usage-month"
-              aria-label="Month"
-              type="month"
-              className="h-8 rounded-full border border-starlight-gold/30 bg-starlight-night/90 px-3 text-xs text-foreground shadow-xs outline-none transition-colors [color-scheme:dark] hover:border-starlight-gold/50 focus-visible:ring-2 focus-visible:ring-ring"
-              value={month}
-              onChange={(event) => {
-                if (event.target.value) {
-                  onMonthChange(event.target.value);
-                }
-              }}
-            />
+          <div
+            role="group"
+            aria-label="Breakdown view"
+            className="inline-flex rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5"
+          >
+            {(["Detail", "By machine", "By model"] as const).map((option) => (
+              <button
+                type="button"
+                key={option}
+                aria-pressed={view === option}
+                onClick={() => setView(option)}
+                className="rounded-full px-3 py-1 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-starlight-violet/25 aria-pressed:text-foreground"
+              >
+                {option}
+              </button>
+            ))}
           </div>
         </div>
       </CardHeader>
@@ -209,10 +325,10 @@ export function MonthlyBreakdown({
       <CardContent className="px-4">
         {groups.length === 0 ? (
           <div className="rounded-xl border border-dashed border-starlight-gold/20 bg-starlight-abyss/60 px-4 py-8 text-center">
-            <p className="font-medium text-starlight-parchment">No token usage for this month</p>
+            <p className="font-medium text-starlight-parchment">No token usage for this range</p>
           </div>
         ) : (
-          <div className="space-y-3" role="group" aria-label="Monthly breakdown summary">
+          <div className="space-y-3" role="group" aria-label="Rolling breakdown summary">
             {groups.map((group) => {
               const metered = groupMeteredCaption(group);
               const accent = sourceAccent(group.source);
@@ -283,7 +399,7 @@ export function MonthlyBreakdown({
                       </div>
                     </summary>
                     <div className="border-t border-starlight-gold/12 px-3.5 pt-3 pb-3.5">
-                      <MonthlyDetailTable group={group} mode={mode} />
+                      <DetailTable key={view} group={group} mode={mode} view={view} />
                     </div>
                   </details>
                 </div>

@@ -13,7 +13,7 @@ import {
   usageRangeHours,
   utcSecondIso,
 } from "@bilan/shared";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1Result } from "@cloudflare/workers-types";
 import type {
   BalanceHistoryResponse,
   BalanceHistorySeries,
@@ -370,19 +370,10 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
   };
 }
 
-async function loadMonthlyUsage(
-  db: D1Database,
-  timezone: string,
-  month: string,
-  now: Date,
-): Promise<MonthlyUsage> {
-  const range = monthRangeUtc(month, timezone);
-  const attribution = bucketAttributionForRange(timezone, range);
-  const nowIso = utcSecondIso(now);
-  const [usage, latestPerSource] = await Promise.all([
-    db
-      .prepare(
-        `SELECT source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
+function usageBreakdownStatement(db: D1Database, range: { start: string; end: string }) {
+  return db
+    .prepare(
+      `SELECT source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
                 SUM(unit_count) AS unit_count,
                 SUM(coverage_gaps) AS coverage_gaps,
                 SUM(input_tokens) AS input_tokens,
@@ -402,9 +393,21 @@ async function loadMonthlyUsage(
            AND unit_count > 0
          GROUP BY source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort
          ORDER BY source, actor_kind, actor_id, model, effort, accounting_basis, unit_kind`,
-      )
-      .bind(range.start, range.end)
-      .all<UsageAggregateRow>(),
+    )
+    .bind(range.start, range.end);
+}
+
+async function loadMonthlyUsage(
+  db: D1Database,
+  timezone: string,
+  month: string,
+  now: Date,
+): Promise<MonthlyUsage> {
+  const range = monthRangeUtc(month, timezone);
+  const attribution = bucketAttributionForRange(timezone, range);
+  const nowIso = utcSecondIso(now);
+  const [usage, latestPerSource] = await Promise.all([
+    usageBreakdownStatement(db, range).all<UsageAggregateRow>(),
     db
       .prepare(
         `SELECT source, MAX(bucket_start) AS latest
@@ -571,7 +574,7 @@ async function loadRangeUsage(
     month: "2-digit",
     day: "2-digit",
   });
-  const result = await db
+  const hourlyStatement = db
     .prepare(
       `SELECT bucket_start, source, accounting_basis, unit_kind,
               SUM(unit_count) AS unit_count,
@@ -594,8 +597,13 @@ async function loadRangeUsage(
        GROUP BY bucket_start, source, accounting_basis, unit_kind
        ORDER BY bucket_start, source, accounting_basis, unit_kind`,
     )
-    .bind(range.start, range.end)
-    .all<UsageRangeAggregateRow>();
+    .bind(range.start, range.end);
+  // D1 returns one result per statement, in the same order and transaction.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- D1 batch types do not express heterogeneous tuples.
+  const [hourly, detail] = (await db.batch([
+    hourlyStatement,
+    usageBreakdownStatement(db, range),
+  ])) as [D1Result<UsageRangeAggregateRow>, D1Result<UsageAggregateRow>];
 
   interface PointAccumulator extends UsageCounters {
     source: string;
@@ -607,7 +615,7 @@ async function loadRangeUsage(
   }
 
   const points = new Map<string, PointAccumulator>();
-  for (const row of result.results) {
+  for (const row of hourly.results) {
     const date = dateFormatter.format(new Date(row.bucket_start));
     const seriesKey = `${row.source}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
     const key =
@@ -701,6 +709,7 @@ async function loadRangeUsage(
     range_end: range.end,
     current_hour_start: range.current_hour_start,
     ...attribution,
+    rows: detail.results.map((row) => withCompleteness(row)),
     series,
   };
 }

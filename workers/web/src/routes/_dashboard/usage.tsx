@@ -64,16 +64,11 @@ function UsageRoute() {
       rangeLoading={range.isPending}
       rangeUpdating={range.isPlaceholderData}
       rangeError={
-        range.isError && range.data === undefined
-          ? "Rolling usage could not be loaded. Monthly breakdown remains available."
-          : null
+        range.isError && range.data === undefined ? "Rolling usage could not be loaded." : null
       }
       refreshError={refreshError}
       onTimezoneChange={(tz) => {
         void navigate({ to: "/usage", search: { ...search, tz } });
-      }}
-      onMonthChange={(month) => {
-        void navigate({ to: "/usage", search: { ...search, month } });
       }}
       onWindowChange={(window) => {
         void navigate({ to: "/usage", search: { ...search, range: window } });

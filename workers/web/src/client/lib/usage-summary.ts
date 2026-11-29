@@ -53,7 +53,7 @@ export interface UsageGroup<Row> extends UsageGroupFields {
   rows: Array<Row>;
 }
 
-export type MonthlyUsageGroup = UsageGroup<UsageBreakdownRow>;
+export type BreakdownGroup = UsageGroup<UsageBreakdownRow>;
 export type DailyUsageGroup = UsageGroup<DailyUsageRow>;
 
 export function formatMetric(value: number, mode: NumberMode): string {
@@ -187,7 +187,7 @@ export function summarizeUsageRows<
   return groupUsageRows(rows).sort((left, right) => left.source.localeCompare(right.source));
 }
 
-export function groupMonthlyRows(rows: ReadonlyArray<UsageBreakdownRow>): Array<MonthlyUsageGroup> {
+export function groupBreakdownRows(rows: ReadonlyArray<UsageBreakdownRow>): Array<BreakdownGroup> {
   return groupUsageRows(
     rows,
     (left, right) =>

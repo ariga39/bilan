@@ -13,7 +13,6 @@ export function UsageDashboard({
   rangeError = null,
   refreshError = null,
   onTimezoneChange,
-  onMonthChange,
   onWindowChange,
 }: {
   search: DashboardSearch;
@@ -25,7 +24,6 @@ export function UsageDashboard({
   rangeError?: string | null;
   refreshError?: string | null;
   onTimezoneChange: (timezone: string) => void;
-  onMonthChange: (month: string) => void;
   onWindowChange: (window: UsageRangeWindow) => void;
 }) {
   const rangeWindow = search.range ?? "24h";
@@ -55,13 +53,10 @@ export function UsageDashboard({
         range={selectedRange}
         rangeWindow={rangeWindow}
         timezone={search.tz}
-        month={search.month}
-        isUpdating={overviewUpdating}
         rangeLoading={rangeLoading}
         rangeUpdating={rangeUpdating}
         rangeError={rangeError}
         onTimezoneChange={onTimezoneChange}
-        onMonthChange={onMonthChange}
         onWindowChange={onWindowChange}
       />
     </>

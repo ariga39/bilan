@@ -6,11 +6,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_dev } from "wrangler";
-
-import { UsageSection } from "@/components/usage-section";
 
 type DevWorker = Awaited<ReturnType<typeof unstable_dev>>;
 
@@ -583,12 +580,12 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       throw new Error("daily usage response did not match the shared schema");
     }
 
-    const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&month=${usageMonth}`);
+    const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&range=7d&month=${usageMonth}`);
     expect(usagePageResponse.status, usagePageResponse.body).toBe(200);
     expect(usagePageResponse.body).toContain("Token usage");
     expect(usagePageResponse.body).toContain("Rolling usage");
     expect(usagePageResponse.body).toContain("Requests");
-    expect(usagePageResponse.body).toContain("Monthly breakdown");
+    expect(usagePageResponse.body).toContain("Rolling breakdown");
     expect(usagePageResponse.body).toContain("machine-a");
     expect(usagePageResponse.body).toContain("laptop-key");
     expect(usagePageResponse.body).not.toContain("Something went wrong");
@@ -625,23 +622,12 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       "monthly",
     ]);
 
-    const usageHtml = renderToStaticMarkup(
-      <UsageSection
-        usage={overview.usage}
-        timezone="UTC"
-        month={usageMonth}
-        onTimezoneChange={() => undefined}
-        onMonthChange={() => undefined}
-      />,
+    expect(usagePageResponse.body).toContain(
+      "Usage breakdown for Codex · debitmetre-audit-v1 · request",
     );
-    expect(usageHtml).toContain("Token usage");
-    expect(usageHtml).toContain("Monthly breakdown");
-    expect(usageHtml).toContain("Monthly detail for Codex · debitmetre-audit-v1 · request");
-    expect(usageHtml).toContain("Monthly detail for OpenCode Go · orihsus-audit-v1 · request");
-    expect(usageHtml).toContain("machine-a");
-    expect(usageHtml).toContain("laptop-key");
-    expect(usageHtml).toContain(">Identity<");
-    expect(usageHtml).toContain(">Machine<");
+    expect(usagePageResponse.body).toContain(
+      "Usage breakdown for OpenCode Go · orihsus-audit-v1 · request",
+    );
   });
 
   it("renders visible and >=7d hidden OpenCode keys from the shipped SSR overview", async () => {
