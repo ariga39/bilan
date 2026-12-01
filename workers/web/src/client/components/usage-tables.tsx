@@ -2,18 +2,27 @@ import type { UsageBreakdownRow, UsageRangeWindow, UsageCounters } from "@bilan/
 import {
   flexRender,
   getCoreRowModel,
+  getExpandedRowModel,
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, Row as TableRow } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown, ChevronDown, Layers } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronsUpDown,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+} from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatNumber } from "@/lib/format";
 import { sourceLabel } from "@/lib/usage";
 import type {
   BreakdownGroup,
+  BreakdownNode,
   NumberMode,
   TokenAggregate,
   UsageGroupFields,
@@ -21,7 +30,7 @@ import type {
 import {
   TOKEN_COLUMNS,
   aggregateTitle,
-  aggregateToken,
+  buildBreakdownTree,
   formatCoverageTag,
   formatMetric,
   isAggregatePartial,
@@ -99,35 +108,43 @@ export function TokenCell({ aggregate, mode }: { aggregate: TokenAggregate; mode
 }
 
 type View = "Detail" | "By machine" | "By model";
-type TableRow = UsageCounters & Pick<UsageBreakdownRow, "actor_id" | "model" | "effort">;
-
-function groupedRows(rows: Array<UsageBreakdownRow>, view: View): Array<TableRow> {
-  if (view === "Detail") {
-    return rows;
-  }
-  const buckets = new Map<string, [UsageBreakdownRow, ...Array<UsageBreakdownRow>]>();
-  for (const row of rows) {
-    const key = view === "By model" ? row.model : JSON.stringify([row.actor_kind, row.actor_id]);
-    const bucket = buckets.get(key);
-    if (bucket) {
-      bucket.push(row);
-    } else {
-      buckets.set(key, [row]);
-    }
-  }
-  return Array.from(buckets.values(), (bucket) => {
-    const total: TableRow = { ...bucket[0], unit_count: 0, coverage_gaps: 0 };
-    for (const row of bucket) {
-      total.unit_count += row.unit_count;
-      total.coverage_gaps += row.coverage_gaps;
-    }
-    for (const column of TOKEN_COLUMNS) {
-      const metric = aggregateToken(bucket, column.value, column.counted);
-      total[column.value] = metric.value;
-      total[column.counted] = metric.counted;
-    }
-    return total;
-  });
+function TreeLabel({ row, actor }: { row: TableRow<BreakdownNode>; actor: string }) {
+  const node = row.original;
+  const childDimension = node.subRows?.[0]?.dimension;
+  const count = node.subRows?.length ?? 0;
+  const noun = childDimension === "actor" ? actor.toLowerCase() : childDimension;
+  const countLabel = count === 1 ? noun : noun === "identity" ? "identities" : `${noun}s`;
+  return (
+    <div className="flex items-center gap-2" style={{ paddingInlineStart: row.depth * 20 }}>
+      {row.getCanExpand() ? (
+        <button
+          type="button"
+          aria-label={`${row.getIsExpanded() ? "Collapse" : "Expand"} ${node.label}`}
+          aria-expanded={row.getIsExpanded()}
+          onClick={row.getToggleExpandedHandler()}
+          className="inline-flex size-6 items-center justify-center rounded hover:bg-starlight-violet/20"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn("size-4", row.getIsExpanded() && "rotate-90")}
+          />
+        </button>
+      ) : (
+        <span className="size-6" />
+      )}
+      <span>{node.label}</span>
+      {node.effortBadge && (
+        <span className="rounded border border-starlight-gold/20 px-1.5 text-xs text-muted-foreground">
+          {node.effortBadge}
+        </span>
+      )}
+      {count > 0 && (
+        <span className="text-xs text-muted-foreground">
+          {count} {countLabel}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function DetailTable({
@@ -139,29 +156,48 @@ function DetailTable({
   mode: NumberMode;
   view: View;
 }) {
-  const data = useMemo(() => groupedRows(group.rows, view), [group.rows, view]);
-  const columns: Array<ColumnDef<TableRow>> = [
-    ...(view === "By model"
-      ? []
-      : [{ accessorKey: "actor_id", header: actorLabel(group.rows[0]?.actor_kind ?? "") }]),
-    ...(view === "By machine" ? [] : [{ accessorKey: "model", header: "Model" }]),
-    ...(view === "Detail"
-      ? [
-          {
-            accessorKey: "effort",
-            header: "Effort",
-            accessorFn: (row: TableRow) => row.effort || "—",
-          },
-        ]
-      : []),
-    ...metricColumns<TableRow>(mode, TOKEN_COLUMNS),
+  const tree = useMemo(
+    () =>
+      view === "Detail"
+        ? []
+        : buildBreakdownTree(group.rows, view === "By model" ? "model" : "actor"),
+    [group.rows, view],
+  );
+  const actor = actorLabel(group.rows[0]?.actor_kind ?? "");
+  const label = `Usage breakdown for ${sourceLabel(group.source)} · ${group.accountingBasis} · ${group.unitKind}`;
+  const initialSort = { id: "input_tokens", desc: true };
+  if (view === "Detail") {
+    const columns: Array<ColumnDef<UsageBreakdownRow>> = [
+      { accessorKey: "actor_id", header: actor },
+      { accessorKey: "model", header: "Model" },
+      { accessorKey: "effort", header: "Effort", accessorFn: (row) => row.effort || "—" },
+      ...metricColumns<UsageBreakdownRow>(mode, TOKEN_COLUMNS),
+    ];
+    return (
+      <SortableUsageTable
+        data={group.rows}
+        columns={columns}
+        label={label}
+        initialSort={initialSort}
+      />
+    );
+  }
+  const columns: Array<ColumnDef<BreakdownNode>> = [
+    {
+      accessorKey: "label",
+      header: view === "By model" ? `Model / ${actor}` : `${actor} / Model`,
+      cell: ({ row }) => <TreeLabel row={row} actor={actor} />,
+    },
+    ...metricColumns<BreakdownNode>(mode, TOKEN_COLUMNS),
   ];
   return (
     <SortableUsageTable
-      data={data}
+      data={tree}
       columns={columns}
-      initialSort={{ id: "input_tokens", desc: true }}
-      label={`Usage breakdown for ${sourceLabel(group.source)} · ${group.accountingBasis} · ${group.unitKind}`}
+      label={label}
+      initialSort={initialSort}
+      getSubRows={(row) => row.subRows}
+      getRowId={(row) => row.id}
     />
   );
 }
@@ -206,16 +242,26 @@ export function SortableUsageTable<Row>({
   columns,
   initialSort,
   label,
+  getSubRows,
+  getRowId,
 }: {
   data: Array<Row>;
   columns: Array<ColumnDef<Row>>;
   initialSort: { id: string; desc: boolean };
   label: string;
+  getSubRows?: (row: Row) => Array<Row> | undefined;
+  getRowId?: (row: Row) => string;
 }) {
   // oxlint-disable-next-line react/incompatible-library -- Consume the table instance directly in this render.
   const table = useReactTable({
     columns,
     data,
+    ...(getSubRows && {
+      getSubRows,
+      getExpandedRowModel: getExpandedRowModel(),
+      autoResetExpanded: false,
+    }),
+    ...(getRowId && { getRowId }),
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     initialState: { sorting: [initialSort] },
@@ -229,6 +275,17 @@ export function SortableUsageTable<Row>({
         className="w-full whitespace-nowrap text-right text-xs tabular-nums sm:text-sm"
         aria-label={label}
       >
+        {getSubRows && (
+          <caption className="caption-top px-3 py-1.5 text-right">
+            <button
+              type="button"
+              className="rounded px-2 py-1 text-xs text-starlight-lilac hover:bg-starlight-violet/15"
+              onClick={() => table.toggleAllRowsExpanded(!table.getIsSomeRowsExpanded())}
+            >
+              {table.getIsSomeRowsExpanded() ? "Collapse all" : "Expand all"}
+            </button>
+          </caption>
+        )}
         <thead className="bg-starlight-night/90 text-[11px] tracking-wider text-starlight-gold/80">
           {table.getHeaderGroups().map((headers) => (
             <tr key={headers.id}>
@@ -263,7 +320,10 @@ export function SortableUsageTable<Row>({
           {table.getRowModel().rows.map((row) => (
             <tr
               key={row.id}
-              className="border-t border-starlight-gold/10 hover:bg-starlight-violet/10"
+              className={cn(
+                "border-t border-starlight-gold/10 hover:bg-starlight-violet/10",
+                row.depth > 0 && "bg-starlight-night/40",
+              )}
             >
               {row.getVisibleCells().map((cell) => (
                 <td key={cell.id} className="px-3 py-2 first:text-left first:font-medium">
@@ -287,7 +347,7 @@ export function RollingBreakdown({
   window: UsageRangeWindow;
   mode: NumberMode;
 }) {
-  const [view, setView] = useState<View>("Detail");
+  const [view, setView] = useState<View>("By machine");
   return (
     <Card className="min-w-0 gap-3 py-4">
       <CardHeader className="px-4 pb-0">
@@ -307,7 +367,7 @@ export function RollingBreakdown({
             aria-label="Breakdown view"
             className="inline-flex rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5"
           >
-            {(["Detail", "By machine", "By model"] as const).map((option) => (
+            {(["By machine", "By model", "Detail"] as const).map((option) => (
               <button
                 type="button"
                 key={option}
