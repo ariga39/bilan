@@ -912,16 +912,27 @@ export function buildPopulatedRange(
   return {
     ...metadata,
     series,
-    rows: series.map((item) => ({
-      ...item.totals,
-      source: item.source,
-      accounting_basis: item.accounting_basis,
-      unit_kind: item.unit_kind,
-      actor_kind: item.source === "codex" ? "machine" : "identity",
-      actor_id: item.source === "codex" ? "machine-a" : "key-fp-1",
-      model: item.source === "codex" ? "gpt-5" : "deepseek-chat",
-      effort: "",
-    })),
+    rows: series.flatMap((item) => {
+      const dimensions =
+        item.source === "codex"
+          ? [
+              { actor_id: "machine-a", model: "gpt-5", effort: "high" },
+              { actor_id: "machine-a", model: "gpt-5", effort: "low" },
+              { actor_id: "machine-b", model: "gpt-5", effort: "high" },
+              { actor_id: "machine-b", model: "gpt-5-mini", effort: "" },
+            ]
+          : [{ actor_id: "key-fp-1", model: "deepseek-chat", effort: "" }];
+      return dimensions.map((dimension, index) =>
+        usageRow({
+          ...sumRangeCounters(item.points.filter((_, i) => i % dimensions.length === index)),
+          source: item.source,
+          accounting_basis: item.accounting_basis,
+          unit_kind: item.unit_kind,
+          actor_kind: item.source === "codex" ? "machine" : "identity",
+          ...dimension,
+        }),
+      );
+    }),
   };
 }
 

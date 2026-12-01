@@ -101,6 +101,75 @@ export function aggregateToken<T extends UsageCounters>(
   return { value, counted: countedTotal, units };
 }
 
+type Dimension = "actor" | "model" | "effort";
+
+export interface BreakdownNode extends UsageCounters {
+  id: string;
+  label: string;
+  dimension: Dimension;
+  subRows?: Array<BreakdownNode>;
+  effortBadge?: string;
+}
+
+export function buildBreakdownTree(
+  rows: ReadonlyArray<UsageBreakdownRow>,
+  primary: "actor" | "model",
+) {
+  const dimensions: Array<Dimension> =
+    primary === "actor" ? ["actor", "model"] : ["model", "actor"];
+
+  function groupLevel(
+    items: ReadonlyArray<UsageBreakdownRow>,
+    path: Array<string>,
+    dimension: Dimension,
+  ): Array<BreakdownNode> {
+    const buckets = new Map<string, [UsageBreakdownRow, ...Array<UsageBreakdownRow>]>();
+    for (const row of items) {
+      const key =
+        dimension === "actor" ? JSON.stringify([row.actor_kind, row.actor_id]) : row[dimension];
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.push(row);
+      } else {
+        buckets.set(key, [row]);
+      }
+    }
+    return Array.from(buckets, ([key, bucket]) => {
+      const first = bucket[0];
+      const nodePath = [...path, key];
+      const node: BreakdownNode = {
+        ...first,
+        id: JSON.stringify(nodePath),
+        dimension,
+        label: dimension === "actor" ? first.actor_id : first[dimension] || "—",
+        unit_count: 0,
+        coverage_gaps: 0,
+      };
+      for (const row of bucket) {
+        node.unit_count += row.unit_count;
+        node.coverage_gaps += row.coverage_gaps;
+      }
+      for (const column of TOKEN_COLUMNS) {
+        const metric = aggregateToken(bucket, column.value, column.counted);
+        node[column.value] = metric.value;
+        node[column.counted] = metric.counted;
+      }
+      const next = dimensions[nodePath.length];
+      if (next) {
+        node.subRows = groupLevel(bucket, nodePath, next);
+      } else if (dimension !== "effort") {
+        if (bucket.some((row) => row.effort !== first.effort)) {
+          node.subRows = groupLevel(bucket, nodePath, "effort");
+        } else if (first.effort) {
+          node.effortBadge = first.effort;
+        }
+      }
+      return node;
+    });
+  }
+  return groupLevel(rows, [], primary);
+}
+
 function groupKey(row: { source: string; accounting_basis: string; unit_kind: string }): string {
   return `${row.source}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
 }

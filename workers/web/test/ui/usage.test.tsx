@@ -128,19 +128,76 @@ describe("Token usage dashboard section", () => {
     const breakdown = within(screen.getByRole("group", { name: "Rolling breakdown summary" }));
     const table = () =>
       within(breakdown.getByRole("table", { name: /Usage breakdown for Codex/u }));
-    fireEvent.click(screen.getByRole("button", { name: "By machine" }));
+    expect(screen.getByRole("button", { name: "By machine" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(table().queryByText("gpt-5")).toBeNull();
     const machine = table().getByRole("row", { name: /machine-b/u });
     expect(within(machine).getByText("13")).toBeTruthy();
     expect(within(machine).getByText("200")).toBeTruthy();
     expect(within(machine).getAllByLabelText("2 of 13 requests metered")).toBeTruthy();
+    fireEvent.click(within(machine).getByRole("button", { name: "Expand machine-b" }));
+    expect(table().getByText("gpt-5")).toBeTruthy();
+    expect(table().getByText("gpt-5-mini")).toBeTruthy();
+    expect(breakdown.getByRole("columnheader", { name: "Identity / Model" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "By model" }));
-    const model = table().getByRole("row", { name: /gpt-5 12/u });
+    const model = table().getByRole("row", { name: /^gpt-5.*2 machines/u });
     expect(within(model).getByText("300")).toBeTruthy();
     const requests = table().getByRole("button", { name: "Requests" });
     fireEvent.click(requests);
     expect(table().getAllByRole("row")[1]).toBe(model);
     fireEvent.click(requests);
     expect(table().getAllByRole("row")[2]).toBe(model);
+    expect(table().queryByText("machine-a")).toBeNull();
+    fireEvent.click(within(model).getByRole("button", { name: "Expand gpt-5" }));
+    const rowLabels = () =>
+      table()
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getByText(/^(machine-[ab]|gpt-5(?:-mini)?)$/u).textContent);
+    expect(rowLabels()).toEqual(["gpt-5-mini", "gpt-5", "machine-a", "machine-b"]);
+    fireEvent.click(requests);
+    expect(rowLabels()).toEqual(["gpt-5", "machine-b", "machine-a", "gpt-5-mini"]);
+    fireEvent.click(table().getByRole("button", { name: "Input" }));
+    fireEvent.click(table().getByRole("button", { name: "Input" }));
+    expect(rowLabels()).toEqual(["gpt-5", "machine-a", "machine-b", "gpt-5-mini"]);
+  });
+
+  it("expands multiple efforts, shows a single effort inline, and collapses each source independently", () => {
+    const rows = [
+      ...usage.rows,
+      { ...usage.rows[0]!, effort: "" },
+      { ...usage.rows[0]!, model: "gpt-4", effort: "low" },
+    ];
+    render(
+      <UsageSection
+        usage={usage}
+        range={{ ...buildPopulatedRange("UTC", "24h"), rows }}
+        timezone="UTC"
+        onTimezoneChange={() => undefined}
+      />,
+    );
+    const codex = within(screen.getByRole("table", { name: /Usage breakdown for Codex/u }));
+    fireEvent.click(codex.getByRole("button", { name: "Expand all" }));
+    expect(
+      codex.getByRole("button", { name: "Collapse gpt-5" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(codex.getByRole("row", { name: /^high/u })).toBeTruthy();
+    expect(codex.getByRole("row", { name: /^—/u })).toBeTruthy();
+    const single = within(codex.getByRole("row", { name: /gpt-4/u }));
+    expect(single.getByText("low")).toBeTruthy();
+    expect(single.queryByRole("button")).toBeNull();
+    expect(
+      within(codex.getByRole("row", { name: /gpt-5-mini/u })).queryByRole("button"),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Expand laptop-key" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+    fireEvent.click(codex.getByRole("button", { name: "Collapse all" }));
+    expect(codex.queryByText("gpt-5")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Detail" }));
+    expect(screen.queryByRole("button", { name: "Expand all" })).toBeNull();
+    expect(screen.getAllByRole("columnheader", { name: "Effort" })).toHaveLength(2);
   });
 
   it("separates platform rolling breakdowns with partial counters and without Today or Daily charts", () => {
@@ -162,6 +219,7 @@ describe("Token usage dashboard section", () => {
     expect(screen.queryByText(/^Today · /u)).toBeNull();
     expect(screen.queryByText("Daily requests")).toBeNull();
 
+    fireEvent.click(screen.getByRole("button", { name: "Detail" }));
     const codexTable = screen.getByLabelText(
       "Usage breakdown for Codex · debitmetre-audit-v1 · request",
     );
