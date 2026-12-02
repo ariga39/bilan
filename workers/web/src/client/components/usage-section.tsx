@@ -164,12 +164,6 @@ export function UsageSection({
         </div>
       </div>
 
-      {range && range.rows.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          API value uses standard text rates in USD as of Dec 3, 2026. Long-context premiums and
-          subscription fees are excluded.
-        </p>
-      )}
       {attributionApproximate ? (
         <div
           className="flex items-start gap-2.5 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200"

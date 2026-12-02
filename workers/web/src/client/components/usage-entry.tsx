@@ -148,8 +148,7 @@ export function UsageEntry({
                     </div>
                   </dl>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Est. API value {estimateLabel(estimateValue(item.rows))} · standard text rates,
-                    Dec 3, 2026
+                    Est. API value {estimateLabel(estimateValue(item.rows))}
                   </p>
                 </div>
               );
