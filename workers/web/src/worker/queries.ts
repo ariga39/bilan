@@ -83,6 +83,7 @@ interface CumulativeUsageRow {
 }
 
 interface UsageAggregateRow {
+  account: string | null;
   source: string;
   accounting_basis: string;
   unit_kind: string;
@@ -360,13 +361,14 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
     last_status: producerStatus(row.last_status),
     last_error: row.last_error,
     heartbeat_age_seconds: heartbeatAge,
-    is_stale: heartbeatAge === null || heartbeatAge > staleAfter,
+    is_stale:
+      row.expected_interval_seconds > 0 && (heartbeatAge === null || heartbeatAge > staleAfter),
   };
 }
 
 function usageBreakdownStatement(db: D1Database, range: { start: string; end: string }) {
   return db
-    .prepare(`SELECT bucket_start, source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
+    .prepare(`SELECT bucket_start, source, CASE WHEN source = 'agy' THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
            unit_count, coverage_gaps, input_tokens, input_counted, cached_tokens, cached_counted,
            uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
            output_tokens, output_counted, reasoning_tokens, reasoning_counted
@@ -395,6 +397,7 @@ function breakdownRows(buckets: Array<UsageBucketRow>): Array<UsageBreakdownRow>
   for (const bucket of buckets) {
     const key = JSON.stringify([
       bucket.source,
+      bucket.account,
       bucket.actor_kind,
       bucket.actor_id,
       bucket.model,
@@ -479,7 +482,7 @@ async function loadDailyUsage(
   const attribution = bucketAttributionForRange(timezone, range);
   const result = await db
     .prepare(
-      `SELECT bucket_start, source, accounting_basis, unit_kind, actor_kind, actor_id,
+      `SELECT bucket_start, source, CASE WHEN source = 'agy' THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id,
               model, effort, unit_count, coverage_gaps,
               input_tokens, input_counted, cached_tokens, cached_counted,
               uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
@@ -495,10 +498,11 @@ async function loadDailyUsage(
   const accumulators = new Map<string, UsageAggregateRow & { date: string }>();
   for (const bucket of result.results) {
     const date = localDateInTimeZone(bucket.bucket_start, timezone);
-    const key = `${bucket.source}\u0000${bucket.accounting_basis}\u0000${bucket.unit_kind}\u0000${date}`;
+    const key = `${bucket.source}\u0000${bucket.account ?? ""}\u0000${bucket.accounting_basis}\u0000${bucket.unit_kind}\u0000${date}`;
     let accumulator = accumulators.get(key);
     if (!accumulator) {
       accumulator = {
+        account: bucket.account,
         source: bucket.source,
         accounting_basis: bucket.accounting_basis,
         unit_kind: bucket.unit_kind,
@@ -540,6 +544,7 @@ async function loadDailyUsage(
   const rows = [...accumulators.values()]
     .map((row) => withCompleteness(row))
     .map((row) => ({
+      account: row.account,
       source: row.source,
       accounting_basis: row.accounting_basis,
       unit_kind: row.unit_kind,
@@ -594,6 +599,7 @@ async function loadRangeUsage(
   const detail = await usageBreakdownStatement(db, range).all<UsageBucketRow>();
 
   interface PointAccumulator extends UsageCounters {
+    account: string | null;
     valuation: { usd: number | null; priced: number };
     source: string;
     accounting_basis: string;
@@ -606,7 +612,7 @@ async function loadRangeUsage(
   const points = new Map<string, PointAccumulator>();
   for (const row of detail.results) {
     const date = dateFormatter.format(new Date(row.bucket_start));
-    const seriesKey = `${row.source}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
+    const seriesKey = `${row.source}\u0000${row.account ?? ""}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
     const key =
       granularity === "hour"
         ? `${seriesKey}\u0000${row.bucket_start}`
@@ -614,6 +620,7 @@ async function loadRangeUsage(
     let point = points.get(key);
     if (!point) {
       point = {
+        account: row.account,
         source: row.source,
         accounting_basis: row.accounting_basis,
         unit_kind: row.unit_kind,
@@ -634,6 +641,7 @@ async function loadRangeUsage(
   }
 
   interface SeriesAccumulator {
+    account: string | null;
     source: string;
     accounting_basis: string;
     unit_kind: string;
@@ -643,10 +651,11 @@ async function loadRangeUsage(
 
   const seriesByKey = new Map<string, SeriesAccumulator>();
   for (const point of points.values()) {
-    const seriesKey = `${point.source}\u0000${point.accounting_basis}\u0000${point.unit_kind}`;
+    const seriesKey = `${point.source}\u0000${point.account ?? ""}\u0000${point.accounting_basis}\u0000${point.unit_kind}`;
     let series = seriesByKey.get(seriesKey);
     if (!series) {
       series = {
+        account: point.account,
         source: point.source,
         accounting_basis: point.accounting_basis,
         unit_kind: point.unit_kind,
@@ -669,6 +678,7 @@ async function loadRangeUsage(
     .map((item) => {
       const complete = withCompleteness(item.counters);
       return {
+        account: item.account,
         source: item.source,
         accounting_basis: item.accounting_basis,
         unit_kind: item.unit_kind,

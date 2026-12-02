@@ -45,12 +45,19 @@ export function usagePeriod(month: string, timezone: string, generatedAt: string
   };
 }
 
-export function sourceLabel(source: string): string {
+export function unitLabel(kind: string) {
+  return kind === "step" ? "Steps" : "Requests";
+}
+
+export function sourceLabel(source: string, account?: string | null): string {
   if (source === "codex") {
     return "Codex";
   }
   if (source === "opencode") {
     return "OpenCode Go";
+  }
+  if (source === "agy") {
+    return account ? "AGY · " + account : "AGY";
   }
   return source;
 }

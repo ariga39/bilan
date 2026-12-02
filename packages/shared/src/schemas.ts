@@ -99,6 +99,7 @@ const valuationSchema = z
   .optional();
 
 const usageBreakdownRowSchema: z.ZodType<UsageBreakdownRow> = z.object({
+  account: z.string().nullish(),
   valuation: valuationSchema,
   source: z.string(),
   accounting_basis: z.string(),
@@ -132,6 +133,7 @@ const monthlyUsageSchema: z.ZodType<MonthlyUsage> = z.object({
 });
 
 const dailyUsageRowSchema: z.ZodType<DailyUsageRow> = z.object({
+  account: z.string().nullish(),
   source: z.string(),
   accounting_basis: z.string(),
   unit_kind: z.string(),
@@ -255,6 +257,7 @@ export const usageRangeResponseSchema: z.ZodType<UsageRangeResponse> = z.object(
   bucket_attribution_note: z.string().nullable(),
   series: z.array(
     z.object({
+      account: z.string().nullish(),
       source: z.string(),
       accounting_basis: z.string(),
       unit_kind: z.string(),

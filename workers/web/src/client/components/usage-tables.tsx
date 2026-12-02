@@ -19,7 +19,7 @@ import {
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatNumber } from "@/lib/format";
-import { sourceLabel } from "@/lib/usage";
+import { sourceLabel, unitLabel } from "@/lib/usage";
 import type {
   BreakdownGroup,
   BreakdownNode,
@@ -77,11 +77,19 @@ function groupMeteredCaption(group: UsageGroupFields) {
     group.requests,
     group.gaps,
     [group.input, group.cached, group.output, group.reasoning],
-    { basis: overallCoverageBasis(group.source) },
+    { unit: unitLabel(group.unitKind).toLowerCase(), basis: overallCoverageBasis(group.source) },
   );
 }
 
-export function TokenCell({ aggregate, mode }: { aggregate: TokenAggregate; mode: NumberMode }) {
+export function TokenCell({
+  aggregate,
+  mode,
+  unitKind = "request",
+}: {
+  aggregate: TokenAggregate;
+  mode: NumberMode;
+  unitKind?: string;
+}) {
   if (aggregate.value === null) {
     return (
       <span className="text-muted-foreground/70" title="Not reported" aria-label="Not reported">
@@ -93,13 +101,13 @@ export function TokenCell({ aggregate, mode }: { aggregate: TokenAggregate; mode
   return (
     <span
       className="inline-flex max-w-full flex-wrap items-baseline gap-x-1 tabular-nums"
-      title={aggregateTitle(aggregate)}
+      title={aggregateTitle(aggregate, unitLabel(unitKind).toLowerCase())}
     >
       <span>{formatMetric(aggregate.value, mode)}</span>
       {isPartial ? (
         <span
           className="text-[10px] font-normal text-starlight-gold/80"
-          aria-label={`${formatNumber(aggregate.counted)} of ${formatNumber(aggregate.units)} requests metered`}
+          aria-label={`${formatNumber(aggregate.counted)} of ${formatNumber(aggregate.units)} ${unitLabel(unitKind).toLowerCase()} metered`}
         >
           {formatCoverageTag(aggregate.counted, aggregate.units)}
         </span>
@@ -165,7 +173,7 @@ function DetailTable({
     [group.rows, view],
   );
   const actor = actorLabel(group.rows[0]?.actor_kind ?? "");
-  const label = `Usage breakdown for ${sourceLabel(group.source)} · ${group.accountingBasis} · ${group.unitKind}`;
+  const label = `Usage breakdown for ${sourceLabel(group.source, group.account)} · ${group.accountingBasis} · ${group.unitKind}`;
   const initialSort = { id: "input_tokens", desc: true };
   if (view === "Detail") {
     const columns: Array<ColumnDef<UsageBreakdownRow>> = [
@@ -178,7 +186,7 @@ function DetailTable({
         accessorFn: (row) => estimateValue([row]).usd ?? undefined,
         cell: ({ row }) => estimateLabel(estimateValue([row.original])),
       },
-      ...metricColumns<UsageBreakdownRow>(mode, TOKEN_COLUMNS),
+      ...metricColumns<UsageBreakdownRow>(mode, TOKEN_COLUMNS, group.unitKind),
     ];
     return (
       <SortableUsageTable
@@ -201,7 +209,7 @@ function DetailTable({
       accessorFn: (row) => row.estimate.usd ?? undefined,
       cell: ({ row }) => estimateLabel(row.original.estimate),
     },
-    ...metricColumns<BreakdownNode>(mode, TOKEN_COLUMNS),
+    ...metricColumns<BreakdownNode>(mode, TOKEN_COLUMNS, group.unitKind),
   ];
   return (
     <SortableUsageTable
@@ -218,11 +226,12 @@ function DetailTable({
 export function metricColumns<Row extends UsageCounters>(
   mode: NumberMode,
   tokens: typeof TOKEN_COLUMNS,
+  unitKind: string,
 ): Array<ColumnDef<Row>> {
   return [
     {
       accessorKey: "unit_count",
-      header: "Requests",
+      header: unitLabel(unitKind),
       cell: ({ row }) => (
         <span title={formatNumber(row.original.unit_count)}>
           {formatMetric(row.original.unit_count, mode)}
@@ -244,6 +253,7 @@ export function metricColumns<Row extends UsageCounters>(
             units: original.unit_count,
           }}
           mode={mode}
+          unitKind={unitKind}
         />
       ),
     })),
@@ -436,7 +446,7 @@ export function RollingBreakdown({
                           style={{ fontFamily: "var(--font-display)" }}
                           className={cn("text-sm font-semibold tracking-wide", accent.title)}
                         >
-                          {sourceLabel(group.source)}
+                          {sourceLabel(group.source, group.account)}
                         </span>
                         {metered ? (
                           <span
@@ -457,18 +467,26 @@ export function RollingBreakdown({
                           <strong className="font-semibold text-starlight-mist tabular-nums">
                             {formatMetric(group.requests, mode)}
                           </strong>{" "}
-                          req
+                          {group.unitKind === "step" ? "steps" : "req"}
                         </span>
                         <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
                           In{" "}
                           <strong className="font-medium text-starlight-parchment">
-                            <TokenCell aggregate={group.input} mode={mode} />
+                            <TokenCell
+                              aggregate={group.input}
+                              unitKind={group.unitKind}
+                              mode={mode}
+                            />
                           </strong>
                         </span>
                         <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
                           Out{" "}
                           <strong className="font-medium text-starlight-blush">
-                            <TokenCell aggregate={group.output} mode={mode} />
+                            <TokenCell
+                              aggregate={group.output}
+                              unitKind={group.unitKind}
+                              mode={mode}
+                            />
                           </strong>
                         </span>
                       </div>

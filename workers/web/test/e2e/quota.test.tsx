@@ -1,5 +1,5 @@
 import { overviewResponseSchema, usageDailyResponseSchema } from "@bilan/shared/schemas";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -22,6 +22,20 @@ function sha256Hex(value: string): string {
 }
 
 const PRODUCERS_JSON = JSON.stringify({
+  ...Object.fromEntries(
+    ["agy-host-a", "agy-host-b"].map((id) => [
+      id,
+      {
+        token_sha256: sha256Hex("test-" + id),
+        display_name: id,
+        expected_interval_seconds: 0,
+        scopes: [
+          { source: "agy", kind: "usage_buckets" },
+          { source: "agy", kind: "quota_observations" },
+        ],
+      },
+    ]),
+  ),
   "debitmetre-main": {
     token_sha256: "c6c726663d39185c46966f2075416a8b8348523b809c7e09f1ea984631e98a9b",
     display_name: "debitmetre (Codex usage)",
@@ -1082,8 +1096,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       time_anomaly: "future_sampled_at",
     });
 
-    // AGY is quota-only: neither the CLI nor the overview may create AGY token
-    // usage rows or a fake zero total.
+    // Telemetre alone supplies quota observations and cannot create token rows.
     expect(overview.usage.rows.some((row) => row.source === "agy")).toBe(false);
 
     const pageResponse = await httpCall(`${webUrl}/?view=overview&tz=UTC&month=${overviewMonth}`);
@@ -1098,5 +1111,115 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     expect(pageResponse.body).toContain("future_sampled_at");
     expect(pageResponse.body).toContain("Latest attempt failed");
     expect(pageResponse.body).toContain("Latest attempt was empty");
+  });
+
+  it("ships AGY steps per account and keeps the latest complete quota across hosts", async () => {
+    if (!ingest || !web) {
+      throw new Error("workers unavailable");
+    }
+    const endpoint = baseUrl(ingest) + "/api/v1/ingest";
+    const root = path.join(tempDir, "agy-direct");
+    const stamp = utcSecond(new Date(Date.now() - 60_000));
+    const config = path.join(root, "config.json");
+    mkdirSync(root, { recursive: true });
+    for (const host of ["agy-host-a", "agy-host-b"]) {
+      const stateDir = path.join(root, host);
+      mkdirSync(stateDir);
+      const brain = path.join(stateDir, "brain");
+      writeFileSync(
+        config,
+        JSON.stringify({
+          state_dir: stateDir,
+          brain_dirs: [brain],
+          machine: host,
+          endpoint,
+          email_map: { "a@example.test": "account-a", "b@example.test": "account-b" },
+        }),
+      );
+      const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+      const run = (script: string, data: unknown) =>
+        new Promise<void>((resolve, reject) => {
+          const child = execFile(
+            python,
+            [path.join(repoRoot, "shippers", script + ".py"), "--config", config],
+            {
+              timeout: 60_000,
+              env: {
+                ...process.env,
+                BILAN_AGY_TOKEN: "test-" + host,
+                NO_PROXY: "localhost,127.0.0.1",
+                no_proxy: "localhost,127.0.0.1",
+              },
+            },
+            (error) => (error ? reject(error) : resolve()),
+          );
+          child.stdin?.end(JSON.stringify(data));
+        });
+      const quota = {
+        "gemini-5h": { remaining_fraction: host === "agy-host-a" ? 0.8 : 0.4 },
+        "gemini-weekly": { remaining_fraction: 0.9 },
+      };
+      await run("agy_statusline", { email: "a@example.test", quota });
+      if (host === "agy-host-a") {
+        const steps = [];
+        for (const [i, email] of ["a@example.test", "b@example.test"].entries()) {
+          await run("agy_statusline", { email, conversation_id: "c", version: "1.5.22" });
+          steps.push({
+            type: "PLANNER_RESPONSE",
+            step_index: i,
+            created_at: new Date().toISOString(),
+            model: "gemini-test",
+            input_tokens: 11 + i,
+            output_tokens: 3,
+            cache_read_tokens: 0,
+          });
+        }
+        const logs = path.join(brain, "c", ".system_generated", "logs");
+        mkdirSync(logs, { recursive: true });
+        writeJsonl(path.join(logs, "transcript.jsonl"), steps);
+      }
+      await run("agy", {});
+    }
+    const forbidden = await httpCall(endpoint, {
+      method: "POST",
+      headers: { authorization: "Bearer test-agy-host-a", "content-type": "application/json" },
+      body: JSON.stringify({
+        schema_version: 1,
+        batch_seq: 2,
+        quota_observations: [
+          {
+            sample_id: "forbidden",
+            source: "codex",
+            account: "test",
+            sampled_at: stamp,
+            status: "empty",
+            windows: [],
+          },
+        ],
+      }),
+    });
+    expect(forbidden.status).toBe(403);
+    const response = await httpCall(baseUrl(web) + "/api/v1/overview?tz=UTC");
+    const overview = overviewResponseSchema.parse(JSON.parse(response.body));
+    expect(overview.producers.find((p) => p.producer_id === "agy-host-a")).toMatchObject({
+      is_stale: false,
+      expected_interval_seconds: 0,
+    });
+    const quota = overview.quotas.subjects.find(
+      (s) => s.source === "agy" && s.account === "account-a",
+    );
+    expect(quota?.latest_valid).toMatchObject({
+      observer_machine: "agy-host-b",
+      windows: expect.arrayContaining([
+        expect.objectContaining({ remaining_percent: 40 }),
+        expect.objectContaining({ remaining_percent: 90 }),
+      ]),
+    });
+    const page = await httpCall(baseUrl(web) + "/usage?range=7d&tz=UTC");
+    expect(page.status).toBe(200);
+    for (const account of ["account-a", "account-b"]) {
+      expect(page.body).toContain("Usage breakdown for AGY · " + account);
+    }
+    expect(page.body).toContain(">Steps<");
   });
 });

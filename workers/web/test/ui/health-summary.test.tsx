@@ -81,6 +81,17 @@ function quotaSubject(): QuotaSubject {
 }
 
 describe("HealthSummary data freshness", () => {
+  it("labels an idle AGY collector as on-demand", () => {
+    const producer = {
+      ...healthyProducer,
+      display_name: "AGY workstation",
+      expected_interval_seconds: 0,
+      heartbeat_age_seconds: 86_400,
+    };
+    render(<HealthSummary overview={overviewWith([producer])} />);
+    expect(screen.getByText(/AGY workstation · On-demand/)).toBeTruthy();
+    expect(screen.queryByText("Stale")).toBeNull();
+  });
   it("uses the last successful sample, not a recent failed attempt", () => {
     const base = buildPopulatedOverview("UTC", FIXTURE_MONTH);
     const overview: OverviewResponse = {

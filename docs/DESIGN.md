@@ -13,7 +13,7 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex (ChatGPT Pro)** | **Included** (`debitmetre` `usage.jsonl`) | **Included** (`telemetre` Codex quota observations) | N/A | Push (`shippers/debitmetre.py` usage; `shippers/telemetre.py` quota) |
 | **OpenCode Go** | **Included** (`orihsus` `audit.jsonl`) | **Included** (`orihsus` `usage/YYYY-MM-DD.jsonl`) | N/A | Push (`shippers/orihsus.py`) |
-| **Antigravity (AGY)** | **Deferred** (currently requires manual pull; **never shown as `0`**) | **Included** (`telemetre` AGY quota observations) | N/A | Push (`shippers/telemetre.py`) |
+| **Antigravity (AGY)** | Direct push of CLI planner steps | Direct push or `telemetre` | N/A | Push (`shippers/agy.py`, `shippers/telemetre.py`) |
 | **OpenRouter** | N/A | N/A | **Included** (`/api/v1/credits`) | Pull (Worker Cron) |
 | **DeepSeek** | N/A | N/A | **Included** (`/user/balance`) | Pull (Worker Cron) |
 
@@ -28,7 +28,7 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 
 ### Explicit Non-Goals (Deferred Until After Real Usage)
 
-- AGY token usage ingestion or mutable-event range-revocation protocols (deferred while AGY token collection is manual).
+- Mutable-event range-revocation protocols.
 - Acting as an LLM proxy or touching live inference traffic.
 - Storing per-request raw logs, prompts, message bodies, tool arguments, or raw upstream credentials.
 - Assuming upstream collectors share one host (they may coexist today and split across hosts tomorrow).
@@ -105,7 +105,7 @@ flowchart LR
 Inherited from `debitmetre`, `orihsus`, and `telemetre`:
 
 1. **Uncollected Metrics Stay Absent (Never `0`)**:
-   - AGY has quota windows in v1 and **no** token usage collection; the UI shows AGY quota cards only and never renders an AGY token total of `0`.
+   - AGY quota-only installations omit token usage. The [direct-push extension](AGY_DIRECT_PUSH_DESIGN.md) supplies measured planner steps per account.
 2. **Actor & Unit Semantics (No False Equivalence)**:
    - **`actor_id` is NOT always a physical machine**: `debitmetre` emits machine aliases (`actor_kind = 'machine'`), whereas `orihsus` emits `gateway_key` caller identity names (`actor_kind = 'identity'`). Queries and UI label the dimension per source rather than calling `gateway_key` a machine.
    - **Unit counts**: v1 usage sources (`debitmetre`, `orihsus`) both count HTTP requests (`unit_kind = 'request'`); keeping `unit_kind` explicit prevents future non-request sources (e.g., steps) from ever being summed with HTTP requests.
@@ -492,7 +492,7 @@ Usage estimates use the 2026-12-03 standard USD text-rate snapshot for Codex and
 4. **Token Usage Summary (Timezone / Rolling interval switchable)**: the Overview links to the dedicated Usage view.
    - **Rolling intervals (`24h` / `7d` / `30d`)**: hour-bounded windows that include the current partial hour, with requests, input/output tokens, weighted input-token cache hit rate, and hourly (`24h`) or daily (`7d`/`30d`) trends split by source and accounting basis. Missing/incompatible cache counters and zero denominators show unavailable, not `0%`.
    - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) sortable breakdown tables for the selected rolling window, with detail, machine/identity and model views. The range API returns dimensional rows alongside time series for the same window, with separate token columns and explicit coverage.
-   - AGY token usage is not shown (and never displayed as `0`).
+   - AGY usage appears only when direct-push step buckets exist.
 
 ---
 

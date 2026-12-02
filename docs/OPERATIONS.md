@@ -19,12 +19,28 @@ Canonical design authority: [DESIGN.md](DESIGN.md). Task framing:
 | :--- | :--- | :--- | :--- | :--- |
 | Codex (ChatGPT Pro) | Push | — | `debitmetre` `usage.jsonl` | `telemetre` Codex observations |
 | OpenCode Go | Push | — | `orihsus` `audit.jsonl` | `orihsus` `usage/YYYY-MM-DD.jsonl` |
-| Antigravity (AGY) | Push | — | **Deferred; never shown as `0`** | `telemetre` AGY observations |
+| Antigravity (AGY) | Push | — | CLI transcript planner steps | CLI status line or `telemetre` |
 | OpenRouter | Worker Cron Pull | `/api/v1/credits` | — | — |
 | DeepSeek | Worker Cron Pull | `/user/balance` | — | — |
 
-AGY has quota cards only. It must never appear in a token-usage table, summary,
-daily row, or zero-valued placeholder.
+### AGY workstation setup
+
+Use a separate producer token and machine alias per workstation. Copy the AGY entry from
+[`ops/producers.example.json`](../ops/producers.example.json) into the ingest configuration,
+set its token hash and put the matching token in a local file. Use the same account aliases
+across machines that observe the same subscription.
+
+Save the [host configuration](AGY_DIRECT_PUSH_DESIGN.md#41-local-host-config-configjson)
+locally. Set `endpoint`, `token_file`, `machine`, and `email_map`. Add the
+[status line and two hooks](AGY_DIRECT_PUSH_DESIGN.md#42-agy-client-wiring) to the existing
+AGY configuration. Use absolute, quoted script and Python paths on Windows.
+Keep the state directory across upgrades and use a separate one for each producer.
+Do not point multiple producers at synchronized copies of the same transcript directory.
+
+Run `python shippers/agy.py --config <config-path> --no-heartbeat` for a manual flush.
+The first run reads existing transcripts; steps before the first account observation
+are unattributed. Later runs read new complete lines. To rescan after file changes,
+add `--backfill`. A short session inside the push cooldown flushes on the next start.
 
 ## 2. Two Workers, one D1 database
 
@@ -324,4 +340,4 @@ python -m unittest discover -s shippers/tests -v
 | Missing log / shorter or replaced log | Missing input blocks new reads, but a pending outbox is still retried first. A shorter or replaced log warns and restarts from zero, which can overwrite part of the active hour; quiesce writers and restore complete logs/state for exact totals. |
 | Heartbeat fresh but data old | Expected: liveness and data freshness are separate. |
 | Quota card stale | Check the shipper timer, the latest attempt warning, and the sample age. |
-| AGY token total missing | Expected in v1: AGY token usage is not collected and must not be shown as `0`. |
+| AGY token total missing | Check the workstation hook and run a manual flush. A telemetre-only installation supplies quotas. Nothing appears until a planner step is collected. |
