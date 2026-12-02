@@ -23,8 +23,8 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
    - **Ingest Worker (`bilan-ingest`)**: owns all writes — unified Push API (`POST /api/v1/ingest`) + Cron Pull adapters (OpenRouter, DeepSeek).
    - **Web/Read Worker (`bilan-web`)**: serves the TanStack Start SSR Overview/Usage application with file routes, URL search state and TanStack Query prefetch/hydration, plus the read-only query API (`GET /api/v1/*`) through a Hono server entry. Protected end-to-end by **Cloudflare Access (Zero Trust)** with `workers_dev = false` and `preview_urls = false`; D1 is server-only.
 2. **Normalized D1 storage** for 3 orthogonal telemetry kinds (`usage_buckets`, `quota_observations` + `quota_windows`, `balance_snapshots`) plus producer liveness (`producers`).
-3. **In-repo shipper scripts** (`shippers/`) for `debitmetre` (Codex token usage), `orihsus` (OpenCode Go token usage + quota), and `telemetre` (AGY & Codex quota observations) that run independently on any host.
-4. **Minimal, data-first dashboard** showing OpenRouter/DeepSeek balances, AGY / Codex / OpenCode Go quota windows + reset times, Codex & OpenCode Go periodic token usage summaries, and explicit shipper liveness vs. data freshness.
+3. **In-repo shipper scripts** (`shippers/`) for `debitmetre` (Codex token usage), `orihsus` (OpenCode Go token usage + quota), `telemetre` (AGY & Codex quota observations), and `agy` (workstation planner steps and quota) that run independently on any host.
+4. **Minimal, data-first dashboard** showing OpenRouter/DeepSeek balances, AGY / Codex / OpenCode Go quota windows + reset times, Codex and OpenCode Go usage summaries and AGY steps by account, and explicit shipper liveness vs. data freshness.
 
 ### Explicit Non-Goals (Deferred Until After Real Usage)
 
@@ -45,7 +45,7 @@ flowchart LR
         D["shippers/debitmetre.py<br/>(Codex usage.jsonl)"]
         O["shippers/orihsus.py<br/>(OpenCode audit + quota JSONL)"]
         T["shippers/telemetre.py<br/>(AGY + Codex quota observations)"]
-        X["Future shipper<br/>(usage / quota / balance)"]
+        X["shippers/agy.py<br/>(AGY planner steps + quota)"]
     end
 
     subgraph CloudAPIs["External APIs"]
@@ -395,6 +395,7 @@ Python 3 stdlib scripts (zero external dependencies), single-instance locked (`f
 | :--- | :--- | :--- | :--- |
 | `shippers/debitmetre.py` | `usage.jsonl` | `(codex, usage_buckets)` | `actor_kind='machine'`, `unit_kind='request'`. Aggregates touched UTC hours by `(machine_id, model, effort)` with per-column `*_counted` and `coverage_gaps`; supports `--backfill`. |
 | `shippers/orihsus.py` | `audit.jsonl` + `usage/YYYY-MM-DD.jsonl` | `(opencode, usage_buckets)`, `(opencode, quota_observations)` | `actor_kind='identity'` (`gateway_key`), `unit_kind='request'`. Each key poll maps to a `quota_observation` with `account = key_fingerprint`, `bucket_id = key_fingerprint`, `label = key_alias`, `slot = rolling/weekly/monthly`. |
+| `shippers/agy.py` | CLI transcript and status-line snapshots | `(agy, usage_buckets)`, `(agy, quota_observations)` | Attributes planner steps to the observed account and ships changed quota snapshots. |
 | `shippers/telemetre.py` | `telemetre` centre quota SQLite | `(agy, quota_observations)`, `(codex, quota_observations)` | Reads both `provider IN ('agy', 'codex')` quota observations only (no AGY token usage). Uses centre insertion-order cursor (`rowid` / `received_at`) or bounded idempotent rescan (never a single `sampled_after` timestamp cursor, which would drop late-arriving older `sampled_at` or same-second samples). Maps `provider` → `source`, `account` → `account`, `bucket_id` (AGY model group / Codex `limit_id`) & `slot` (e.g. `5h`/`weekly`) → `quota_windows.(bucket_id, slot)`. Ships all unsent observations including `error`/`empty`/`time_anomaly`. |
 
 ### 5.3 Pluggable Worker Pull Adapters (`scheduled` Cron on `bilan-ingest`)
@@ -457,7 +458,11 @@ bilan/
     ├── common.py               # Shared HTTPS push client, lockfile, batch_seq, retry
     ├── debitmetre.py
     ├── orihsus.py
-    └── telemetre.py
+    ├── telemetre.py
+    ├── agy.py
+    ├── agy_hook.py
+    ├── agy_statusline.py
+    └── agy_local.py
 ```
 
 ---
@@ -471,7 +476,7 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - **Producer Liveness**: `producers` list (`last_heartbeat_at`, `last_status`, `last_error`, stale indicator).
   - **Balances**: latest `balance_snapshots` per `(provider, account, currency)` with `sampled_at` age, 7d/30d **Net Balance Change (`net_delta`)**, and (where available, e.g. OpenRouter) **Reported Usage Delta**.
   - **Quotas** (AGY, Codex & OpenCode Go): for each `(source, account)` (where `orihsus` uses `account = key_fingerprint`, and `telemetre` uses configured account aliases for `agy` and `codex`), windows from the **single latest `status = 'ok' AND time_anomaly IS NULL` observation** (with `resets_at` & `sampled_at` age), plus the latest non-future-anomalous attempt status/error and any `time_anomaly` warnings surfaced separately.
-  - **Monthly Usage** (Codex & OpenCode Go): totals grouped by `(source, accounting_basis, actor_kind, actor_id, model, effort)` with separate token columns, `unit_kind`, `unit_count`, `coverage_gaps`, and per-column completeness flags (`is_partial`). Uncollected sources (AGY) are omitted, never returned as `0`.
+  - **Monthly Usage** (Codex, OpenCode Go and direct-push AGY): totals grouped by `(source, accounting_basis, actor_kind, actor_id, model, effort)` with separate token columns, `unit_kind`, `unit_count`, `coverage_gaps`, and per-column completeness flags (`is_partial`). AGY totals are also grouped by account and use steps as their unit. Sources with no usage buckets in the selected month are omitted.
 - `GET /api/v1/usage/daily?tz=Asia/Shanghai&month=2026-11`:
   - Daily aggregated rows per source for simple trend display (never summing across incompatible `accounting_basis` or `unit_kind`).
 - `GET /api/v1/usage/range?tz=Asia/Shanghai&window=24h` (`24h` | `7d` | `30d`):

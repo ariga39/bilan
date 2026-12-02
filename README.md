@@ -19,10 +19,9 @@ OpenRouter and DeepSeek balance path.
   usage, and latest-valid OpenCode Go, AGY, and Codex quota windows with
   failed/empty/clock-anomaly callouts.
 - Host shippers: `shippers/debitmetre.py` for Codex usage,
-  `shippers/orihsus.py` for OpenCode Go usage plus quota history, and
-  `shippers/telemetre.py` for AGY and Codex quota history. All use the Python 3
-  standard library only, durable cursors/outboxes, monotonic `batch_seq`, and
-  idle heartbeats.
+  `shippers/orihsus.py` for OpenCode Go usage plus quota history,
+  `shippers/telemetre.py` for AGY and Codex quota history, and `shippers/agy.py` for AGY workstation steps and quota. All use the Python 3
+  standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats; AGY workstation hooks push on demand.
 
 Usage estimates API value from a dated snapshot of standard text rates. Subscription billing and alerting remain out of scope. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
 

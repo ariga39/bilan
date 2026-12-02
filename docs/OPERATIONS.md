@@ -2,7 +2,7 @@
 
 This runbook describes how an operator provisions the two Workers against one D1
 database, protects the read surface with Cloudflare Access, creates scoped
-producer tokens, and runs the three shippers independently on separate hosts.
+producer tokens, and runs the shippers independently on separate hosts.
 It also defines the host-migration procedure and the v1 acceptance checklist.
 
 Everything here is a handoff for an operator. **This repository never deploys,
@@ -314,7 +314,7 @@ python -m unittest discover -s shippers/tests -v
 - [ ] All five v1 platforms render on the normal dashboard with zero manual
       pull: Codex usage/quota, OpenCode Go usage/quota, AGY quota, OpenRouter
       balance, DeepSeek balance.
-- [ ] AGY is absent from every token-usage view and is never rendered as `0`.
+- [ ] With quota observations alone, Usage omits AGY. After direct push supplies planner steps, Usage shows each account’s measured steps and tokens.
 - [ ] Codex and OpenCode Go token columns remain separate by source and
       `accounting_basis`; partial columns stay explicitly flagged.
 - [ ] DeepSeek differences are labeled net balance change, never spend/burn.
