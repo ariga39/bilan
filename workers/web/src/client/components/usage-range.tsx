@@ -5,6 +5,7 @@ import type {
   UsageRangeSeries,
   UsageRangeWindow,
 } from "@bilan/shared";
+import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { Activity, ChevronDown, Clock3 } from "lucide-react";
 import {
   Area,
@@ -369,6 +370,19 @@ function RangeSeriesPanel({
         ) : null}
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        Est. API value{" "}
+        {estimateLabel(
+          estimateValue(
+            range.rows.filter(
+              (row) =>
+                row.source === series.source &&
+                row.accounting_basis === series.accounting_basis &&
+                row.unit_kind === series.unit_kind,
+            ),
+          ),
+        )}
+      </p>
       <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
           <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
