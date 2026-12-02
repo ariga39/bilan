@@ -260,6 +260,18 @@ function RangeDetailTable({
         </span>
       ),
     },
+    {
+      id: "value",
+      header: "Est. API value",
+      accessorFn: (point) => point.valuation?.usd ?? undefined,
+      sortingFn: "basic",
+      sortUndefined: "last",
+      sortDescFirst: true,
+      cell: ({ row: { original: point } }) =>
+        point.valuation
+          ? estimateLabel({ ...point.valuation, requests: point.unit_count })
+          : "Unavailable",
+    },
     ...metricColumns<UsageRangePoint>(
       mode,
       TOKEN_COLUMNS.filter((column) =>

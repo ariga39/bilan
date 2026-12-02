@@ -105,16 +105,16 @@ export function estimateValue(rows: ReadonlyArray<UsageBreakdownRow>) {
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
-  maximumFractionDigits: 6,
+  maximumFractionDigits: 0,
 });
-export function estimateLabel(value: ReturnType<typeof estimateValue>): string {
+export function estimateLabel(
+  value: Pick<ReturnType<typeof estimateValue>, "usd" | "priced" | "requests">,
+): string {
   const amount =
     value.usd === null
       ? "Unavailable"
-      : value.usd > 0 && value.usd < 0.000001
-        ? "<$0.000001"
+      : value.usd > 0 && value.usd < 1
+        ? "<$1"
         : dollars.format(value.usd);
-  return value.priced === value.requests
-    ? amount
-    : amount + " · " + value.priced + "/" + value.requests + " requests priced";
+  return value.usd !== null && value.priced < value.requests ? amount + " subtotal" : amount;
 }

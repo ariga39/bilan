@@ -14,7 +14,7 @@ import {
   usageRangeHours,
   utcSecondIso,
 } from "@bilan/shared";
-import type { D1Database, D1Result } from "@cloudflare/workers-types";
+import type { D1Database } from "@cloudflare/workers-types";
 import type {
   BalanceHistoryResponse,
   BalanceHistorySeries,
@@ -108,13 +108,6 @@ interface UsageAggregateRow {
 
 interface UsageBucketRow extends UsageAggregateRow {
   bucket_start: string;
-}
-
-interface UsageRangeAggregateRow extends UsageCounters {
-  bucket_start: string;
-  source: string;
-  accounting_basis: string;
-  unit_kind: string;
 }
 
 interface SourceLatestUsageRow {
@@ -373,7 +366,7 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
 
 function usageBreakdownStatement(db: D1Database, range: { start: string; end: string }) {
   return db
-    .prepare(`SELECT source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
+    .prepare(`SELECT bucket_start, source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
            unit_count, coverage_gaps, input_tokens, input_counted, cached_tokens, cached_counted,
            uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
            output_tokens, output_counted, reasoning_tokens, reasoning_counted
@@ -383,7 +376,18 @@ function usageBreakdownStatement(db: D1Database, range: { start: string; end: st
     .bind(range.start, range.end);
 }
 
-function breakdownRows(buckets: Array<UsageAggregateRow>): Array<UsageBreakdownRow> {
+function addBucketValue(
+  value: { usd: number | null; priced: number },
+  bucket: UsageBucketRow,
+): void {
+  const usd = bucketValue(bucket);
+  if (usd !== null) {
+    value.usd = (value.usd ?? 0) + usd;
+    value.priced += bucket.unit_count;
+  }
+}
+
+function breakdownRows(buckets: Array<UsageBucketRow>): Array<UsageBreakdownRow> {
   const groups = new Map<
     string,
     UsageAggregateRow & { valuation: { usd: number | null; priced: number } }
@@ -400,15 +404,12 @@ function breakdownRows(buckets: Array<UsageAggregateRow>): Array<UsageBreakdownR
     ]);
     let group = groups.get(key);
     if (!group) {
-      group = { ...bucket, ...emptyUsageCounters(), valuation: { usd: null, priced: 0 } };
+      const { bucket_start: _start, ...row } = bucket;
+      group = { ...row, ...emptyUsageCounters(), valuation: { usd: null, priced: 0 } };
       groups.set(key, group);
     }
     addUsageCounters(group, bucket);
-    const usd = bucketValue(bucket);
-    if (usd !== null) {
-      group.valuation.usd = (group.valuation.usd ?? 0) + usd;
-      group.valuation.priced += bucket.unit_count;
-    }
+    addBucketValue(group.valuation, bucket);
   }
   return Array.from(groups.values(), (group) => withCompleteness(group));
 }
@@ -423,7 +424,7 @@ async function loadMonthlyUsage(
   const attribution = bucketAttributionForRange(timezone, range);
   const nowIso = utcSecondIso(now);
   const [usage, latestPerSource] = await Promise.all([
-    usageBreakdownStatement(db, range).all<UsageAggregateRow>(),
+    usageBreakdownStatement(db, range).all<UsageBucketRow>(),
     db
       .prepare(
         `SELECT source, MAX(bucket_start) AS latest
@@ -590,38 +591,10 @@ async function loadRangeUsage(
     month: "2-digit",
     day: "2-digit",
   });
-  const hourlyStatement = db
-    .prepare(
-      `SELECT bucket_start, source, accounting_basis, unit_kind,
-              SUM(unit_count) AS unit_count,
-              SUM(coverage_gaps) AS coverage_gaps,
-              SUM(input_tokens) AS input_tokens,
-              SUM(input_counted) AS input_counted,
-              SUM(cached_tokens) AS cached_tokens,
-              SUM(cached_counted) AS cached_counted,
-              SUM(uncached_tokens) AS uncached_tokens,
-              SUM(uncached_counted) AS uncached_counted,
-              SUM(cache_write_tokens) AS cache_write_tokens,
-              SUM(cache_write_counted) AS cache_write_counted,
-              SUM(output_tokens) AS output_tokens,
-              SUM(output_counted) AS output_counted,
-              SUM(reasoning_tokens) AS reasoning_tokens,
-              SUM(reasoning_counted) AS reasoning_counted
-       FROM usage_buckets
-       WHERE bucket_start >= ? AND bucket_start < ?
-         AND unit_count > 0
-       GROUP BY bucket_start, source, accounting_basis, unit_kind
-       ORDER BY bucket_start, source, accounting_basis, unit_kind`,
-    )
-    .bind(range.start, range.end);
-  // D1 returns one result per statement, in the same order and transaction.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- D1 batch types do not express heterogeneous tuples.
-  const [hourly, detail] = (await db.batch([
-    hourlyStatement,
-    usageBreakdownStatement(db, range),
-  ])) as [D1Result<UsageRangeAggregateRow>, D1Result<UsageAggregateRow>];
+  const detail = await usageBreakdownStatement(db, range).all<UsageBucketRow>();
 
   interface PointAccumulator extends UsageCounters {
+    valuation: { usd: number | null; priced: number };
     source: string;
     accounting_basis: string;
     unit_kind: string;
@@ -631,7 +604,7 @@ async function loadRangeUsage(
   }
 
   const points = new Map<string, PointAccumulator>();
-  for (const row of hourly.results) {
+  for (const row of detail.results) {
     const date = dateFormatter.format(new Date(row.bucket_start));
     const seriesKey = `${row.source}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
     const key =
@@ -647,6 +620,7 @@ async function loadRangeUsage(
         start: row.bucket_start,
         date,
         includes_current_hour: false,
+        valuation: { usd: null, priced: 0 },
         ...emptyUsageCounters(),
       };
       points.set(key, point);
@@ -656,6 +630,7 @@ async function loadRangeUsage(
     }
     point.includes_current_hour ||= row.bucket_start === range.current_hour_start;
     addUsageCounters(point, row);
+    addBucketValue(point.valuation, row);
   }
 
   interface SeriesAccumulator {
