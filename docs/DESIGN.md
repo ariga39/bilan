@@ -70,7 +70,7 @@ flowchart LR
     D -->|HTTPS Push| Ingest
     O -->|HTTPS Push| Ingest
     T -->|HTTPS Push| Ingest
-    X -.->|HTTPS Push| Ingest
+    X -->|HTTPS Push| Ingest
 
     Cron -->|Pull| OR
     Cron -->|Pull| DS
@@ -120,7 +120,7 @@ Inherited from `debitmetre`, `orihsus`, and `telemetre`:
    - **Per-subject grouping & no ghost windows**: each independently sampled subject is grouped by `(source, account)` — for `orihsus`, `account` maps to each upstream key's `key_fingerprint` so independently polled keys do not hide one another. The "current quota" view for each `(source, account)` reads windows exclusively from the **single latest `status = 'ok' AND time_anomaly IS NULL` observation** (by `sampled_at DESC, ingested_at DESC`). Windows that disappeared in the latest valid sample vanish immediately.
    - **Failures, empty samples & future-clock protection**: failed (`error`) or `empty` observations and `time_anomaly` flags from `telemetre` are stored explicitly in `quota_observations` and never converted into numeric readings (`0%` / `100%`). Latest-attempt status and data freshness exclude future-anomalous clocks (`time_anomaly IS NOT NULL` or `sampled_at` beyond allowed skew past `ingested_at`) from winning `MAX(sampled_at)`, and surface anomalous observations separately as explicit warnings so a bad future clock cannot permanently poison freshness.
 5. **Shipper Liveness ≠ Data Freshness**:
-   - Idle shippers may send an empty heartbeat (`usage_buckets: []`, etc.) to update `producers.last_heartbeat_at` and prove the timer/host is alive.
+   - Idle shippers may send an empty heartbeat (`usage_buckets: []`, etc.) to update `producers.last_heartbeat_at` and prove the timer/host is alive. On-demand producers use a zero expected interval and are exempt from heartbeat-age warnings.
    - **Data freshness is derived strictly from the data's own timestamps** (`MAX(quota_observations.sampled_at)`, `MAX(balance_snapshots.sampled_at)`, `MAX(usage_buckets.bucket_start)`). Uploading historical backfill or sending a heartbeat **never** makes stale quota/balance/usage data appear fresh.
 6. **Balance Delta Semantics**:
    - For balance-only snapshots (e.g., DeepSeek `/user/balance`), `balance(t2) - balance(t1)` mixes top-ups and usage and must be labeled strictly as **Net Balance Change (`net_delta`)**, never as "spend" or "burn".
@@ -203,7 +203,7 @@ Split into observation header + child windows so failed/empty samples, `time_ano
 CREATE TABLE quota_observations (
   producer_id      TEXT NOT NULL,
   sample_id        TEXT NOT NULL,             -- stable source sample ID (telemetre sample_id or deterministic orihsus poll key)
-  source           TEXT NOT NULL,             -- 'agy' | 'codex' | 'opencode' | 'agy'
+  source           TEXT NOT NULL,             -- 'agy' | 'codex' | 'opencode'
   account          TEXT NOT NULL DEFAULT 'default',
   observer_machine TEXT NOT NULL DEFAULT 'unknown', -- host that performed the quota sample
   sampled_at       TEXT NOT NULL,             -- UTC ISO-8601

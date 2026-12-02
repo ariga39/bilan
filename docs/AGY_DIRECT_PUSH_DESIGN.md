@@ -88,8 +88,8 @@ Each workstation acts as an independent `bilan` push producer (`producer_id`, e.
 flowchart LR
     subgraph Host["Workstation (1..N machines, Windows / macOS / Linux)"]
         AGY["agy CLI (unmodified)"]
-        SL["shippers/agy_statusline.py<br/>(sync, <30ms, no network)"]
-        HK["shippers/agy_hook.py<br/>(SessionStart + Stop, sync, <30ms)"]
+        SL["shippers/agy_statusline.py<br/>(synchronous, local only)"]
+        HK["shippers/agy_hook.py<br/>(SessionStart + Stop)"]
         SH["shippers/agy.py<br/>(detached background process)"]
 
         MAP[("account_timeline.json<br/>(conv_id -> account)")]
@@ -122,7 +122,7 @@ flowchart LR
    - Captures `email -> account` attribution for each `conversation_id` and records changed `quota` snapshots locally.
 2. **`shippers/agy_hook.py`** — Invoked by `agy` `SessionStart` and `Stop` hooks (synchronous, blocks agent loop).
    - **Must never do network I/O.**
-   - Immediately checks lock + cooldown; if due, spawns `shippers/agy.py` as a detached background process and prints `{}` to `stdout`.
+   - Wakes the shipper on SessionStart and checks the cooldown on Stop. When due, it spawns `shippers/agy.py` as a detached background process and prints `{}` to `stdout`.
 3. **`shippers/agy.py`** — Standalone replay-safe shipper reusing `shippers/common.py`.
    - Can be spawned by `agy_hook.py` **or** run manually / from an optional OS timer / with `--backfill`.
    - Reads local `transcript.jsonl` + `account_timeline.json` + `quota_spool.jsonl`, aggregates UTC hourly `usage_buckets`, and pushes to `bilan-ingest`.
@@ -148,19 +148,18 @@ Implementers **must** handle these four behaviors observed during live `agy` v1.
 4. **Quota cache lag & whole-snapshot deduplication in `statusLine`**:
    - Immediately after a turn finishes, `statusLine.quota` may still carry the previous cached fraction until the CLI refreshes in the background.
    - Because `bilan-web` renders quota cards strictly from the **single latest valid observation** per `(source, account)`, omitting unchanged windows would make them disappear from the card.
-   - **Rule**: Deduplicate by the **entire** normalized quota snapshot per account. If **any** window changes (`remaining_fraction`, `reset_time`, or the set of buckets), emit the full observation containing **all** current windows for that account. If the entire snapshot is identical to the last emitted snapshot for that account, skip emitting (no periodic duplicate re-emission).
+   - **Rule**: Deduplicate by the **entire** normalized quota snapshot per account. If the set of normalized `(slot, remaining_percent, resets_at)` tuples changes, emit the full observation containing **all** current windows for that account. If the entire snapshot is identical to the last emitted snapshot for that account, skip emitting (no periodic duplicate re-emission).
 
 ---
 
 ## 4. Local Configuration & State Files
 
-Default state directory: `~/.local/state/bilan-agy/` (Linux/macOS) or `%LOCALAPPDATA%\bilan-agy\` (Windows), overridable via `--state-dir` or `BILAN_AGY_STATE_DIR`.
+Default state directory: `~/.local/state/bilan-agy/` (Linux/macOS) or `%LOCALAPPDATA%\bilan-agy\` (Windows), overridden in order of precedence by `--state-dir`, `BILAN_AGY_STATE_DIR`, or the host configuration's `state_dir`.
 
 ### 4.1 Local Host Config (`config.json`)
 
 ```json
 {
-  "producer_id": "agy-win-laptop",
   "machine": "win-laptop",
   "endpoint": "https://ingest.example.com/api/v1/ingest",
   "token_file": "~/.config/bilan-agy/token",
@@ -270,7 +269,7 @@ One producer entry per machine (disjoint shard):
 ```
 
 > **`expected_interval_seconds: 0` (On-Demand / Event-Driven Producer)**:
-> Because `agy_hook.py` only runs while `agy` is actively used, a closed laptop will not emit idle heartbeats. Setting `expected_interval_seconds: 0` (or an explicit `liveness_mode: "on_demand"` field) instructs `bilan-web` to display `last_heartbeat_at` / `last_status` without raising false "stale/offline" alarms when the workstation is idle.
+> Because `agy_hook.py` only runs while `agy` is actively used, a closed laptop will not emit idle heartbeats. Setting `expected_interval_seconds: 0` instructs `bilan-web` to display `last_heartbeat_at` / `last_status` without raising false "stale/offline" alarms when the workstation is idle.
 
 ### 5.2 `usage_buckets` Mapping (`source = "agy"`)
 
@@ -295,22 +294,22 @@ Only `transcript.jsonl` lines with `"type": "PLANNER_RESPONSE"` are counted as m
 | `accounting_basis` | `"agy-transcript-v1"` |
 | `source_version` | `agy_version` from `account_timeline.json` (fallback `"unknown"`) |
 
-**Deduplication & Hour Rebuild**:
+**Deduplication and hourly replacements**:
 - Within a host, deduplicate steps by `(conversation_id, step_index)`.
-- Whenever any transcript file adds steps belonging to UTC hour `H`, recompute the complete bucket(s) for hour `H` across all local transcripts touching hour `H` and emit the replacement bucket (matching `bilan`'s idempotent full-bucket upsert semantics).
+- The shipper adds new steps to persisted hourly buckets and sends the complete replacement for each changed bucket. A transcript rescan with `--backfill` skips previously seen steps and preserves their original attribution.
 - **Important multi-machine constraint**: Do not file-sync `~/.gemini/antigravity-cli/brain/` across machines that have different `producer_id`s, or those synced transcripts will be counted by both producers.
 
 ### 5.3 `quota_observations` & `quota_windows` Mapping (`source = "agy"`)
 
 | Column | Value |
 | :--- | :--- |
-| `sample_id` | Deterministic ID from `quota_spool.jsonl` (stable across retries) |
+| `sample_id` | ID assigned at capture and stored in `quota_spool.jsonl` (stable across retries) |
 | `source` | `"agy"` |
 | `account` | Mapped account alias |
 | `observer_machine` | Configured `machine` alias |
 | `sampled_at` | UTC ISO-8601 timestamp from `quota_spool.jsonl` |
 | `interval_seconds` | `null` (event-driven passive observation) |
-| `status` | `"ok"` when `quota` has >= 1 bucket; `"empty"` if empty |
+| `status` | `"ok"`; ticks without an email or a usable window produce no observation |
 | `time_anomaly` | `null` (server-side future-clock protection in `bilan-web` still applies) |
 | `error_summary` | `null` |
 
@@ -324,54 +323,30 @@ Window key normalization from `statusLine.quota`:
 | `3p-weekly` | `"Claude and GPT models"` | `"3p-weekly"` | `10080` |
 | Any other `<key>` | `<key>` | `<key>` | `null` |
 
-- `remaining_percent`: `round(remaining_fraction * 100, 4)` (preserve `null` if missing; floor displayed value at `0` on read; flag out-of-range in `meta_json`).
-- `used_percent`: `null` (never fabricate if upstream reports remaining fraction; or keep consistent with `shippers/telemetre.py` — check `shippers/telemetre.py` exact convention during implementation!).
+- `remaining_percent` is the finite fraction clamped to [0, 1], multiplied by 100 and rounded to four decimal places. Missing or invalid fractions give `null`. A clamped value carries `out_of_range: true` in the window metadata.
+- `used_percent` is always `null`.
 - `resets_at`: `reset_time` if valid RFC3339 and `> 1970-01-01T00:00:00Z`, else `null` (epoch zero means window not yet triggered).
 - `meta_json`: bounded JSON with `{"origin": "agy-statusline", "plan_tier": ..., "agy_version": ...}`.
 
 ---
 
-## 6. Changes Required in `bilan`
+## 6. Worker behavior
 
-### 6.1 `packages/shared/` & `workers/ingest/`
-1. **Allow `(agy, usage_buckets)`**:
-   - Permit `source: "agy"` in `usage_buckets` validation (`unit_kind: "step"` is already supported by `bilan-ingest` and requires no change).
-2. **On-demand producer liveness**:
-   - Allow `expected_interval_seconds: 0` (or explicit `liveness_mode: "on_demand"`) in `INGEST_PRODUCERS_JSON` validation without breaking existing positive-interval producers.
-3. **No D1 schema migration required** (verify existing `CHECK` constraints in `migrations/` — `usage_buckets` already defines `unit_kind TEXT NOT NULL` and `account TEXT NOT NULL`).
+The ingest Worker resolves the producer from its Bearer token and checks the configured source/kind scopes. AGY usage uses the existing D1 schema with `unit_kind = "step"`.
 
-### 6.2 `workers/web/`
-1. **Remove the "AGY is quota-only" omission** when AGY `usage_buckets` rows exist:
-   - Render AGY usage in its own section/table grouped by `(account, machine, model)` with `unit_kind = "step"` and `accounting_basis = "agy-transcript-v1"`.
-   - Preserve the existing invariant: **never sum AGY (`step`) with Codex (`request`) or OpenCode Go (`request`)**, and if no AGY usage rows exist in D1, continue omitting AGY from usage rather than rendering `0`.
-   - Show `account` clearly for AGY rows (since multi-account switching is the primary use case).
-2. **Producer health card**:
-   - When `expected_interval_seconds === 0` (on-demand), render status as `on-demand` / `idle` rather than `stale` when `last_heartbeat_at` is older than a fixed interval, while still surfacing `last_status === 'error'`.
-3. **Quota cards**:
-   - Reuse existing `quota_observations` + `quota_windows` selection (`MAX(sampled_at)` per `(source, account)` across all producers). Multiple machines pushing the same `(agy, account)` naturally converge on the latest valid reading.
-   - Ensure `bucket_id` / `slot` naming matches `shippers/telemetre.py` if migrating from `telemetre-quota` to direct push so history stays continuous.
+Usage shows measured AGY steps by account, machine and model. Accounts and units remain distinct in monthly totals and rolling series. With no measured steps, the dashboard omits AGY usage.
 
-### 6.3 `shippers/`
-Add three stdlib-only Python 3.9+ scripts + unit tests:
-- `shippers/agy_statusline.py`
-- `shippers/agy_hook.py`
-- `shippers/agy.py`
-- `shippers/tests/test_agy_shipper.py`
+With `expected_interval_seconds: 0`, producer health shows `On-demand`. An old heartbeat does not mark the producer stale. Errors remain visible. Quota freshness uses the sample's own timestamp. A direct-push sample has a null interval and becomes stale after ten minutes. For each source and account, the quota card takes all windows from the latest valid observation across producers.
 
 ---
 
-## 7. Hook Detach & Cooldown Mechanics (`agy_hook.py`)
+## 7. Hook detach and cooldown
 
-1. Read `stdin` JSON (with a tight timeout/EOF read; ignore malformed stdin gracefully so `agy` is never blocked).
-2. Always print `{}` to `stdout` and flush before exiting (exit code `0` even on internal errors; log errors to a local file `agy-hook.log`, never to `stdout`).
-3. Check the modification time of `last_attempt`:
-   - If `hookEventName == "Stop"` and `now - last_push_attempt_at < min_push_interval_seconds` (default `60s`), exit immediately. Any trailing steps from a short session within the cooldown window remain safely in local state/transcripts and are flushed on the next `SessionStart`.
-   - If `hookEventName == "SessionStart"`, wake the shipper to replay any pending batches and scan for new data.
-4. Try non-blocking lock probe (or let `shippers/agy.py` exit quietly on `LockHeldError`).
-5. Spawn `shippers/agy.py --config <path> --no-heartbeat`:
-   - **Windows**: `subprocess.Popen(..., creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, close_fds=True)`.
-   - **POSIX**: `subprocess.Popen(..., start_new_session=True, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, close_fds=True)`.
-6. Exit `0` immediately (< 30ms total hook latency).
+The hook waits up to 100 ms for stdin and handles `SessionStart` and `Stop`. Session start always wakes the shipper. Stop skips the wake if the last POST attempt is within `min_push_interval_seconds` (default 60). The next wake can collect the remaining transcript steps.
+
+The hook launches `agy.py` with the same config and state directory and `--no-heartbeat`. It detaches the child on Windows and starts a new session on POSIX, with standard streams redirected to the null device. The shipper takes the single-writer lock. The hook returns `{}` without waiting for the upload and records handled errors by exception type in `agy-hook.log` when the state directory is available.
+
+The original callback latency target was under 30 ms. Measured Windows process medians were 99 ms for the status line and 101 ms for the hook.
 
 ---
 
@@ -383,14 +358,14 @@ Add three stdlib-only Python 3.9+ scripts + unit tests:
    - Maps `email` via `email_map`; hashes unmapped emails when `unmapped_account_policy == "hash"`; never persists raw email into `quota_spool.jsonl` or `account_timeline.json`.
    - Appends to `account_timeline.json` only when the observed account changes (no disk write on unchanged ticks); supports mid-session account switching without retroactive re-attribution.
    - Deduplicates by whole quota snapshot per account: skips when all windows are identical, and emits **all** current windows whenever any single window changes (no periodic duplicate re-emission).
-   - Completes in < 100ms with zero network calls.
+   - Captures locally without a network call.
 2. **`agy_hook.py`**:
    - Outputs valid `{}` JSON on `stdout` for `SessionStart` and `Stop` even when config is missing or broken.
    - Respects `min_push_interval_seconds` cooldown.
    - Spawns detached shipper without waiting for it to finish.
 3. **`shippers/agy.py`**:
    - Parses `PLANNER_RESPONSE` lines from synthetic `transcript.jsonl`, ignores `USER_INPUT` / `GENERIC`, handles trailing partial lines and malformed mid-file lines.
-   - Attributes conversations across two switched accounts (`pro-a`, `pro-b`) and falls back to `unattributed` for pre-existing conversations.
+   - Attributes conversations across two switched accounts (`pro-a`, `pro-b`) and uses the global timeline for conversations with no timeline of their own and falls back to `unattributed` when no eligible observation exists.
    - Preserves `NULL` vs `0` (`uncached_tokens`, `cache_write_tokens`, `reasoning_tokens` are `null`; `cache_read_tokens: 0` stays `0`).
    - Maps `1970-01-01T00:00:00Z` reset time to `null`.
    - Enforces single-writer lock, exact pending-envelope replay on lost ACK / 302 / 500, and advances cursors only on HTTP `200`.

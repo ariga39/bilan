@@ -100,6 +100,7 @@ placeholder hash:
 | :--- | :--- |
 | `debitmetre-main` | `(codex, usage_buckets)` |
 | `orihsus-main` | `(opencode, usage_buckets)`, `(opencode, quota_observations)` |
+| `agy-host-a` | `(agy, usage_buckets)`, `(agy, quota_observations)` |
 | `telemetre-quota` | `(agy, quota_observations)`, `(codex, quota_observations)` |
 
 The scopes are explicit tuples, not a source/kind Cartesian product. In
@@ -108,20 +109,19 @@ particular `telemetre-quota` must not be able to write Codex or AGY usage, and
 
 Token handling:
 
-- Prefer `--token-file` over `--token` so the token does not appear in process
-  arguments or shell history.
+- Use `token_file` in the AGY host config and `--token-file` for the scheduled shippers.
 - Store the token file as `root:bilan` mode `0640`, or `0600` owned by the
   shipper user. Never make it world-readable.
 - Put the same token on exactly one active writer for that `producer_id`.
 - `INGEST_PRODUCERS_JSON` accepts exactly one `token_sha256` per producer, so
   rotation is coordinated and brief downtime is expected:
-  1. Stop the shipper and disable its timer/unit.
+  1. Disable the hooks or timer and wait for the shipper to stop.
   2. Generate the new token into the protected file and compute its hash.
   3. Replace the single `token_sha256` in `INGEST_PRODUCERS_JSON` and deploy
      `bilan-ingest`.
-  4. Replace the host token file, start the same `producer_id` and state file,
+  4. Replace the host token file, run the shipper with the same producer and state,
      and verify the next push gets HTTP `200`.
-  5. Resume the timer only after that check. The old token now gets `401`; do
+  5. Resume the hooks or timer only after that check. The old token now gets `401`; do
      not run old and new tokens concurrently.
 - Never give two different logical datasets one token, and never commit a
   token, its plaintext, or a real hash to this repository.
@@ -150,7 +150,7 @@ no upstream/ingest secret. The verification commands and failure handling are in
 
 ## 5. Independent host schedules
 
-Each collector runs on its own host and timer. There is no central scheduler and
+The three scheduled collectors below each run on their own timer. AGY workstations use CLI hooks. There is no central scheduler and
 no manual pull step. The shipper lockfile is the single-writer guard: never run
 two timers or a manual run against the same state file at the same time.
 
@@ -201,6 +201,10 @@ stores its cursor/outbox beside its own state path, retries the identical
 ## 6. Host migration without double-counting
 
 `producer_id` identifies the dataset. Move the dataset, not a new identity.
+
+For an AGY workstation, close AGY, disable its hooks and any timer, and let the detached shipper finish. Copy every configured brain directory and the **entire state directory**, including any `pending.json`, along with the host config and token. Keep the same machine alias and scoped producer token. Update paths for the destination and run `python shippers/agy.py --config <config-path>` once to replay pending batches and confirm an ACK before enabling the callbacks there. Leave the old installation disabled.
+
+For the scheduled debitmetre, orihsus and telemetre shippers:
 
 1. **Pause the actual source writers as well as the shipper.** Stop and disable
    the service that writes this collector's input: `debitmetre`'s `usage.jsonl`

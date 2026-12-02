@@ -122,6 +122,8 @@ flowchart TD
 
 ## B4 — AGY & Codex Quota Windows with Anomaly & Clock-Skew Safety (`telemetre` → Control Plane)
 
+B4 describes the quota-only telemetre integration. The [workstation extension](AGY_DIRECT_PUSH_DESIGN.md) adds AGY usage independently.
+
 * **Dependencies**: B2 (Push ingest seam & shared shipper client); B3 for integrating into the shared Quota read/UI surface (host-side `telemetre` shipper development can start in parallel with B3).
 * **Goal / Outcome**:
   - **Actor / Caller**: Operator running the `telemetre` shipper against `telemetre`'s centre quota SQLite, and opening the web dashboard to monitor AGY and Codex quota windows.
