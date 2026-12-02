@@ -1,6 +1,6 @@
 import type { QuotaSubject } from "@bilan/shared";
 import { dashboardQuotaSubjects } from "@bilan/shared";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { QuotaOverview } from "@/components/quota-overview";
@@ -145,6 +145,26 @@ describe("QuotaOverview display", () => {
     expect(screen.getByText("codex-b")).toBeTruthy();
     expect(screen.getByText("Stale")).toBeTruthy();
   });
+
+  it.each(["codex", "agy"])(
+    "keeps each %s subscription's quota in its own named group",
+    (source) => {
+      render(
+        <QuotaOverview
+          quota={quota([
+            subject({ source, account: "personal" }),
+            subject({ source, account: "work", latest_valid: null }),
+          ])}
+        />,
+      );
+      expect(
+        within(screen.getByRole("group", { name: "personal" })).getAllByRole("progressbar"),
+      ).toHaveLength(2);
+      expect(
+        within(screen.getByRole("group", { name: "work" })).getByText("No valid quota windows."),
+      ).toBeTruthy();
+    },
+  );
 
   it("shows limited status and missing percentage without inventing zero", () => {
     const base = subject();
