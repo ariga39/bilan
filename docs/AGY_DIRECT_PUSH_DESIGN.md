@@ -95,7 +95,7 @@ flowchart LR
         MAP[("account_timeline.json<br/>(conv_id -> account)")]
         QS[("quota_spool.jsonl<br/>(deduped quota snapshots)")]
         TR[("~/.gemini/antigravity-cli/brain/<br/>*/.system_generated/logs/transcript.jsonl")]
-        ST[(".bilan-agy-state.json<br/>(cursors, batch_seq, pending envelope)")]
+        ST[(".bilan-agy-state.json + pending.json<br/>(committed state and outbox)")]
 
         AGY -->|statusLine stdin| SL
         SL --> MAP
@@ -241,27 +241,11 @@ Default state directory: `~/.local/state/bilan-agy/` (Linux/macOS) or `%LOCALAPP
    - **Write minimization & concurrency**: Recording per-`conversation_id` timelines only when the account changes avoids disk writes on routine `statusLine` refreshes while preventing cross-attribution if two `agy` windows run concurrently under different accounts. *(Note: in `agy -i "<prompt>"` mode, the very first step's `created_at` can occasionally precede the first `statusLine` `email` tick by ~1–2s and will fall back to `"unattributed"` under strict `observed_at <= created_at`.)*
 
 2. **`quota_spool.jsonl`** (append-only JSONL, rotated/compacted only after HTTP `200` ACK advances the cursor):
-   Each line is one normalized observation ready for `shippers/agy.py`:
-   ```json
-   {
-     "sample_id": "agy-sl-pro-a-20261202T204525Z-a1b2c3d4",
-     "account": "pro-a",
-     "plan_tier": "Google AI Pro",
-     "agy_version": "1.5.22",
-     "sampled_at": "2026-12-02T20:45:25Z",
-     "quota": {
-       "gemini-5h": { "remaining_fraction": 0.86834, "reset_time": "2026-12-03T01:27:50Z", "reset_in_seconds": 16944 }
-     }
-   }
-   ```
+   Each line contains one ingest observation with `sample_id`, `source`, `account`, `observer_machine`, `sampled_at`, `status`, `interval_seconds` and the full normalized `windows` array described in §5.3. Each window carries its metadata in `meta_json`.
 
-3. **`.bilan-agy-state.json`**:
-   - Follows the exact durability contract of `shippers/debitmetre.py` / `orihsus.py` / `telemetre.py`:
-     - `batch_seq` (monotonic int)
-     - `pending_envelope` (exact JSON payload persisted **before** HTTP POST; retried verbatim on failure/timeout/non-200)
-     - `last_push_attempt_at` / `last_push_ok_at` (used by `agy_hook.py` cooldown)
-     - `quota_spool_cursor` (inode/generation + byte offset)
-     - `transcript_files` map: `path -> { size, mtime_ns, byte_offset, seen_steps_digest }` + touched UTC hour rebuilds.
+3. **`.bilan-agy-state.json`** stores the committed `batch_seq`, file cursors (`files`), seen planner step indices (`steps`), accumulated hourly `buckets` and last push timestamps.
+4. **`pending.json`** stores the exact `batches`, acknowledged batch count (`acked`) and next state (`next`). The shipper retries the first unacknowledged batch and commits the next state once all batches receive HTTP 200.
+5. **`last_attempt`** is touched immediately before each POST. Its modification time lets the hook check cooldown without loading the full shipper state.
 
 ---
 
@@ -380,9 +364,9 @@ Add three stdlib-only Python 3.9+ scripts + unit tests:
 
 1. Read `stdin` JSON (with a tight timeout/EOF read; ignore malformed stdin gracefully so `agy` is never blocked).
 2. Always print `{}` to `stdout` and flush before exiting (exit code `0` even on internal errors; log errors to a local file `agy-hook.log`, never to `stdout`).
-3. Check `last_push_attempt_at` in `.bilan-agy-state.json`:
+3. Check the modification time of `last_attempt`:
    - If `hookEventName == "Stop"` and `now - last_push_attempt_at < min_push_interval_seconds` (default `60s`), exit immediately. Any trailing steps from a short session within the cooldown window remain safely in local state/transcripts and are flushed on the next `SessionStart`.
-   - If `hookEventName == "SessionStart"`, always spawn if `pending_envelope` is non-empty or unsent quota/transcript changes exist.
+   - If `hookEventName == "SessionStart"`, wake the shipper to replay any pending batches and scan for new data.
 4. Try non-blocking lock probe (or let `shippers/agy.py` exit quietly on `LockHeldError`).
 5. Spawn `shippers/agy.py --config <path> --no-heartbeat`:
    - **Windows**: `subprocess.Popen(..., creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, close_fds=True)`.
