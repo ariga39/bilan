@@ -205,6 +205,7 @@ export interface UsageCounters {
 }
 
 export interface UsageBreakdownRow extends UsageCounters {
+  account?: string | null | undefined;
   valuation?: { usd: number | null; priced: number } | undefined;
   source: string;
   accounting_basis: string;
@@ -237,6 +238,7 @@ export interface MonthlyUsage {
 }
 
 export interface DailyUsageRow extends UsageCounters {
+  account?: string | null | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;
@@ -291,6 +293,7 @@ export interface UsageRangeTotals extends UsageCounters {
 }
 
 export interface UsageRangeSeries {
+  account?: string | null | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;

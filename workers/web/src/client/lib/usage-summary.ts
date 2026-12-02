@@ -38,6 +38,7 @@ export interface TokenAggregate {
 }
 
 export interface UsageGroupFields {
+  account?: string | null | undefined;
   key: string;
   source: string;
   accountingBasis: string;
@@ -75,10 +76,10 @@ export function isAggregatePartial(aggregate: TokenAggregate): boolean {
   return aggregate.counted < aggregate.units;
 }
 
-export function aggregateTitle(aggregate: TokenAggregate): string {
+export function aggregateTitle(aggregate: TokenAggregate, unit = "requests"): string {
   const titleParts = [formatNumber(aggregate.value ?? 0)];
   if (isAggregatePartial(aggregate)) {
-    titleParts.push(`${formatNumber(aggregate.counted)}/${formatNumber(aggregate.units)} requests`);
+    titleParts.push(`${formatNumber(aggregate.counted)}/${formatNumber(aggregate.units)} ${unit}`);
   }
   return titleParts.join(" · ");
 }
@@ -173,16 +174,23 @@ export function buildBreakdownTree(
   return groupLevel(rows, [], primary);
 }
 
-function groupKey(row: { source: string; accounting_basis: string; unit_kind: string }): string {
-  return `${row.source}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
+function groupKey(row: {
+  account?: string | null | undefined;
+  source: string;
+  accounting_basis: string;
+  unit_kind: string;
+}): string {
+  return `${row.source}\u0000${row.account ?? ""}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
 }
 
 function emptyGroup<Row>(row: {
+  account?: string | null | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;
 }): UsageGroup<Row> {
   return {
+    account: row.account,
     key: groupKey(row),
     source: row.source,
     accountingBasis: row.accounting_basis,
@@ -346,10 +354,12 @@ export function meteredCaption(
     includeGapsWhenPartial = true,
     mentionZeroGaps = true,
     basis = "columns",
+    unit = "requests",
   }: {
     includeGapsWhenPartial?: boolean;
     mentionZeroGaps?: boolean;
     basis?: CoverageBasis;
+    unit?: string;
   } = {},
 ): { text: string; title: string } | null {
   const coverage = coverageSummary(requests, gaps, aggregates, basis);
@@ -365,7 +375,7 @@ export function meteredCaption(
         : `${coverage.percent}% metered`;
   return {
     text,
-    title: `${formatNumber(coverage.minCounted)} of ${formatNumber(coverage.requests)} requests reported tokens${
+    title: `${formatNumber(coverage.minCounted)} of ${formatNumber(coverage.requests)} ${unit} reported tokens${
       mentionZeroGaps || coverage.gaps > 0 ? ` (${formatNumber(coverage.gaps)} uncounted)` : ""
     }`,
   };

@@ -5,7 +5,7 @@ import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, formatNumber } from "@/lib/format";
-import { monthLabel, sourceLabel, usagePeriod } from "@/lib/usage";
+import { monthLabel, sourceLabel, unitLabel, usagePeriod } from "@/lib/usage";
 import {
   formatCoverageTag,
   isAggregatePartial,
@@ -80,6 +80,7 @@ export function UsageEntry({
                 includeGapsWhenPartial: false,
                 mentionZeroGaps: false,
                 basis: overallCoverageBasis(item.source),
+                unit: unitLabel(item.unitKind).toLowerCase(),
               });
               const inputPartial = item.input.value !== null && isAggregatePartial(item.input);
               const outputPartial = item.output.value !== null && isAggregatePartial(item.output);
@@ -89,7 +90,9 @@ export function UsageEntry({
                   className="min-w-0 rounded-xl border border-starlight-gold/20 bg-starlight-night/80 px-3.5 py-2.5"
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm font-medium">{sourceLabel(item.source)}</span>
+                    <span className="text-sm font-medium">
+                      {sourceLabel(item.source, item.account)}
+                    </span>
                     {metered ? (
                       <span className="text-[11px] text-muted-foreground" title={metered.title}>
                         {metered.text}
@@ -98,7 +101,9 @@ export function UsageEntry({
                   </div>
                   <dl className="mt-2 grid grid-cols-3 gap-2">
                     <div className="min-w-0">
-                      <dt className="text-[11px] text-muted-foreground">Requests</dt>
+                      <dt className="text-[11px] text-muted-foreground">
+                        {unitLabel(item.unitKind)}
+                      </dt>
                       <dd
                         className="truncate text-base font-semibold tabular-nums"
                         title={formatNumber(item.requests)}
@@ -114,7 +119,7 @@ export function UsageEntry({
                           item.input.value === null
                             ? "Not reported"
                             : inputPartial
-                              ? `${formatNumber(item.input.value)} (${formatNumber(item.input.counted)}/${formatNumber(item.requests)} requests)`
+                              ? `${formatNumber(item.input.value)} (${formatNumber(item.input.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
                               : formatNumber(item.input.value)
                         }
                       >
@@ -134,7 +139,7 @@ export function UsageEntry({
                           item.output.value === null
                             ? "Not reported"
                             : outputPartial
-                              ? `${formatNumber(item.output.value)} (${formatNumber(item.output.counted)}/${formatNumber(item.requests)} requests)`
+                              ? `${formatNumber(item.output.value)} (${formatNumber(item.output.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
                               : formatNumber(item.output.value)
                         }
                       >

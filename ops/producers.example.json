@@ -14,6 +14,15 @@
       { "source": "opencode", "kind": "quota_observations" }
     ]
   },
+  "agy-host-a": {
+    "token_sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+    "display_name": "AGY (machine-a)",
+    "expected_interval_seconds": 0,
+    "scopes": [
+      { "source": "agy", "kind": "usage_buckets" },
+      { "source": "agy", "kind": "quota_observations" }
+    ]
+  },
   "telemetre-quota": {
     "token_sha256": "0000000000000000000000000000000000000000000000000000000000000003",
     "display_name": "telemetre (AGY + Codex quota)",

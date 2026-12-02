@@ -8,7 +8,9 @@ import { cn } from "@/lib/utils";
 
 function requiresAttention(producer: ProducerHealth): boolean {
   return (
-    producer.is_stale || producer.last_status === "error" || producer.last_heartbeat_at === null
+    producer.is_stale ||
+    producer.last_status === "error" ||
+    (producer.expected_interval_seconds > 0 && producer.last_heartbeat_at === null)
   );
 }
 
@@ -102,7 +104,11 @@ function CollectorCard({ producer }: { producer: ProducerHealth }) {
         </div>
         <div className="flex flex-wrap justify-between gap-2">
           <span className="text-muted-foreground">Expected</span>
-          <span>every {formatSpan(producer.expected_interval_seconds)}</span>
+          <span>
+            {producer.expected_interval_seconds
+              ? "every " + formatSpan(producer.expected_interval_seconds)
+              : "On-demand"}
+          </span>
         </div>
         {producer.last_error ? (
           <p className="mt-1 rounded-md border border-destructive/20 bg-destructive/5 px-2 py-1.5 text-xs leading-snug text-destructive">
@@ -128,7 +134,9 @@ export function HealthSummary({ overview }: { overview: OverviewResponse }) {
           </span>
           {healthy.map((producer) => (
             <Badge key={producer.producer_id} variant="outline" className="text-[11px]">
-              {producer.display_name} · {formatAge(producer.heartbeat_age_seconds)}
+              {producer.display_name} ·{" "}
+              {producer.expected_interval_seconds === 0 ? "On-demand · " : ""}
+              {formatAge(producer.heartbeat_age_seconds)}
             </Badge>
           ))}
         </div>

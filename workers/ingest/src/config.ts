@@ -24,7 +24,7 @@ const producerScopeSchema = z.object({
 const producerConfigSchema = z.object({
   token_sha256: z.string().regex(/^[a-fA-F0-9]{64}$/u),
   display_name: z.string().min(1).max(200),
-  expected_interval_seconds: z.number().int().positive().default(3600),
+  expected_interval_seconds: z.number().int().nonnegative().default(3600),
   scopes: z.array(producerScopeSchema).default([]),
 });
 

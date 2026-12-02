@@ -44,13 +44,13 @@ Do not substitute bare/vanilla HTML+JS or alternate stacks without explicit new 
   - `bilan-web` must keep `workers_dev = false`, `preview_urls = false`, zero write routes, and zero upstream/ingest secrets.
   - `bilan-ingest` must expose zero read/UI routes and resolve `producer_id` strictly from the authenticated scoped Bearer token.
 - **Accounting integrity**:
-  - Never display uncollected metrics (e.g., AGY token usage) as `0`.
+  - Never display uncollected metrics as `0`.
   - Never label balance-only differences (e.g., DeepSeek `net_delta`) as spend/burn.
   - Never collapse `NULL` into `0`, never sum across incompatible `accounting_basis` or `unit_kind`, and never present partial token sums (`SUM(col_counted) < SUM(unit_count)`) as complete totals.
   - Never let heartbeats or historical backfills refresh data freshness, and never let future-anomalous clocks poison `MAX(sampled_at)`.
 
 ## Scope discipline & community reuse
 
-- Do not implement v2 features (automated price synchronization, subscription ledger UI, AGY token ingestion, alerting webhooks) in advance.
+- Do not implement v2 features (automated price synchronization, subscription ledger UI, alerting webhooks) in advance.
 - Do not modify upstream repositories (`debitmetre`, `orihsus`, `telemetre`) as part of tasks in this repository.
 - Prefer mature, well-maintained libraries already in the locked stack (`Hono`, `shadcn/ui`, `Recharts`, `wrangler`, Python stdlib) over bespoke reinvention.

@@ -2,7 +2,7 @@
 
 This runbook describes how an operator provisions the two Workers against one D1
 database, protects the read surface with Cloudflare Access, creates scoped
-producer tokens, and runs the three shippers independently on separate hosts.
+producer tokens, and runs the shippers independently on separate hosts.
 It also defines the host-migration procedure and the v1 acceptance checklist.
 
 Everything here is a handoff for an operator. **This repository never deploys,
@@ -19,12 +19,28 @@ Canonical design authority: [DESIGN.md](DESIGN.md). Task framing:
 | :--- | :--- | :--- | :--- | :--- |
 | Codex (ChatGPT Pro) | Push | — | `debitmetre` `usage.jsonl` | `telemetre` Codex observations |
 | OpenCode Go | Push | — | `orihsus` `audit.jsonl` | `orihsus` `usage/YYYY-MM-DD.jsonl` |
-| Antigravity (AGY) | Push | — | **Deferred; never shown as `0`** | `telemetre` AGY observations |
+| Antigravity (AGY) | Push | — | CLI transcript planner steps | CLI status line or `telemetre` |
 | OpenRouter | Worker Cron Pull | `/api/v1/credits` | — | — |
 | DeepSeek | Worker Cron Pull | `/user/balance` | — | — |
 
-AGY has quota cards only. It must never appear in a token-usage table, summary,
-daily row, or zero-valued placeholder.
+### AGY workstation setup
+
+Use a separate producer token and machine alias per workstation. Copy the AGY entry from
+[`ops/producers.example.json`](../ops/producers.example.json) into the ingest configuration,
+set its token hash and put the matching token in a local file. Use the same account aliases
+across machines that observe the same subscription.
+
+Save the [host configuration](AGY_DIRECT_PUSH_DESIGN.md#41-local-host-config-configjson)
+locally. Set `endpoint`, `token_file`, `machine`, and `email_map`. Add the
+[status line and two hooks](AGY_DIRECT_PUSH_DESIGN.md#42-agy-client-wiring) to the existing
+AGY configuration. Use absolute, quoted script and Python paths on Windows.
+Keep the state directory across upgrades and use a separate one for each producer.
+Do not point multiple producers at synchronized copies of the same transcript directory.
+
+Run `python shippers/agy.py --config <config-path> --no-heartbeat` for a manual flush.
+The first run reads existing transcripts; steps before the first account observation
+are unattributed. Later runs read new complete lines. To rescan after file changes,
+add `--backfill`. A short session inside the push cooldown flushes on the next start.
 
 ## 2. Two Workers, one D1 database
 
@@ -84,6 +100,7 @@ placeholder hash:
 | :--- | :--- |
 | `debitmetre-main` | `(codex, usage_buckets)` |
 | `orihsus-main` | `(opencode, usage_buckets)`, `(opencode, quota_observations)` |
+| `agy-host-a` | `(agy, usage_buckets)`, `(agy, quota_observations)` |
 | `telemetre-quota` | `(agy, quota_observations)`, `(codex, quota_observations)` |
 
 The scopes are explicit tuples, not a source/kind Cartesian product. In
@@ -92,20 +109,19 @@ particular `telemetre-quota` must not be able to write Codex or AGY usage, and
 
 Token handling:
 
-- Prefer `--token-file` over `--token` so the token does not appear in process
-  arguments or shell history.
+- Use `token_file` in the AGY host config and `--token-file` for the scheduled shippers.
 - Store the token file as `root:bilan` mode `0640`, or `0600` owned by the
   shipper user. Never make it world-readable.
 - Put the same token on exactly one active writer for that `producer_id`.
 - `INGEST_PRODUCERS_JSON` accepts exactly one `token_sha256` per producer, so
   rotation is coordinated and brief downtime is expected:
-  1. Stop the shipper and disable its timer/unit.
+  1. Disable the hooks or timer and wait for the shipper to stop.
   2. Generate the new token into the protected file and compute its hash.
   3. Replace the single `token_sha256` in `INGEST_PRODUCERS_JSON` and deploy
      `bilan-ingest`.
-  4. Replace the host token file, start the same `producer_id` and state file,
+  4. Replace the host token file, run the shipper with the same producer and state,
      and verify the next push gets HTTP `200`.
-  5. Resume the timer only after that check. The old token now gets `401`; do
+  5. Resume the hooks or timer only after that check. The old token now gets `401`; do
      not run old and new tokens concurrently.
 - Never give two different logical datasets one token, and never commit a
   token, its plaintext, or a real hash to this repository.
@@ -134,7 +150,7 @@ no upstream/ingest secret. The verification commands and failure handling are in
 
 ## 5. Independent host schedules
 
-Each collector runs on its own host and timer. There is no central scheduler and
+The three scheduled collectors below each run on their own timer. AGY workstations use CLI hooks. There is no central scheduler and
 no manual pull step. The shipper lockfile is the single-writer guard: never run
 two timers or a manual run against the same state file at the same time.
 
@@ -185,6 +201,10 @@ stores its cursor/outbox beside its own state path, retries the identical
 ## 6. Host migration without double-counting
 
 `producer_id` identifies the dataset. Move the dataset, not a new identity.
+
+For an AGY workstation, close AGY, disable its hooks and any timer, and let the detached shipper finish. Copy every configured brain directory and the **entire state directory**, including any `pending.json`, along with the host config and token. Keep the same machine alias and scoped producer token. Update paths for the destination and run `python shippers/agy.py --config <config-path>` once to replay pending batches and confirm an ACK before enabling the callbacks there. Leave the old installation disabled.
+
+For the scheduled debitmetre, orihsus and telemetre shippers:
 
 1. **Pause the actual source writers as well as the shipper.** Stop and disable
    the service that writes this collector's input: `debitmetre`'s `usage.jsonl`
@@ -298,7 +318,7 @@ python -m unittest discover -s shippers/tests -v
 - [ ] All five v1 platforms render on the normal dashboard with zero manual
       pull: Codex usage/quota, OpenCode Go usage/quota, AGY quota, OpenRouter
       balance, DeepSeek balance.
-- [ ] AGY is absent from every token-usage view and is never rendered as `0`.
+- [ ] With quota observations alone, Usage omits AGY. After direct push supplies planner steps, Usage shows each account’s measured steps and tokens.
 - [ ] Codex and OpenCode Go token columns remain separate by source and
       `accounting_basis`; partial columns stay explicitly flagged.
 - [ ] DeepSeek differences are labeled net balance change, never spend/burn.
@@ -324,4 +344,4 @@ python -m unittest discover -s shippers/tests -v
 | Missing log / shorter or replaced log | Missing input blocks new reads, but a pending outbox is still retried first. A shorter or replaced log warns and restarts from zero, which can overwrite part of the active hour; quiesce writers and restore complete logs/state for exact totals. |
 | Heartbeat fresh but data old | Expected: liveness and data freshness are separate. |
 | Quota card stale | Check the shipper timer, the latest attempt warning, and the sample age. |
-| AGY token total missing | Expected in v1: AGY token usage is not collected and must not be shown as `0`. |
+| AGY token total missing | Check the workstation hook and run a manual flush. A telemetre-only installation supplies quotas. Nothing appears until a planner step is collected. |

@@ -1,10 +1,8 @@
 # bilan
 
-Personal AI consumption aggregator on Cloudflare Workers + D1. This checkout
-implements **B2, B3, and B4**: multi-machine Codex token usage pushed by
+Personal AI consumption aggregator on Cloudflare Workers + D1. It collects multi-machine Codex token usage pushed by
 `debitmetre`, OpenCode Go usage and per-key quota windows pushed by `orihsus`,
-and AGY plus Codex quota windows pushed by `telemetre`, alongside the B1
-OpenRouter and DeepSeek balance path.
+and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation steps and quotas from direct push and balance snapshots from OpenRouter and DeepSeek.
 
 - Write Worker (`bilan-ingest`): scoped, replay-safe `POST /api/v1/ingest` on
   its own HTTPS hostname, plus scheduled pull adapters, D1 writes, and
@@ -15,16 +13,14 @@ OpenRouter and DeepSeek balance path.
   write routes and no upstream/ingest credentials. `workers_dev` and preview URLs are disabled.
 - Shared D1 database: `producers`, `balance_snapshots`, `usage_buckets`, `quota_observations`, and `quota_windows`.
 - Dashboard: producer heartbeat health, balances, 7d/30d net balance change,
-  OpenRouter reported usage delta, Codex machine and OpenCode Go identity token
-  usage, and latest-valid OpenCode Go, AGY, and Codex quota windows with
+  OpenRouter reported usage delta, Codex machine, OpenCode Go identity, and AGY account and machine usage, and latest-valid OpenCode Go, AGY, and Codex quota windows with
   failed/empty/clock-anomaly callouts.
 - Host shippers: `shippers/debitmetre.py` for Codex usage,
-  `shippers/orihsus.py` for OpenCode Go usage plus quota history, and
-  `shippers/telemetre.py` for AGY and Codex quota history. All use the Python 3
-  standard library only, durable cursors/outboxes, monotonic `batch_seq`, and
-  idle heartbeats.
+  `shippers/orihsus.py` for OpenCode Go usage plus quota history,
+  `shippers/telemetre.py` for AGY and Codex quota history, and `shippers/agy.py` for AGY workstation steps and quota. All use the Python 3
+  standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats; AGY workstation hooks push on demand.
 
-Usage estimates API value from a dated snapshot of standard text rates. AGY token usage, subscription billing, and alerting remain out of scope.
+Usage estimates API value from a dated snapshot of standard text rates. Subscription billing and alerting remain out of scope. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
 
 ## Layout
 
@@ -393,8 +389,7 @@ API, and dashboard:
   current reading or pin freshness, even when the upstream anomaly flag is
   absent. The read selection excludes any sample more than 5 minutes ahead of
   its own ingestion time.
-- AGY is quota-only on the dashboard and is omitted from token usage totals
-  (never rendered as `0`).
+- A quota-only installation omits AGY from Usage. Direct-push workstations add steps grouped by account and machine.
 
 The existing local migration already includes the B3 quota schema:
 

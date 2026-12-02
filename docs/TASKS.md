@@ -122,6 +122,8 @@ flowchart TD
 
 ## B4 — AGY & Codex Quota Windows with Anomaly & Clock-Skew Safety (`telemetre` → Control Plane)
 
+B4 describes the quota-only telemetre integration. The [workstation extension](AGY_DIRECT_PUSH_DESIGN.md) adds AGY usage independently.
+
 * **Dependencies**: B2 (Push ingest seam & shared shipper client); B3 for integrating into the shared Quota read/UI surface (host-side `telemetre` shipper development can start in parallel with B3).
 * **Goal / Outcome**:
   - **Actor / Caller**: Operator running the `telemetre` shipper against `telemetre`'s centre quota SQLite, and opening the web dashboard to monitor AGY and Codex quota windows.
@@ -164,7 +166,7 @@ flowchart TD
   - Preserve every v1 security, privacy, and accounting invariant in [docs/DESIGN.md](DESIGN.md): zero manual-pull acceptance (§1), logical `producer_id` migration invariance (§2.2), locked tech stack & linting (§6), two-Worker secret/route isolation and disabled `workers.dev`/preview URLs (§9), and zero prompt/raw-key persistence (§9).
 * **Non-goals**:
   - No actual production deployment or secret provisioning.
-  - No v2 features (automated price updates, subscription ledger, alerting, or AGY token ingestion).
+  - No automated price updates, subscription ledger, or alerting. The subsequent AGY direct-push extension is specified in [AGY_DIRECT_PUSH_DESIGN.md](AGY_DIRECT_PUSH_DESIGN.md).
 * **Evidence**:
   - **Falsifiable entry-path observations**:
     1. Execute a clean end-to-end local verification combining mocked OpenRouter/DeepSeek Cron pulls + `debitmetre`, `orihsus`, and `telemetre` shippers running from separate working directories/state files (simulating independent hosts), with zero manual-pull steps: observe all 5 platforms render coherently on one dashboard page.

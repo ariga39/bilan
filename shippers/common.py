@@ -10,12 +10,10 @@ in each shipper.
 from __future__ import annotations
 
 import errno
-import http.client
 import json
 import os
 import tempfile
-import urllib.error
-import urllib.request
+from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Mapping, Optional
 
@@ -290,14 +288,18 @@ class InstanceLock:
             os.close(fd)
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: only the exact ingest endpoint may ACK a batch."""
+@lru_cache(maxsize=1)
+def _push_opener():
+    # Status-line callbacks only need the local file helpers.
+    import urllib.request
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        return None
+    class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+        """Never follow a redirect: only the exact ingest endpoint may ACK a batch."""
 
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+            return None
 
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+    return urllib.request.build_opener(_NoRedirectHandler)
 
 
 def post_envelope(
@@ -313,6 +315,10 @@ def post_envelope(
     an uncommitted payload cannot be discarded. 4xx responses are permanent;
     408/429/5xx and transport failures are transient.
     """
+
+    import http.client
+    import urllib.error
+    import urllib.request
 
     body = canonical_json_bytes(payload)
     if len(body) > MAX_PAYLOAD_BYTES:
@@ -333,7 +339,7 @@ def post_envelope(
         },
     )
     try:
-        with _NO_REDIRECT_OPENER.open(request, timeout=timeout_seconds) as response:
+        with _push_opener().open(request, timeout=timeout_seconds) as response:
             status = response.getcode()
             response.read(64 * 1024)
     except urllib.error.HTTPError as exc:

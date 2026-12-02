@@ -28,6 +28,7 @@ import {
   rangeBoundaryLabel,
   rangeWindowLabel,
   sourceLabel,
+  unitLabel,
 } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
 import {
@@ -49,7 +50,7 @@ function CacheRate({ series }: { series: UsageRangeSeries }) {
     return (
       <span
         aria-label="Cache hit rate unavailable"
-        title="Unavailable because the cached-input and input counters are missing, cover different requests, or the input denominator is zero."
+        title="Unavailable because the cached-input and input counters are missing, cover different units, or the input denominator is zero."
         className="text-muted-foreground/70"
       >
         —
@@ -65,13 +66,14 @@ function CacheRate({ series }: { series: UsageRangeSeries }) {
         totals.input_tokens ?? 0,
       )} input tokens · ${formatNumber(totals.cached_counted)}/${formatNumber(
         totals.unit_count,
-      )} requests measured`}
+      )} ${unitLabel(series.unit_kind).toLowerCase()} measured`}
       className="inline-flex max-w-full flex-wrap items-baseline gap-x-1 tabular-nums"
     >
       <span>{formatCacheHitRate(totals.cache_hit_rate)}</span>
       {partial ? (
         <span className="text-[10px] font-normal text-starlight-gold/80">
-          {formatNumber(totals.cached_counted)}/{formatNumber(totals.unit_count)} req
+          {formatNumber(totals.cached_counted)}/{formatNumber(totals.unit_count)}{" "}
+          {series.unit_kind === "step" ? "steps" : "req"}
         </span>
       ) : null}
     </span>
@@ -100,10 +102,11 @@ function TrendChart({
   mode: NumberMode;
 }) {
   const points = buildRangeTrendPoints(series, range);
-  const gradientId = `range-${series.source}-${series.accounting_basis}-${metric}`.replaceAll(
-    /[^a-zA-Z0-9-]/gu,
-    "-",
-  );
+  const gradientId =
+    `range-${series.source}-${series.account ?? ""}-${series.accounting_basis}-${metric}`.replaceAll(
+      /[^a-zA-Z0-9-]/gu,
+      "-",
+    );
   const tooltipStyle = {
     backgroundColor: "var(--starlight-tooltip)",
     borderRadius: "var(--radius-md)",
@@ -121,7 +124,7 @@ function TrendChart({
       <div
         className="mt-1.5 h-24 w-full"
         role="img"
-        aria-label={`${title} trend for ${sourceLabel(series.source)} · ${series.accounting_basis} · ${series.unit_kind}`}
+        aria-label={`${title} trend for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
       >
         <ResponsiveContainer width="100%" height="100%">
           {percent ? (
@@ -275,6 +278,7 @@ function RangeDetailTable({
       TOKEN_COLUMNS.filter((column) =>
         ["input_tokens", "cached_tokens", "output_tokens"].includes(column.value),
       ),
+      series.unit_kind,
     ),
     {
       id: "cache_hit_rate",
@@ -309,7 +313,7 @@ function RangeDetailTable({
           data={series.points}
           columns={columns}
           initialSort={{ id: "start", desc: false }}
-          label={`Rolling detail for ${sourceLabel(series.source)} · ${series.accounting_basis} · ${series.unit_kind}`}
+          label={`Rolling detail for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
         />
       </div>
     </details>
@@ -340,14 +344,14 @@ function RangeSeriesPanel({
         units: series.totals.unit_count,
       },
     ],
-    { basis: overallCoverageBasis(series.source) },
+    { unit: unitLabel(series.unit_kind).toLowerCase(), basis: overallCoverageBasis(series.source) },
   );
   const accent = sourceAccent(series.source);
 
   return (
     <div
       role="group"
-      aria-label={`Rolling usage for ${sourceLabel(series.source)} · ${series.accounting_basis} · ${series.unit_kind}`}
+      aria-label={`Rolling usage for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
       className="relative min-w-0 space-y-3 overflow-hidden rounded-xl border border-starlight-gold/18 bg-starlight-void/80 p-3.5"
     >
       <span
@@ -367,7 +371,7 @@ function RangeSeriesPanel({
             style={{ fontFamily: "var(--font-display)" }}
             className={cn("text-sm font-semibold tracking-wide", accent.title)}
           >
-            {sourceLabel(series.source)}
+            {sourceLabel(series.source, series.account)}
           </h3>
         </div>
         {metered ? (
@@ -387,6 +391,7 @@ function RangeSeriesPanel({
             range.rows.filter(
               (row) =>
                 row.source === series.source &&
+                (row.account ?? null) === (series.account ?? null) &&
                 row.accounting_basis === series.accounting_basis &&
                 row.unit_kind === series.unit_kind,
             ),
@@ -396,7 +401,7 @@ function RangeSeriesPanel({
       <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
           <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            Requests
+            {unitLabel(series.unit_kind)}
           </dt>
           <dd
             className="mt-0.5 wrap-anywhere text-lg font-bold tracking-tight text-starlight-mist tabular-nums sm:text-xl"
@@ -411,6 +416,7 @@ function RangeSeriesPanel({
           </dt>
           <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-parchment sm:text-xl">
             <TokenCell
+              unitKind={series.unit_kind}
               aggregate={{
                 value: series.totals.input_tokens,
                 counted: series.totals.input_counted,
@@ -426,6 +432,7 @@ function RangeSeriesPanel({
           </dt>
           <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-blush sm:text-xl">
             <TokenCell
+              unitKind={series.unit_kind}
               aggregate={{
                 value: series.totals.output_tokens,
                 counted: series.totals.output_counted,
@@ -450,7 +457,7 @@ function RangeSeriesPanel({
           series={series}
           range={range}
           metric="requests"
-          title="Requests"
+          title={unitLabel(series.unit_kind)}
           color="var(--starlight-star)"
           mode={mode}
         />
@@ -570,7 +577,7 @@ export function RollingUsageSection({
         ) : (
           range.series.map((series) => (
             <RangeSeriesPanel
-              key={`${series.source}\u0000${series.accounting_basis}\u0000${series.unit_kind}`}
+              key={`${series.source}\u0000${series.account ?? ""}\u0000${series.accounting_basis}\u0000${series.unit_kind}`}
               series={series}
               range={range}
               mode={mode}
