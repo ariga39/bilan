@@ -158,7 +158,7 @@ function TrendChart({
                 formatter={(value) => {
                   const numeric = Number(value);
                   if (!Number.isFinite(numeric)) {
-                    return ["Unavailable", title];
+                    return ["NA", title];
                   }
                   return [formatCacheHitRate(numeric), title];
                 }}
@@ -210,7 +210,7 @@ function TrendChart({
                 formatter={(value) => {
                   const numeric = Number(value);
                   if (!Number.isFinite(numeric)) {
-                    return ["Unavailable", title];
+                    return ["NA", title];
                   }
                   return [formatMetric(numeric, mode), title];
                 }}
@@ -268,9 +268,7 @@ function RangeDetailTable({
       sortUndefined: "last",
       sortDescFirst: true,
       cell: ({ row: { original: point } }) =>
-        point.valuation
-          ? estimateLabel({ ...point.valuation, requests: point.unit_count })
-          : "Unavailable",
+        point.valuation ? estimateLabel({ ...point.valuation, requests: point.unit_count }) : "NA",
     },
     ...metricColumns<UsageRangePoint>(
       mode,

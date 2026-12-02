@@ -111,10 +111,6 @@ export function estimateLabel(
   value: Pick<ReturnType<typeof estimateValue>, "usd" | "priced" | "requests">,
 ): string {
   const amount =
-    value.usd === null
-      ? "Unavailable"
-      : value.usd > 0 && value.usd < 1
-        ? "<$1"
-        : dollars.format(value.usd);
+    value.usd === null ? "NA" : value.usd > 0 && value.usd < 1 ? "<$1" : dollars.format(value.usd);
   return value.usd !== null && value.priced < value.requests ? amount + " subtotal" : amount;
 }
