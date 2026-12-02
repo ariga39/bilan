@@ -1,4 +1,4 @@
-import type { UsageBreakdownRow } from "@bilan/shared";
+import type { UsageBreakdownRow, UsageCounters } from "@bilan/shared";
 import snapshot from "./api-rates.json";
 
 interface Rates {
@@ -17,7 +17,7 @@ const flashNames = new Set([
   "deepseek-v4.1-flash-1017",
 ]);
 
-function ratesFor(row: UsageBreakdownRow): Rates | undefined {
+function ratesFor(row: ModelUsage): Rates | undefined {
   const provider =
     row.source === "codex" ? "openai" : row.source === "opencode" ? "opencode-go" : null;
   if (!provider) {
@@ -34,6 +34,47 @@ function ratesFor(row: UsageBreakdownRow): Rates | undefined {
   return Object.hasOwn(rates, model) ? rates[model] : undefined;
 }
 
+type ModelUsage = Pick<UsageBreakdownRow, "model" | "source"> & UsageCounters;
+export function bucketValue(row: ModelUsage, rate = ratesFor(row)): number | null {
+  if (!rate) {
+    return null;
+  }
+  const { input_tokens: input, output_tokens: output, cached_tokens: cached } = row;
+  if (
+    input === null ||
+    output === null ||
+    row.input_counted !== row.unit_count ||
+    row.output_counted !== row.unit_count
+  ) {
+    return null;
+  }
+  const readRate = rate.cache_read ?? rate.input;
+  const writeRate = rate.cache_write ?? rate.input;
+  if (readRate !== rate.input && (cached === null || row.cached_counted !== row.unit_count)) {
+    return null;
+  }
+  const writes = row.cache_write_tokens;
+  if (
+    row.source !== "opencode" &&
+    writeRate !== rate.input &&
+    (writes === null || row.cache_write_counted !== row.unit_count)
+  ) {
+    return null;
+  }
+  const read = readRate === rate.input ? 0 : (cached ?? 0);
+  const write = writeRate === rate.input ? 0 : (writes ?? 0);
+  if (read + write > input) {
+    return null;
+  }
+  return (
+    ((input - read - write) * rate.input +
+      read * readRate +
+      write * writeRate +
+      output * rate.output) /
+    1_000_000
+  );
+}
+
 export function estimateValue(rows: ReadonlyArray<UsageBreakdownRow>) {
   let total = 0;
   let priced = 0;
@@ -46,40 +87,19 @@ export function estimateValue(rows: ReadonlyArray<UsageBreakdownRow>) {
       missing.add(row.model || "unknown");
       continue;
     }
-    const { input_tokens: input, output_tokens: output, cached_tokens: cached } = row;
-    if (
-      input === null ||
-      output === null ||
-      row.input_counted !== row.unit_count ||
-      row.output_counted !== row.unit_count
-    ) {
+    if (row.valuation) {
+      total += row.valuation.usd ?? 0;
+      priced += row.valuation.priced;
       continue;
     }
-    const readRate = rate.cache_read ?? rate.input;
-    const writeRate = rate.cache_write ?? rate.input;
-    if (readRate !== rate.input && (cached === null || row.cached_counted !== row.unit_count)) {
+    const value = bucketValue(row, rate);
+    if (value === null) {
       continue;
     }
-    const writes = row.cache_write_tokens;
-    if (
-      writeRate !== rate.input &&
-      (writes === null || row.cache_write_counted !== row.unit_count)
-    ) {
-      continue;
-    }
-    const read = readRate === rate.input ? 0 : (cached ?? 0);
-    const write = writeRate === rate.input ? 0 : (writes ?? 0);
-    if (read + write > input) {
-      continue;
-    }
-    total +=
-      (input - read - write) * rate.input +
-      read * readRate +
-      write * writeRate +
-      output * rate.output;
+    total += value;
     priced += row.unit_count;
   }
-  return { usd: priced ? total / 1_000_000 : null, priced, requests, missing: [...missing].sort() };
+  return { usd: priced ? total : null, priced, requests, missing: [...missing].sort() };
 }
 
 const dollars = new Intl.NumberFormat("en-US", {

@@ -44,6 +44,49 @@ afterEach(() => {
 });
 
 describe("GET /api/v1/overview usage", () => {
+  it("keeps the value of metered hours when a later hour has missing output", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+    await seedProducer({
+      producerId: "debitmetre-main",
+      displayName: "gateway",
+      mode: "push",
+      expectedIntervalSeconds: 3600,
+      heartbeatAt: "2026-11-15T12:00:00Z",
+    });
+    const go = { source: "opencode", model: "qwen3.8-max", accountingBasis: "orihsus-audit-v1" };
+    await seedUsageBucket({
+      ...go,
+      bucketStart: "2026-11-15T09:00:00Z",
+      unitCount: 2,
+      inputTokens: 1_000_000,
+      inputCounted: 2,
+      cachedTokens: 0,
+      cachedCounted: 2,
+      outputTokens: 1_000_000,
+      outputCounted: 2,
+      cacheWriteTokens: 200_000,
+      cacheWriteCounted: 1,
+    });
+    await seedUsageBucket({
+      ...go,
+      bucketStart: "2026-11-15T10:00:00Z",
+      inputTokens: 100,
+      inputCounted: 1,
+    });
+    for (const rows of [
+      (await overview("?tz=UTC&month=2026-11")).usage.rows,
+      (await range("?tz=UTC&window=24h")).rows,
+    ]) {
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        unit_count: 3,
+        input_tokens: 1_000_100,
+        valuation: { usd: 8.1, priced: 2 },
+      });
+    }
+  });
+
   it("slices the exact UTC+8 month and keeps machine, model, effort and partial counters distinct", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));

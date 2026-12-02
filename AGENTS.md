@@ -51,6 +51,6 @@ Do not substitute bare/vanilla HTML+JS or alternate stacks without explicit new 
 
 ## Scope discipline & community reuse
 
-- Do not implement v2 features (pricing catalog, subscription ledger UI, AGY token ingestion, alerting webhooks) in advance.
+- Do not implement v2 features (automated price synchronization, subscription ledger UI, AGY token ingestion, alerting webhooks) in advance.
 - Do not modify upstream repositories (`debitmetre`, `orihsus`, `telemetre`) as part of tasks in this repository.
 - Prefer mature, well-maintained libraries already in the locked stack (`Hono`, `shadcn/ui`, `Recharts`, `wrangler`, Python stdlib) over bespoke reinvention.

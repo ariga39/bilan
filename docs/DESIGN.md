@@ -33,7 +33,7 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 - Storing per-request raw logs, prompts, message bodies, tool arguments, or raw upstream credentials.
 - Assuming upstream collectors share one host (they may coexist today and split across hosts tomorrow).
 - Built-in user login/session management (delegated entirely to Cloudflare Access).
-- Subscription cost ledger UI, automated equivalent-API-cost pricing engine, alerting webhooks, or complex BI charts (deferred to v2 once v1 data is verified in daily use).
+- Subscription cost ledger UI, automated rate updates, alerting webhooks, or complex BI charts (deferred to v2 once v1 data is verified in daily use).
 
 ---
 
@@ -481,6 +481,8 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - Balance time-series for sparklines/tables.
 
 ### Minimal v1 Page Sections
+Usage estimates use the 2026-12-03 standard USD text-rate snapshot for Codex and OpenCode Go. Prices exclude long-context premiums and subscription fees. Each hourly bucket contributes independently when its required counters are complete. Go cache-write premiums apply to reported writes.
+
 0. **TanStack Start Overview / Usage routes**: dedicated file routes `/` (overview) and `/usage` (token usage) with validated URL search (overview: `tz`, `month`; usage: `tz`, `range`), a shared layout shell for navigation/loading/error chrome, TanStack Router back/forward, and TanStack Query route-loader prefetch with SSR dehydration/hydration. Legacy `/?view=usage&tz=…&month=…` links redirect to the rolling `/usage` view with the same timezone and a default 24h window. Historical month summaries remain available on Overview. No custom bootstrap, history layer or manual query cache. The first document is server-rendered with real data; 30-day history and charts load secondarily.
 1. **Overview quotas first**: compact Codex, AGY and recently observed OpenCode Go summaries with the limiting reading, reset time and sample age visible; expandable details retain every window and status. OpenCode Go keys whose latest trustworthy observation is seven days old or older are omitted from the dashboard display (the read API still returns them), while a newer failed/empty attempt restores visibility.
 2. **Health Strip**: Producer liveness (`last_heartbeat_at` / errors) clearly distinguished from each data source's own `sampled_at` / `bucket_start` freshness. Healthy collectors collapse to one line.

@@ -205,6 +205,7 @@ export interface UsageCounters {
 }
 
 export interface UsageBreakdownRow extends UsageCounters {
+  valuation?: { usd: number | null; priced: number } | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;
