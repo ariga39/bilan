@@ -22,6 +22,7 @@ import {
   sourceLabel,
   unitLabel,
 } from "@/lib/usage";
+import type { RangeTrendPoint } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
 import {
   TOKEN_COLUMNS,
@@ -102,10 +103,6 @@ function formatUsdAxis(value: number): string {
     return "<$1";
   }
   return `$${formatCompactNumber(Math.round(value))}`;
-}
-
-function formatUsdTooltip(value: number): string {
-  return estimateLabel({ usd: value, priced: 1, requests: 1 });
 }
 
 /**
@@ -243,13 +240,20 @@ function TrendChart({
               />
               <Tooltip
                 cursor={{ fill: "rgba(244, 114, 182, 0.1)" }}
-                formatter={(value) => {
+                formatter={(value, _name, entry: { payload?: RangeTrendPoint }) => {
+                  const point = entry.payload;
                   const numeric = Number(value);
                   if (!Number.isFinite(numeric)) {
                     return ["NA", title];
                   }
                   return [
-                    currency ? formatUsdTooltip(numeric) : formatMetric(numeric, mode),
+                    currency
+                      ? estimateLabel({
+                          usd: numeric,
+                          priced: point?.priced ?? 0,
+                          requests: point?.requests ?? 0,
+                        })
+                      : formatMetric(numeric, mode),
                     title,
                   ];
                 }}

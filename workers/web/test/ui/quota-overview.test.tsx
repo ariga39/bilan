@@ -347,7 +347,7 @@ describe("QuotaOverview display", () => {
       subject({ source: "codex", account: "codex-hash-a" }),
       subject({ source: "codex", account: "codex-hash-b" }),
     ];
-    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW));
+    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW), new Map());
     expect(projected.map((item) => item.account)).toEqual([
       "Google#1",
       "Google#2",

@@ -1,5 +1,5 @@
 import type { UsageRangeResponse } from "@bilan/shared";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,7 +38,18 @@ vi.mock("recharts", () => ({
   CartesianGrid: () => null,
   XAxis: () => null,
   YAxis: () => null,
-  Tooltip: () => null,
+  Tooltip: ({
+    formatter,
+  }: {
+    formatter: (
+      value: number,
+      name: string,
+      entry: { payload: { priced: number; requests: number } },
+    ) => [string, string];
+  }) => {
+    const [label, title] = formatter(17, "value", { payload: { priced: 2, requests: 3 } });
+    return title === "Est. API value" ? <span>{label}</span> : null;
+  },
   Bar: (props: CapturedBar) => {
     captured.bars.push(props);
     return null;
@@ -83,6 +94,7 @@ describe("rolling usage charts", () => {
     const requestChart = captured.charts.find(
       (chart) => chart.kind === "bar" && chart.data?.some((point) => point.requests !== null),
     );
+    expect(screen.getByText("$17 subtotal")).toBeTruthy();
     expect(requestChart?.data).toBeDefined();
     expect(requestChart?.data?.length).toBeGreaterThan(2);
     expect(requestChart?.data?.some((point) => point.requests === null)).toBe(true);

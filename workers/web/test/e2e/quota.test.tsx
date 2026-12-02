@@ -1224,6 +1224,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     });
     const page = await httpCall(baseUrl(web) + "/usage?range=7d&tz=UTC");
     expect(page.status).toBe(200);
+    expect(page.body).not.toContain("account-a");
+    expect(page.body).not.toContain("account-b");
     // Google#1 has quota only and keeps its number in Usage.
     for (const account of ["Google#2", "Google#3"]) {
       expect(page.body).toContain("Usage breakdown for AGY · " + account);

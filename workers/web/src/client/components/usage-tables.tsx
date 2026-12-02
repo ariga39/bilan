@@ -479,7 +479,7 @@ export function RollingBreakdown({
               const estimate = estimateValue(group.rows);
               const hasTokens = group.input.value !== null || group.output.value !== null;
               const unpricedNote =
-                estimate.usd !== null && estimate.missing.length > 0 ? (
+                estimate.missing.length > 0 ? (
                   <span className="break-words text-amber-200/85">
                     Unpriced: {estimate.missing.join(", ")}
                   </span>

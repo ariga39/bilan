@@ -162,10 +162,13 @@ export function dashboardQuotaSubjects(
   now: Date,
   labels: ReadonlyMap<string, string> = buildDashboardAccountLabels(subjects),
 ): Array<QuotaSubject> {
-  const projected = subjects.map((subject) => {
-    const label = labels.get(accountKey(subject.source, subject.account)) ?? subject.account;
-    return publicQuotaSubject(subject, label, subject.source === "opencode");
-  });
+  const accounts = anonymizeUsageAccounts(
+    subjects.map((subject) => ({ source: subject.source, account: subject.account, subject })),
+    labels,
+  );
+  const projected = accounts.map(({ subject, account }) =>
+    publicQuotaSubject(subject, account, subject.source === "opencode"),
+  );
   return filterVisibleQuotaSubjects(projected, now);
 }
 
