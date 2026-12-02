@@ -132,7 +132,15 @@ function ChatGPTSubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
           subjects.map((subject) => {
             const windows = subject.latest_valid?.windows ?? [];
             return (
-              <div key={`${subject.source}-${subject.account}`} className="space-y-2">
+              <div
+                key={`${subject.source}-${subject.account}`}
+                role={showAccount ? "group" : undefined}
+                aria-label={showAccount ? subject.account : undefined}
+                className={cn(
+                  "space-y-2",
+                  showAccount && "rounded-xl border border-starlight-gold/20 p-3",
+                )}
+              >
                 {showAccount ? <SubjectMetaRow subject={subject} showAccount /> : null}
                 <AttemptWarning attempt={subject.latest_attempt} />
                 <AnomalyWarning subject={subject} />
@@ -247,7 +255,15 @@ function GoogleAISubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
               ),
             );
             return (
-              <div key={`${subject.source}-${subject.account}`} className="space-y-2">
+              <div
+                key={`${subject.source}-${subject.account}`}
+                role={showAccount ? "group" : undefined}
+                aria-label={showAccount ? subject.account : undefined}
+                className={cn(
+                  "space-y-2",
+                  showAccount && "rounded-xl border border-starlight-gold/20 p-3",
+                )}
+              >
                 {showAccount ? <SubjectMetaRow subject={subject} showAccount /> : null}
                 <AttemptWarning attempt={subject.latest_attempt} />
                 <AnomalyWarning subject={subject} />
