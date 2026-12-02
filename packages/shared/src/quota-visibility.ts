@@ -160,8 +160,8 @@ export function buildDashboardAccountLabels(
 export function dashboardQuotaSubjects(
   subjects: ReadonlyArray<QuotaSubject>,
   now: Date,
+  labels: ReadonlyMap<string, string> = buildDashboardAccountLabels(subjects),
 ): Array<QuotaSubject> {
-  const labels = buildDashboardAccountLabels(subjects);
   const projected = subjects.map((subject) => {
     const label = labels.get(accountKey(subject.source, subject.account)) ?? subject.account;
     return publicQuotaSubject(subject, label, subject.source === "opencode");

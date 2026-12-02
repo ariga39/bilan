@@ -8,6 +8,7 @@ import {
   isValidTimeZone,
 } from "@bilan/shared";
 import type { BalanceProvider, OverviewResponse } from "@bilan/shared";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
@@ -21,6 +22,17 @@ import {
 } from "~/worker/queries";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "./dashboard";
 
+async function dashboardAccountLabels(db: D1Database) {
+  const { results } = await db
+    .prepare(
+      `SELECT source, account FROM quota_observations
+     UNION SELECT source, account FROM usage_buckets WHERE source = 'agy' AND unit_count > 0`,
+    )
+    .all<{ source: string; account: string }>();
+  results.sort((a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account));
+  return buildDashboardAccountLabels(results);
+}
+
 function validateUsageInput(input: UsageInput): UsageInput {
   if (!isValidTimeZone(input.timezone) || !isValidMonth(input.month)) {
     throw new Error("invalid_usage_query");
@@ -33,8 +45,10 @@ const getOverviewData = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<OverviewResponse> => {
     setResponseHeader("Cache-Control", "private, no-store");
     const now = new Date();
-    const overview = await getOverview(env.DB, now, data);
-    const accountLabels = buildDashboardAccountLabels(overview.quotas.subjects);
+    const [overview, accountLabels] = await Promise.all([
+      getOverview(env.DB, now, data),
+      dashboardAccountLabels(env.DB),
+    ]);
     return {
       ...overview,
       usage: {
@@ -43,7 +57,7 @@ const getOverviewData = createServerFn({ method: "GET" })
       },
       quotas: {
         ...overview.quotas,
-        subjects: dashboardQuotaSubjects(overview.quotas.subjects, now),
+        subjects: dashboardQuotaSubjects(overview.quotas.subjects, now, accountLabels),
       },
     };
   });
@@ -52,10 +66,13 @@ const getUsageDailyData = createServerFn({ method: "GET" })
   .validator(validateUsageInput)
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    const daily = await getUsageDaily(env.DB, data);
+    const [daily, accountLabels] = await Promise.all([
+      getUsageDaily(env.DB, data),
+      dashboardAccountLabels(env.DB),
+    ]);
     return {
       ...daily,
-      rows: anonymizeUsageAccounts(daily.rows),
+      rows: anonymizeUsageAccounts(daily.rows, accountLabels),
     };
   });
 
@@ -70,14 +87,9 @@ const getUsageRangeData = createServerFn({ method: "GET" })
   .validator(validateRangeInput)
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    const range = await getUsageRange(env.DB, data);
-    const known = buildDashboardAccountLabels([
-      ...range.series.flatMap((item) =>
-        item.account ? [{ source: item.source, account: item.account }] : [],
-      ),
-      ...range.rows.flatMap((row) =>
-        row.account ? [{ source: row.source, account: row.account }] : [],
-      ),
+    const [range, known] = await Promise.all([
+      getUsageRange(env.DB, data),
+      dashboardAccountLabels(env.DB),
     ]);
     return {
       ...range,

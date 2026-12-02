@@ -1101,8 +1101,10 @@ describe("B3/B4 shipper to dashboard E2E", () => {
 
     const pageResponse = await httpCall(`${webUrl}/?view=overview&tz=UTC&month=${overviewMonth}`);
     expect(pageResponse.status, pageResponse.body).toBe(200);
-    expect(pageResponse.body).toContain("agy-main");
-    expect(pageResponse.body).toContain("codex-main");
+    expect(pageResponse.body).toContain("Google#");
+    expect(pageResponse.body).not.toContain("agy-main");
+    expect(pageResponse.body).toContain("ChatGPT#");
+    expect(pageResponse.body).not.toContain("codex-main");
     expect(pageResponse.body).toContain("Gemini");
     expect(pageResponse.body).toContain("five-hour");
     expect(pageResponse.body).toContain("30%");
@@ -1133,7 +1135,11 @@ describe("B3/B4 shipper to dashboard E2E", () => {
           brain_dirs: [brain],
           machine: host,
           endpoint,
-          email_map: { "a@example.test": "account-a", "b@example.test": "account-b" },
+          email_map: {
+            "quota@example.test": "00-quota-only",
+            "a@example.test": "account-a",
+            "b@example.test": "account-b",
+          },
         }),
       );
       const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
@@ -1159,6 +1165,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
         "gemini-5h": { remaining_fraction: host === "agy-host-a" ? 0.8 : 0.4 },
         "gemini-weekly": { remaining_fraction: 0.9 },
       };
+      await run("agy_statusline", { email: "quota@example.test", quota });
       await run("agy_statusline", { email: "a@example.test", quota });
       if (host === "agy-host-a") {
         const steps = [];
@@ -1217,7 +1224,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     });
     const page = await httpCall(baseUrl(web) + "/usage?range=7d&tz=UTC");
     expect(page.status).toBe(200);
-    for (const account of ["account-a", "account-b"]) {
+    // Google#1 has quota only and keeps its number in Usage.
+    for (const account of ["Google#2", "Google#3"]) {
       expect(page.body).toContain("Usage breakdown for AGY · " + account);
     }
     expect(page.body).toContain(">Steps<");
