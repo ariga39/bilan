@@ -110,6 +110,30 @@ const usage: MonthlyUsage = {
 };
 
 describe("Token usage dashboard section", () => {
+  it.each(["24h", "7d"] as const)("shows each interval's estimate in the %s table", (window) => {
+    const range = buildPopulatedRange("UTC", window);
+    const series = range.series[0]!;
+    const points = series.points.slice(0, 2).map((point, index) => ({
+      ...point,
+      valuation: { usd: index ? 11.7 : 0.4, priced: point.unit_count },
+    }));
+    render(
+      <UsageSection
+        usage={usage}
+        range={{ ...range, series: [{ ...series, points }] }}
+        rangeWindow={window}
+        timezone="UTC"
+        onTimezoneChange={() => undefined}
+        onWindowChange={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByText(window === "24h" ? "Hourly data (2)" : "Daily data (2)"));
+    const table = within(screen.getByRole("table", { name: /Rolling detail/ }));
+    fireEvent.click(table.getByRole("button", { name: "Est. API value" }));
+    expect(within(table.getAllByRole("row")[1]!).getByText("$12")).toBeTruthy();
+    expect(within(table.getAllByRole("row")[2]!).getByText("<$1")).toBeTruthy();
+  });
+
   it("prices Flash aliases at Go rates and identifies the excluded model in mixed totals", () => {
     const base = {
       ...usage.rows[2]!,
@@ -131,8 +155,30 @@ describe("Token usage dashboard section", () => {
         onTimezoneChange={() => undefined}
       />,
     );
-    expect(screen.getAllByText(/\$0\.273.*4\/6 requests/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/<\$1 subtotal/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/requests priced/)).toBeNull();
     expect(screen.getByText(/Unpriced: deepseek-v4-pro-unknown/)).toBeTruthy();
+  });
+
+  it("rounds the combined dollar estimate after adding the model usage", () => {
+    const rows = ["machine-a", "machine-b"].map((actor_id) => ({
+      ...usage.rows[0]!,
+      model: "gpt-5-mini",
+      actor_id,
+      input_tokens: 0,
+      cached_tokens: 0,
+      output_tokens: 400_000,
+    }));
+    render(
+      <UsageSection
+        usage={usage}
+        range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
+        timezone="UTC"
+        onTimezoneChange={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Est. API value $2")).toBeTruthy();
+    expect(screen.getAllByText("<$1")).toHaveLength(2);
   });
 
   it("groups rolling usage across models or machines and sorts numeric totals", () => {

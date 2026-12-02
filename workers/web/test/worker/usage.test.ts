@@ -74,10 +74,16 @@ describe("GET /api/v1/overview usage", () => {
       inputTokens: 100,
       inputCounted: 1,
     });
-    for (const rows of [
-      (await overview("?tz=UTC&month=2026-11")).usage.rows,
-      (await range("?tz=UTC&window=24h")).rows,
-    ]) {
+    const hourly = await range("?tz=UTC&window=24h");
+    expect(hourly.series[0]?.points).toMatchObject([
+      { valuation: { usd: 8.1, priced: 2 } },
+      { valuation: { usd: null, priced: 0 } },
+    ]);
+    const weekly = await range("?tz=UTC&window=7d");
+    expect(weekly.series[0]?.points).toMatchObject([
+      { unit_count: 3, valuation: { usd: 8.1, priced: 2 } },
+    ]);
+    for (const rows of [(await overview("?tz=UTC&month=2026-11")).usage.rows, hourly.rows]) {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         unit_count: 3,

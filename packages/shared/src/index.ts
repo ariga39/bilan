@@ -273,6 +273,7 @@ export function usageRangeHours(window: UsageRangeWindow): number {
 }
 
 export interface UsageRangePoint extends UsageCounters {
+  valuation?: UsageBreakdownRow["valuation"];
   /** UTC hour start for hourly points; the first UTC hour in the local date for daily points. */
   start: string;
   /** Local calendar date used for daily points and chart labels. */

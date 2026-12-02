@@ -94,10 +94,12 @@ const usageCountersShape = {
   reasoning_counted: z.number().int().nonnegative(),
 } as const;
 
+const valuationSchema = z
+  .object({ usd: z.number().nonnegative().nullable(), priced: z.number().int().nonnegative() })
+  .optional();
+
 const usageBreakdownRowSchema: z.ZodType<UsageBreakdownRow> = z.object({
-  valuation: z
-    .object({ usd: z.number().nonnegative().nullable(), priced: z.number().int().nonnegative() })
-    .optional(),
+  valuation: valuationSchema,
   source: z.string(),
   accounting_basis: z.string(),
   unit_kind: z.string(),
@@ -223,6 +225,7 @@ export const balanceHistoryResponseSchema: z.ZodType<BalanceHistoryResponse> = z
 });
 
 const usageRangePointSchema = z.object({
+  valuation: valuationSchema,
   start: z.string(),
   date: z.string(),
   cache_hit_rate: z.number().nullable(),
