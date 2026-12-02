@@ -1,7 +1,6 @@
 import type { OverviewResponse } from "@bilan/shared";
 import { ArrowRight, BarChart3 } from "lucide-react";
 
-import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, formatNumber } from "@/lib/format";
@@ -13,8 +12,12 @@ import {
   overallCoverageBasis,
   summarizeUsageRows,
 } from "@/lib/usage-summary";
+import { estimateLabel, estimateValue } from "@/lib/usage-value";
+import { cn } from "@/lib/utils";
 import type { DashboardSearch } from "../../search";
 import { usageHref } from "../../search";
+
+import { sourceAccent } from "./usage-tables";
 
 export function UsageEntry({
   overview,
@@ -82,79 +85,107 @@ export function UsageEntry({
                 basis: overallCoverageBasis(item.source),
                 unit: unitLabel(item.unitKind).toLowerCase(),
               });
+              const accent = sourceAccent(item.source);
+              const estimate = estimateValue(item.rows);
+              const hasTokens = item.input.value !== null || item.output.value !== null;
               const inputPartial = item.input.value !== null && isAggregatePartial(item.input);
               const outputPartial = item.output.value !== null && isAggregatePartial(item.output);
               return (
                 <div
                   key={item.key}
-                  className="min-w-0 rounded-xl border border-starlight-gold/20 bg-starlight-night/80 px-3.5 py-2.5"
+                  className="relative min-w-0 overflow-hidden rounded-xl border border-starlight-gold/20 bg-starlight-night/80 px-3.5 py-2.5"
                 >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm font-medium">
-                      {sourceLabel(item.source, item.account)}
-                    </span>
-                    {metered ? (
-                      <span className="text-[11px] text-muted-foreground" title={metered.title}>
-                        {metered.text}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "pointer-events-none absolute inset-x-4 top-0 h-[2px] bg-gradient-to-r",
+                      accent.accentLine,
+                    )}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className={cn("size-1.5 shrink-0 rounded-full", accent.dot)}
+                      />
+                      <span className={cn("truncate text-sm font-medium", accent.title)}>
+                        {sourceLabel(item.source, item.account)}
                       </span>
-                    ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {estimate.usd !== null ? (
+                        <span className="rounded-full border border-starlight-gold/30 bg-starlight-gold/10 px-2 py-0 text-[11px] font-medium text-starlight-star tabular-nums">
+                          Est. API value {estimateLabel(estimate)}
+                        </span>
+                      ) : null}
+                      {metered ? (
+                        <span className="text-[11px] text-muted-foreground" title={metered.title}>
+                          {metered.text}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
-                  <dl className="mt-2 grid grid-cols-3 gap-2">
+                  <dl className={cn("mt-2 grid gap-2", hasTokens ? "grid-cols-3" : "grid-cols-1")}>
                     <div className="min-w-0">
                       <dt className="text-[11px] text-muted-foreground">
                         {unitLabel(item.unitKind)}
                       </dt>
                       <dd
-                        className="truncate text-base font-semibold tabular-nums"
+                        className="truncate text-base font-semibold text-starlight-mist tabular-nums"
                         title={formatNumber(item.requests)}
                       >
                         {formatCompactNumber(item.requests)}
                       </dd>
                     </div>
-                    <div className="min-w-0">
-                      <dt className="text-[11px] text-muted-foreground">Input</dt>
-                      <dd
-                        className="truncate text-base font-semibold tabular-nums"
-                        title={
-                          item.input.value === null
-                            ? "Not reported"
-                            : inputPartial
-                              ? `${formatNumber(item.input.value)} (${formatNumber(item.input.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
-                              : formatNumber(item.input.value)
-                        }
-                      >
-                        {item.input.value === null ? "—" : formatCompactNumber(item.input.value)}
-                        {inputPartial ? (
-                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
-                            {formatCoverageTag(item.input.counted, item.requests)}
-                          </span>
-                        ) : null}
-                      </dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-[11px] text-muted-foreground">Output</dt>
-                      <dd
-                        className="truncate text-base font-semibold tabular-nums"
-                        title={
-                          item.output.value === null
-                            ? "Not reported"
-                            : outputPartial
-                              ? `${formatNumber(item.output.value)} (${formatNumber(item.output.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
-                              : formatNumber(item.output.value)
-                        }
-                      >
-                        {item.output.value === null ? "—" : formatCompactNumber(item.output.value)}
-                        {outputPartial ? (
-                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
-                            {formatCoverageTag(item.output.counted, item.requests)}
-                          </span>
-                        ) : null}
-                      </dd>
-                    </div>
+                    {hasTokens ? (
+                      <>
+                        <div className="min-w-0">
+                          <dt className="text-[11px] text-muted-foreground">Input</dt>
+                          <dd
+                            className="truncate text-base font-semibold text-starlight-parchment tabular-nums"
+                            title={
+                              item.input.value === null
+                                ? "Not reported"
+                                : inputPartial
+                                  ? `${formatNumber(item.input.value)} (${formatNumber(item.input.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
+                                  : formatNumber(item.input.value)
+                            }
+                          >
+                            {item.input.value === null
+                              ? "—"
+                              : formatCompactNumber(item.input.value)}
+                            {inputPartial ? (
+                              <span className="ml-1 text-[10px] font-normal text-starlight-gold/80">
+                                {formatCoverageTag(item.input.counted, item.requests)}
+                              </span>
+                            ) : null}
+                          </dd>
+                        </div>
+                        <div className="min-w-0">
+                          <dt className="text-[11px] text-muted-foreground">Output</dt>
+                          <dd
+                            className="truncate text-base font-semibold text-starlight-blush tabular-nums"
+                            title={
+                              item.output.value === null
+                                ? "Not reported"
+                                : outputPartial
+                                  ? `${formatNumber(item.output.value)} (${formatNumber(item.output.counted)}/${formatNumber(item.requests)} ${unitLabel(item.unitKind).toLowerCase()})`
+                                  : formatNumber(item.output.value)
+                            }
+                          >
+                            {item.output.value === null
+                              ? "—"
+                              : formatCompactNumber(item.output.value)}
+                            {outputPartial ? (
+                              <span className="ml-1 text-[10px] font-normal text-starlight-gold/80">
+                                {formatCoverageTag(item.output.counted, item.requests)}
+                              </span>
+                            ) : null}
+                          </dd>
+                        </div>
+                      </>
+                    ) : null}
                   </dl>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Est. API value {estimateLabel(estimateValue(item.rows))}
-                  </p>
                 </div>
               );
             })}

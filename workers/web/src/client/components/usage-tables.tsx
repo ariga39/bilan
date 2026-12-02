@@ -7,6 +7,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import type { ColumnDef, Row as TableRow } from "@tanstack/react-table";
+import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -81,6 +82,13 @@ function groupMeteredCaption(group: UsageGroupFields) {
   );
 }
 
+function EstimateCell({ estimate }: { estimate: ReturnType<typeof estimateValue> }) {
+  if (estimate.usd === null) {
+    return <span className="text-muted-foreground/60">NA</span>;
+  }
+  return <span className="font-medium text-starlight-star">{estimateLabel(estimate)}</span>;
+}
+
 export function TokenCell({
   aggregate,
   mode,
@@ -117,6 +125,7 @@ export function TokenCell({
 }
 
 type View = "Detail" | "By machine" | "By model";
+
 function TreeLabel({ row, actor }: { row: TableRow<BreakdownNode>; actor: string }) {
   const node = row.original;
   const childDimension = node.subRows?.[0]?.dimension;
@@ -124,34 +133,41 @@ function TreeLabel({ row, actor }: { row: TableRow<BreakdownNode>; actor: string
   const noun = childDimension === "actor" ? actor.toLowerCase() : childDimension;
   const countLabel = count === 1 ? noun : noun === "identity" ? "identities" : `${noun}s`;
   return (
-    <div className="flex items-center gap-2" style={{ paddingInlineStart: row.depth * 20 }}>
+    <div className="flex items-center gap-1.5" style={{ paddingInlineStart: row.depth * 16 }}>
       {row.getCanExpand() ? (
         <button
           type="button"
           aria-label={`${row.getIsExpanded() ? "Collapse" : "Expand"} ${node.label}`}
           aria-expanded={row.getIsExpanded()}
           onClick={row.getToggleExpandedHandler()}
-          className="inline-flex size-6 items-center justify-center rounded hover:bg-starlight-violet/20"
+          className="inline-flex size-5 items-center justify-center rounded-md text-starlight-gold/80 transition-colors hover:bg-starlight-violet/20 hover:text-foreground"
         >
           <ChevronRight
             aria-hidden="true"
-            className={cn("size-4", row.getIsExpanded() && "rotate-90")}
+            className={cn(
+              "size-3.5 transition-transform duration-150",
+              row.getIsExpanded() && "rotate-90",
+            )}
           />
         </button>
       ) : (
-        <span className="size-6" />
+        <span className="size-5 shrink-0" />
       )}
-      <span>{node.label}</span>
-      {node.effortBadge && (
-        <span className="rounded border border-starlight-gold/20 px-1.5 text-xs text-muted-foreground">
+      <span
+        className={cn(row.depth === 0 ? "font-medium text-starlight-mist" : "text-foreground/90")}
+      >
+        {node.label}
+      </span>
+      {node.effortBadge ? (
+        <span className="rounded-full border border-starlight-violet/35 bg-starlight-violet/15 px-1.5 py-0 text-[10px] text-starlight-lilac">
           {node.effortBadge}
         </span>
-      )}
-      {count > 0 && (
-        <span className="text-xs text-muted-foreground">
+      ) : null}
+      {count > 0 ? (
+        <span className="rounded-full border border-starlight-gold/15 bg-starlight-night/80 px-1.5 py-0 text-[10px] text-muted-foreground">
           {count} {countLabel}
         </span>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -160,10 +176,14 @@ function DetailTable({
   group,
   mode,
   view,
+  hasEstimate,
+  toolbarNote,
 }: {
   group: BreakdownGroup;
   mode: NumberMode;
   view: View;
+  hasEstimate: boolean;
+  toolbarNote?: ReactNode;
 }) {
   const tree = useMemo(
     () =>
@@ -174,19 +194,33 @@ function DetailTable({
   );
   const actor = actorLabel(group.rows[0]?.actor_kind ?? "");
   const label = `Usage breakdown for ${sourceLabel(group.source, group.account)} · ${group.accountingBasis} · ${group.unitKind}`;
-  const initialSort = { id: "input_tokens", desc: true };
+  const hasTokens = group.rows.some((row) => TOKEN_COLUMNS.some((col) => row[col.value] !== null));
+  const tokenCols = hasTokens ? TOKEN_COLUMNS : [];
+  const initialSort = hasTokens
+    ? { id: "input_tokens", desc: true }
+    : { id: "unit_count", desc: true };
+
   if (view === "Detail") {
     const columns: Array<ColumnDef<UsageBreakdownRow>> = [
       { accessorKey: "actor_id", header: actor },
       { accessorKey: "model", header: "Model" },
       { accessorKey: "effort", header: "Effort", accessorFn: (row) => row.effort || "—" },
-      {
-        id: "value",
-        header: "Est. API value",
-        accessorFn: (row) => estimateValue([row]).usd ?? undefined,
-        cell: ({ row }) => estimateLabel(estimateValue([row.original])),
-      },
-      ...metricColumns<UsageBreakdownRow>(mode, TOKEN_COLUMNS, group.unitKind),
+      ...metricColumns<UsageBreakdownRow>(mode, tokenCols, group.unitKind),
+      ...(hasEstimate
+        ? [
+            {
+              id: "value",
+              header: "Est. API value",
+              accessorFn: (row: UsageBreakdownRow) => estimateValue([row]).usd ?? undefined,
+              sortingFn: "basic" as const,
+              sortUndefined: "last" as const,
+              sortDescFirst: true,
+              cell: ({ row }: { row: TableRow<UsageBreakdownRow> }) => (
+                <EstimateCell estimate={estimateValue([row.original])} />
+              ),
+            },
+          ]
+        : []),
     ];
     return (
       <SortableUsageTable
@@ -194,6 +228,7 @@ function DetailTable({
         columns={columns}
         label={label}
         initialSort={initialSort}
+        toolbarNote={toolbarNote}
       />
     );
   }
@@ -203,13 +238,22 @@ function DetailTable({
       header: view === "By model" ? `Model / ${actor}` : `${actor} / Model`,
       cell: ({ row }) => <TreeLabel row={row} actor={actor} />,
     },
-    {
-      id: "value",
-      header: "Est. API value",
-      accessorFn: (row) => row.estimate.usd ?? undefined,
-      cell: ({ row }) => estimateLabel(row.original.estimate),
-    },
-    ...metricColumns<BreakdownNode>(mode, TOKEN_COLUMNS, group.unitKind),
+    ...metricColumns<BreakdownNode>(mode, tokenCols, group.unitKind),
+    ...(hasEstimate
+      ? [
+          {
+            id: "value",
+            header: "Est. API value",
+            accessorFn: (row: BreakdownNode) => row.estimate.usd ?? undefined,
+            sortingFn: "basic" as const,
+            sortUndefined: "last" as const,
+            sortDescFirst: true,
+            cell: ({ row }: { row: TableRow<BreakdownNode> }) => (
+              <EstimateCell estimate={row.original.estimate} />
+            ),
+          },
+        ]
+      : []),
   ];
   return (
     <SortableUsageTable
@@ -219,6 +263,7 @@ function DetailTable({
       initialSort={initialSort}
       getSubRows={(row) => row.subRows}
       getRowId={(row) => row.id}
+      toolbarNote={toolbarNote}
     />
   );
 }
@@ -267,6 +312,7 @@ export function SortableUsageTable<Row>({
   label,
   getSubRows,
   getRowId,
+  toolbarNote,
 }: {
   data: Array<Row>;
   columns: Array<ColumnDef<Row>>;
@@ -274,6 +320,7 @@ export function SortableUsageTable<Row>({
   label: string;
   getSubRows?: (row: Row) => Array<Row> | undefined;
   getRowId?: (row: Row) => string;
+  toolbarNote?: ReactNode;
 }) {
   // oxlint-disable-next-line react/incompatible-library -- Consume the table instance directly in this render.
   const table = useReactTable({
@@ -292,23 +339,29 @@ export function SortableUsageTable<Row>({
     enableMultiSort: false,
     autoResetPageIndex: false,
   });
+  const showToolbar = Boolean(getSubRows || toolbarNote);
   return (
     <div className="max-w-full overflow-x-auto rounded-xl border border-starlight-gold/15 bg-starlight-abyss/75">
       <table
         className="w-full whitespace-nowrap text-right text-xs tabular-nums sm:text-sm"
         aria-label={label}
       >
-        {getSubRows && (
-          <caption className="caption-top px-3 py-1.5 text-right">
-            <button
-              type="button"
-              className="rounded px-2 py-1 text-xs text-starlight-lilac hover:bg-starlight-violet/15"
-              onClick={() => table.toggleAllRowsExpanded(!table.getIsSomeRowsExpanded())}
-            >
-              {table.getIsSomeRowsExpanded() ? "Collapse all" : "Expand all"}
-            </button>
+        {showToolbar ? (
+          <caption className="caption-top border-b border-starlight-gold/12 bg-starlight-night/60 px-3 py-1.5 text-left">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 text-[11px] text-muted-foreground">{toolbarNote}</div>
+              {getSubRows ? (
+                <button
+                  type="button"
+                  className="ml-auto rounded-full border border-starlight-gold/20 bg-starlight-abyss/75 px-2.5 py-0.5 text-[11px] text-starlight-lilac transition-colors hover:border-starlight-gold/40 hover:text-foreground"
+                  onClick={() => table.toggleAllRowsExpanded(!table.getIsSomeRowsExpanded())}
+                >
+                  {table.getIsSomeRowsExpanded() ? "Collapse all" : "Expand all"}
+                </button>
+              ) : null}
+            </div>
           </caption>
-        )}
+        ) : null}
         <thead className="bg-starlight-night/90 text-[11px] tracking-wider text-starlight-gold/80">
           {table.getHeaderGroups().map((headers) => (
             <tr key={headers.id}>
@@ -327,11 +380,14 @@ export function SortableUsageTable<Row>({
                   >
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 py-1 uppercase hover:text-foreground"
+                      className="inline-flex items-center gap-1 py-0.5 uppercase transition-colors hover:text-foreground"
                       onClick={header.column.getToggleSortingHandler()}
                     >
                       {flexRender(header.column.columnDef.header, header.getContext())}
-                      <Icon aria-hidden="true" className="size-3" />
+                      <Icon
+                        aria-hidden="true"
+                        className={cn("size-3", sorted ? "text-starlight-rose" : "opacity-55")}
+                      />
                     </button>
                   </th>
                 );
@@ -344,7 +400,7 @@ export function SortableUsageTable<Row>({
             <tr
               key={row.id}
               className={cn(
-                "border-t border-starlight-gold/10 hover:bg-starlight-violet/10",
+                "border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10",
                 row.depth > 0 && "bg-starlight-night/40",
               )}
             >
@@ -388,7 +444,7 @@ export function RollingBreakdown({
           <div
             role="group"
             aria-label="Breakdown view"
-            className="inline-flex rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5"
+            className="inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs"
           >
             {(["By machine", "By model", "Detail"] as const).map((option) => (
               <button
@@ -396,7 +452,12 @@ export function RollingBreakdown({
                 key={option}
                 aria-pressed={view === option}
                 onClick={() => setView(option)}
-                className="rounded-full px-3 py-1 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-starlight-violet/25 aria-pressed:text-foreground"
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  view === option
+                    ? "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
                 {option}
               </button>
@@ -416,6 +477,13 @@ export function RollingBreakdown({
               const metered = groupMeteredCaption(group);
               const accent = sourceAccent(group.source);
               const estimate = estimateValue(group.rows);
+              const hasTokens = group.input.value !== null || group.output.value !== null;
+              const unpricedNote =
+                estimate.usd !== null && estimate.missing.length > 0 ? (
+                  <span className="break-words text-amber-200/85">
+                    Unpriced: {estimate.missing.join(", ")}
+                  </span>
+                ) : undefined;
               return (
                 <div
                   key={group.key}
@@ -459,7 +527,11 @@ export function RollingBreakdown({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>Est. API value {estimateLabel(estimate)}</span>
+                        {estimate.usd !== null ? (
+                          <span className="rounded-full border border-starlight-gold/30 bg-starlight-gold/10 px-2.5 py-0.5 font-medium text-starlight-star tabular-nums">
+                            Est. API value {estimateLabel(estimate)}
+                          </span>
+                        ) : null}
                         <span
                           className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5"
                           title={formatNumber(group.requests)}
@@ -469,35 +541,41 @@ export function RollingBreakdown({
                           </strong>{" "}
                           {group.unitKind === "step" ? "steps" : "req"}
                         </span>
-                        <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
-                          In{" "}
-                          <strong className="font-medium text-starlight-parchment">
-                            <TokenCell
-                              aggregate={group.input}
-                              unitKind={group.unitKind}
-                              mode={mode}
-                            />
-                          </strong>
-                        </span>
-                        <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
-                          Out{" "}
-                          <strong className="font-medium text-starlight-blush">
-                            <TokenCell
-                              aggregate={group.output}
-                              unitKind={group.unitKind}
-                              mode={mode}
-                            />
-                          </strong>
-                        </span>
+                        {hasTokens ? (
+                          <>
+                            <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
+                              In{" "}
+                              <strong className="font-medium text-starlight-parchment">
+                                <TokenCell
+                                  aggregate={group.input}
+                                  unitKind={group.unitKind}
+                                  mode={mode}
+                                />
+                              </strong>
+                            </span>
+                            <span className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5">
+                              Out{" "}
+                              <strong className="font-medium text-starlight-blush">
+                                <TokenCell
+                                  aggregate={group.output}
+                                  unitKind={group.unitKind}
+                                  mode={mode}
+                                />
+                              </strong>
+                            </span>
+                          </>
+                        ) : null}
                       </div>
                     </summary>
                     <div className="border-t border-starlight-gold/12 px-3.5 pt-3 pb-3.5">
-                      {estimate.missing.length > 0 && (
-                        <p className="mb-2 break-words text-xs text-muted-foreground">
-                          Unpriced: {estimate.missing.join(", ")}
-                        </p>
-                      )}
-                      <DetailTable key={view} group={group} mode={mode} view={view} />
+                      <DetailTable
+                        key={view}
+                        group={group}
+                        mode={mode}
+                        view={view}
+                        hasEstimate={estimate.usd !== null}
+                        toolbarNote={unpricedNote}
+                      />
                     </div>
                   </details>
                 </div>

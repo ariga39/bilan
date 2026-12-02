@@ -74,7 +74,28 @@ function publicAttempt(attempt: QuotaAttempt, fingerprint: string, label: string
   };
 }
 
-function publicOpenCodeSubject(subject: QuotaSubject, label: string): QuotaSubject {
+function publicAccountPrefix(source: string): string {
+  if (source === "opencode") {
+    return "Go";
+  }
+  if (source === "codex") {
+    return "ChatGPT";
+  }
+  if (source === "agy") {
+    return "Google";
+  }
+  return source;
+}
+
+function accountKey(source: string, account: string): string {
+  return `${source}\u0000${account}`;
+}
+
+function publicQuotaSubject(
+  subject: QuotaSubject,
+  label: string,
+  stripWindowLabel: boolean,
+): QuotaSubject {
   return {
     source: subject.source,
     account: label,
@@ -92,9 +113,9 @@ function publicOpenCodeSubject(subject: QuotaSubject, label: string): QuotaSubje
             windows: subject.latest_valid.windows.map((window) => ({
               ...window,
               bucket_id: withoutFingerprint(window.bucket_id, subject.account, label),
-              // Upstream key aliases are not a verified public label, so they
-              // never reach the dashboard surface.
-              label: null,
+              // Upstream OpenCode key aliases are not a verified public label,
+              // so they never reach the dashboard surface.
+              label: stripWindowLabel ? null : window.label,
             })),
           },
     latest_attempt:
@@ -106,25 +127,91 @@ function publicOpenCodeSubject(subject: QuotaSubject, label: string): QuotaSubje
 }
 
 /**
+ * Builds deterministic anonymous labels (`Go#1`, `ChatGPT#1`, `Google#1`, …)
+ * for `(source, account)` pairs before visibility filtering, so aged-out keys
+ * keep their numbers and usage views match quota cards.
+ */
+export function buildDashboardAccountLabels(
+  subjects: ReadonlyArray<Pick<QuotaSubject, "source" | "account">>,
+): Map<string, string> {
+  const counts = new Map<string, number>();
+  const labels = new Map<string, string>();
+  for (const subject of subjects) {
+    const key = accountKey(subject.source, subject.account);
+    if (labels.has(key)) {
+      continue;
+    }
+    const next = (counts.get(subject.source) ?? 0) + 1;
+    counts.set(subject.source, next);
+    labels.set(key, `${publicAccountPrefix(subject.source)}#${next}`);
+  }
+  return labels;
+}
+
+/**
  * The public dashboard projection for quota subjects.
  *
- * Every OpenCode Go key is exposed only as an anonymous `Go#N`. Numbering runs
- * over the full subject list before the freshness filter, so an aged-out legacy
- * key still holds its number instead of renumbering the visible keys. Raw key
- * fingerprints are also removed from every sample, bucket, and error identity
- * sent to the dashboard. Other sources keep their existing display fields.
+ * Every account identifier is exposed only as an anonymous per-source label
+ * (`Go#N`, `ChatGPT#N`, `Google#N`). Numbering runs over the full subject list
+ * before the OpenCode freshness filter, so an aged-out legacy key still holds
+ * its number instead of renumbering visible keys. Raw account hashes and key
+ * fingerprints are also scrubbed from sample, bucket, and error strings.
  */
 export function dashboardQuotaSubjects(
   subjects: ReadonlyArray<QuotaSubject>,
   now: Date,
 ): Array<QuotaSubject> {
-  let openCodeNumber = 0;
+  const labels = buildDashboardAccountLabels(subjects);
   const projected = subjects.map((subject) => {
-    if (subject.source !== "opencode") {
-      return subject;
-    }
-    openCodeNumber += 1;
-    return publicOpenCodeSubject(subject, `Go#${openCodeNumber}`);
+    const label = labels.get(accountKey(subject.source, subject.account)) ?? subject.account;
+    return publicQuotaSubject(subject, label, subject.source === "opencode");
   });
   return filterVisibleQuotaSubjects(projected, now);
+}
+
+/**
+ * Projects raw `account` identifiers on usage rows or series to anonymous
+ * per-source labels (`Google#1`, `ChatGPT#1`, `Go#1`, …), reusing any labels
+ * already assigned by `buildDashboardAccountLabels`.
+ */
+export function anonymizeUsageAccounts<
+  T extends { source: string; account?: string | null | undefined },
+>(items: ReadonlyArray<T>, knownLabels?: ReadonlyMap<string, string>): Array<T> {
+  const labels = new Map<string, string>(knownLabels);
+  const counts = new Map<string, number>();
+  for (const [key] of labels) {
+    const source = key.slice(0, key.indexOf("\u0000"));
+    counts.set(source, (counts.get(source) ?? 0) + 1);
+  }
+  const missing: Array<{ source: string; account: string }> = [];
+  const seen = new Set<string>(labels.keys());
+  for (const item of items) {
+    if (!item.account) {
+      continue;
+    }
+    const key = accountKey(item.source, item.account);
+    if (!seen.has(key)) {
+      seen.add(key);
+      missing.push({ source: item.source, account: item.account });
+    }
+  }
+  missing.sort(
+    (left, right) =>
+      left.source.localeCompare(right.source) || left.account.localeCompare(right.account),
+  );
+  for (const entry of missing) {
+    const next = (counts.get(entry.source) ?? 0) + 1;
+    counts.set(entry.source, next);
+    labels.set(
+      accountKey(entry.source, entry.account),
+      `${publicAccountPrefix(entry.source)}#${next}`,
+    );
+  }
+  return items.map((item) => {
+    if (!item.account) {
+      return item;
+    }
+    const label = labels.get(accountKey(item.source, item.account));
+    return label ? { ...item, account: label } : item;
+  });
 }

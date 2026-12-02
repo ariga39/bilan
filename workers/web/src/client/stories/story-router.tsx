@@ -6,29 +6,33 @@ import type {
   UsageRangeResponse,
   UsageRangeWindow,
 } from "@bilan/shared";
-import { dashboardQuotaSubjects } from "@bilan/shared";
+import {
+  anonymizeUsageAccounts,
+  buildDashboardAccountLabels,
+  dashboardQuotaSubjects,
+} from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
-import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useMemo } from "react";
 
 import { DashboardPending } from "@/components/dashboard-shell";
 
 import {
+  buildAgyMixedRange,
   buildEmptyDaily,
   buildEmptyHistory,
   buildEmptyOverview,
   buildEmptyRange,
-  buildSparseRange,
   buildPopulatedDaily,
   buildPopulatedHistory,
   buildPopulatedOverview,
   buildPopulatedRange,
+  buildSparseRange,
   FIXTURE_MONTH,
   FIXTURE_TIMEZONE,
 } from "./fixtures";
 import type { StorybookScenario } from "./scenarios";
-import { STORYBOOK_SCENARIOS, buildScenarioOverview } from "./scenarios";
+import { buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
 import { usageHref } from "../../search";
 import { routeTree } from "../../routeTree.gen";
@@ -45,13 +49,34 @@ function overviewFor(input: UsageInput, scenario: StorybookScenario): OverviewRe
 }
 
 /** Storybook data sources stand in for the server functions, which own the public projection (anonymous labels + visibility). */
-function visibleQuotas(overview: OverviewResponse): OverviewResponse {
+function visibleOverview(overview: OverviewResponse): OverviewResponse {
+  const accountLabels = buildDashboardAccountLabels(overview.quotas.subjects);
   return {
     ...overview,
+    usage: {
+      ...overview.usage,
+      rows: anonymizeUsageAccounts(overview.usage.rows, accountLabels),
+    },
     quotas: {
       ...overview.quotas,
       subjects: dashboardQuotaSubjects(overview.quotas.subjects, new Date(overview.generated_at)),
     },
+  };
+}
+
+function visibleRange(range: UsageRangeResponse): UsageRangeResponse {
+  const known = buildDashboardAccountLabels([
+    ...range.series.flatMap((item) =>
+      item.account ? [{ source: item.source, account: item.account }] : [],
+    ),
+    ...range.rows.flatMap((row) =>
+      row.account ? [{ source: row.source, account: row.account }] : [],
+    ),
+  ]);
+  return {
+    ...range,
+    series: anonymizeUsageAccounts(range.series, known),
+    rows: anonymizeUsageAccounts(range.rows, known),
   };
 }
 
@@ -66,6 +91,9 @@ function dailyFor(input: UsageInput, scenario: StorybookScenario): UsageDailyRes
 }
 
 function rangeFor(input: UsageRangeInput, scenario: StorybookScenario): UsageRangeResponse {
+  if (scenario === "usage-agy-mixed") {
+    return buildAgyMixedRange(input.timezone, input.window);
+  }
   if (scenario === "usage-sparse") {
     return buildSparseRange(input.timezone, input.window);
   }
@@ -102,15 +130,15 @@ function createDataSource(scenario: StorybookScenario): DashboardDataSource {
     };
   }
   return {
-    overview: async (input) => visibleQuotas(overviewFor(input, scenario)),
+    overview: async (input) => visibleOverview(overviewFor(input, scenario)),
     daily: async (input) => dailyFor(input, scenario),
-    range: async (input) => rangeFor(input, scenario),
+    range: async (input) => visibleRange(rangeFor(input, scenario)),
     history: async (provider: BalanceProvider) =>
       scenario === "empty" ? buildEmptyHistory(provider) : buildPopulatedHistory(provider),
   };
 }
 
-interface StoryArgs {
+export interface StoryArgs {
   scenario: StorybookScenario;
   view?: "overview" | "usage";
   timezone?: string;
@@ -118,7 +146,7 @@ interface StoryArgs {
   range?: UsageRangeWindow;
 }
 
-function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
+export function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
   const queryClient = useMemo(
     () =>
       new QueryClient({
@@ -147,7 +175,7 @@ function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
   );
 
   if (scenario === "loading") {
-    return <DashboardPending label="Loading overview…" />;
+    return <DashboardPending label={view === "usage" ? "Loading usage…" : "Loading overview…"} />;
   }
   return (
     <QueryClientProvider client={queryClient}>
@@ -155,73 +183,3 @@ function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
     </QueryClientProvider>
   );
 }
-
-const meta = {
-  title: "Dashboard",
-  parameters: {
-    layout: "fullscreen",
-  },
-  argTypes: {
-    scenario: {
-      control: "select",
-      options: STORYBOOK_SCENARIOS,
-    },
-    view: {
-      control: "select",
-      options: ["overview", "usage"],
-    },
-  },
-  render: (args: StoryArgs) => (
-    <StoryRouter key={`${args.scenario}-${args.view}-${args.timezone}-${args.month}`} {...args} />
-  ),
-} satisfies Meta<StoryArgs>;
-
-export default meta;
-
-type Story = StoryObj<typeof meta>;
-
-export const Populated: Story = { args: { scenario: "populated" } };
-export const PopulatedMobile: Story = {
-  name: "Populated (mobile)",
-  args: { scenario: "populated" },
-  globals: { viewport: { value: "mobile" } },
-};
-export const Loading: Story = { args: { scenario: "loading" } };
-export const Empty: Story = { args: { scenario: "empty" } };
-export const Failure: Story = { args: { scenario: "failure" } };
-export const Stale: Story = { args: { scenario: "stale" } };
-export const Failed: Story = { args: { scenario: "failed" } };
-export const Anomalous: Story = { args: { scenario: "anomalous" } };
-export const MissingReset: Story = {
-  name: "Missing reset",
-  args: { scenario: "missing-reset" },
-};
-export const FundedProvider: Story = {
-  name: "Funded provider",
-  args: { scenario: "funded-provider" },
-};
-export const Usage: Story = {
-  name: "Usage (rolling 24h)",
-  args: { scenario: "populated", view: "usage" },
-};
-export const UsageRolling30d: Story = {
-  name: "Usage (rolling 30d)",
-  args: { scenario: "populated", view: "usage", range: "30d" },
-};
-export const UsageMobile: Story = {
-  name: "Usage (mobile)",
-  args: { scenario: "populated", view: "usage" },
-  globals: { viewport: { value: "mobile" } },
-};
-export const UsageSparse: Story = {
-  name: "Usage (sparse partial and unknown coverage)",
-  args: { scenario: "usage-sparse", view: "usage" },
-};
-export const UsageEmptyRange: Story = {
-  name: "Usage (empty rolling window)",
-  args: { scenario: "empty", view: "usage" },
-};
-export const UsageKolkata: Story = {
-  name: "Usage (Asia/Kolkata approximation)",
-  args: { scenario: "populated", view: "usage", timezone: "Asia/Kolkata", range: "7d" },
-};

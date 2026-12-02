@@ -30,6 +30,8 @@ import type {
   UsageTokenColumn,
 } from "@bilan/shared";
 
+import { bucketValue } from "../lib/usage-value";
+
 /**
  * Storybook fixtures are synthetic and deterministic. They are only imported by
  * stories and the Storybook preview, never by the application entry point.
@@ -734,9 +736,10 @@ function rangePoint(
   date: string,
   values: CounterInput,
   includesCurrentHour: boolean,
+  valuation?: UsageRangePoint["valuation"],
 ): UsageRangePoint {
   const countersValue = counters(values);
-  return {
+  const point: UsageRangePoint = {
     ...countersValue,
     start,
     date,
@@ -745,6 +748,20 @@ function rangePoint(
     partial_columns: [],
     includes_current_hour: includesCurrentHour,
   };
+  if (valuation !== undefined) {
+    point.valuation = valuation;
+  }
+  return point;
+}
+
+function pointValuation(
+  source: "codex" | "opencode",
+  values: CounterInput,
+): UsageRangePoint["valuation"] {
+  const countersValue = counters(values);
+  const model = source === "codex" ? "gpt-5" : "deepseek-v4";
+  const usd = bucketValue({ ...countersValue, source, model });
+  return { usd, priced: usd === null ? 0 : countersValue.unit_count };
 }
 
 function sumRangeCounters(points: ReadonlyArray<UsageRangePoint>): UsageCounters {
@@ -890,9 +907,19 @@ export function buildPopulatedRange(
       const startIso = timestamp.toISOString().replace(".000Z", "Z");
       const date = localDateInTimeZone(startIso, timezone);
       const current = startIso === metadata.current_hour_start;
-      codexPoints.push(rangePoint(startIso, date, hourlyRangeValues("codex", index), current));
+      const codexValues = hourlyRangeValues("codex", index);
+      const openCodeValues = hourlyRangeValues("opencode", index);
+      codexPoints.push(
+        rangePoint(startIso, date, codexValues, current, pointValuation("codex", codexValues)),
+      );
       openCodePoints.push(
-        rangePoint(startIso, date, hourlyRangeValues("opencode", index), current),
+        rangePoint(
+          startIso,
+          date,
+          openCodeValues,
+          current,
+          pointValuation("opencode", openCodeValues),
+        ),
       );
     }
   } else {
@@ -900,8 +927,20 @@ export function buildPopulatedRange(
     dates.forEach((date, index) => {
       const start = date === dates[0] ? metadata.range_start : `${date}T00:00:00Z`;
       const current = date === currentDate;
-      codexPoints.push(rangePoint(start, date, dailyRangeValues("codex", index), current));
-      openCodePoints.push(rangePoint(start, date, dailyRangeValues("opencode", index), current));
+      const codexValues = dailyRangeValues("codex", index);
+      const openCodeValues = dailyRangeValues("opencode", index);
+      codexPoints.push(
+        rangePoint(start, date, codexValues, current, pointValuation("codex", codexValues)),
+      );
+      openCodePoints.push(
+        rangePoint(
+          start,
+          date,
+          openCodeValues,
+          current,
+          pointValuation("opencode", openCodeValues),
+        ),
+      );
     });
   }
 
@@ -921,7 +960,7 @@ export function buildPopulatedRange(
               { actor_id: "machine-b", model: "gpt-5", effort: "high" },
               { actor_id: "machine-b", model: "gpt-5-mini", effort: "" },
             ]
-          : [{ actor_id: "key-fp-1", model: "deepseek-chat", effort: "" }];
+          : [{ actor_id: "key-fp-1", model: "deepseek-v4", effort: "" }];
       return dimensions.map((dimension, index) =>
         usageRow({
           ...sumRangeCounters(item.points.filter((_, i) => i % dimensions.length === index)),
@@ -933,6 +972,82 @@ export function buildPopulatedRange(
         }),
       );
     }),
+  };
+}
+
+export function buildAgyMixedRange(timezone: string, window: UsageRangeWindow): UsageRangeResponse {
+  const base = buildPopulatedRange(timezone, window);
+  const templatePoints = base.series[0]?.points ?? [];
+  const agyPoints: Array<UsageRangePoint> = templatePoints
+    .filter((_, index) => index % 3 !== 1)
+    .map((point, index) =>
+      rangePoint(
+        point.start,
+        point.date,
+        { unitCount: 6 + ((index * 5) % 14), input: null },
+        point.includes_current_hour,
+      ),
+    );
+  const agyTotals = sumRangeCounters(agyPoints);
+  const agySeries: UsageRangeSeries = {
+    source: "agy",
+    account: "agy-main",
+    accounting_basis: "agy-step-v1",
+    unit_kind: "step",
+    points: agyPoints,
+    totals: {
+      ...agyTotals,
+      cache_hit_rate: null,
+      is_partial: false,
+      partial_columns: [],
+    },
+  };
+  const unpricedRow = usageRow({
+    source: "opencode",
+    accounting_basis: "orihsus-audit-v1",
+    unit_kind: "request",
+    actor_kind: "identity",
+    actor_id: "key-fp-2",
+    model: "deepseek-v4-pro-preview",
+    effort: "",
+    ...counters({
+      unitCount: 18,
+      input: 162_000,
+      cached: 94_000,
+      uncached: 68_000,
+      cacheWrite: 0,
+      output: 14_800,
+      reasoning: 3200,
+    }),
+  });
+  const agyRows: Array<UsageBreakdownRow> = [
+    usageRow({
+      source: "agy",
+      account: "agy-main",
+      accounting_basis: "agy-step-v1",
+      unit_kind: "step",
+      actor_kind: "machine",
+      actor_id: "studio-a",
+      model: "gemini-3-pro",
+      effort: "",
+      ...sumRangeCounters(agyPoints.filter((_, index) => index % 2 === 0)),
+    }),
+    usageRow({
+      source: "agy",
+      account: "agy-main",
+      accounting_basis: "agy-step-v1",
+      unit_kind: "step",
+      actor_kind: "machine",
+      actor_id: "laptop-b",
+      model: "gemini-3-flash",
+      effort: "",
+      ...sumRangeCounters(agyPoints.filter((_, index) => index % 2 === 1)),
+    }),
+  ];
+  return {
+    ...base,
+    series: [...base.series, agySeries],
+    rows: [...base.rows, unpricedRow, ...agyRows],
   };
 }
 

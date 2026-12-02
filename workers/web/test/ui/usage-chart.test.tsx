@@ -70,22 +70,80 @@ describe("rolling usage charts", () => {
       ],
     };
 
-    render(
-      <RollingUsageSection
-        range={sparse}
-        window="7d"
-        mode="compact"
-        onWindowChange={() => undefined}
-      />,
-    );
+    render(<RollingUsageSection range={sparse} mode="compact" />);
 
-    expect(captured.bars.map((bar) => bar.dataKey)).toEqual(["requests", "input", "output"]);
+    expect(captured.bars.map((bar) => bar.dataKey)).toEqual([
+      "value",
+      "requests",
+      "input",
+      "output",
+    ]);
     expect(captured.areas.map((area) => area.dataKey)).toEqual(["cacheHitRate"]);
 
-    const requestChart = captured.charts.find((chart) => chart.kind === "bar");
+    const requestChart = captured.charts.find(
+      (chart) => chart.kind === "bar" && chart.data?.some((point) => point.requests !== null),
+    );
     expect(requestChart?.data).toBeDefined();
     expect(requestChart?.data?.length).toBeGreaterThan(2);
     expect(requestChart?.data?.some((point) => point.requests === null)).toBe(true);
     expect(requestChart?.data?.filter((point) => point.requests !== null)).toHaveLength(2);
+  });
+
+  it("renders only the step volume chart when a series reports no token or cache metrics", () => {
+    const base = buildPopulatedRange("Asia/Shanghai", "24h");
+    const template = base.series[0]!;
+    const stepOnly: UsageRangeResponse = {
+      ...base,
+      rows: [],
+      series: [
+        {
+          ...template,
+          source: "agy",
+          account: "agy-main",
+          accounting_basis: "agy-step-v1",
+          unit_kind: "step",
+          totals: {
+            ...template.totals,
+            unit_count: 14,
+            input_tokens: null,
+            input_counted: 0,
+            cached_tokens: null,
+            cached_counted: 0,
+            uncached_tokens: null,
+            uncached_counted: 0,
+            cache_write_tokens: null,
+            cache_write_counted: 0,
+            output_tokens: null,
+            output_counted: 0,
+            reasoning_tokens: null,
+            reasoning_counted: 0,
+            cache_hit_rate: null,
+          },
+          points: template.points.slice(0, 2).map((point) => ({
+            ...point,
+            valuation: undefined,
+            unit_count: 7,
+            input_tokens: null,
+            input_counted: 0,
+            cached_tokens: null,
+            cached_counted: 0,
+            uncached_tokens: null,
+            uncached_counted: 0,
+            cache_write_tokens: null,
+            cache_write_counted: 0,
+            output_tokens: null,
+            output_counted: 0,
+            reasoning_tokens: null,
+            reasoning_counted: 0,
+            cache_hit_rate: null,
+          })),
+        },
+      ],
+    };
+
+    render(<RollingUsageSection range={stepOnly} mode="compact" />);
+
+    expect(captured.bars.map((bar) => bar.dataKey)).toEqual(["requests"]);
+    expect(captured.areas).toHaveLength(0);
   });
 });

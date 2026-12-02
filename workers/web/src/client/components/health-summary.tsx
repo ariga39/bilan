@@ -126,14 +126,18 @@ export function HealthSummary({ overview }: { overview: OverviewResponse }) {
 
   return (
     <div className="min-w-0 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-starlight-gold/20 bg-starlight-void/80 px-3.5 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <Activity className="size-3.5 text-muted-foreground" />
+          <span className="inline-flex items-center gap-1.5 font-medium text-starlight-mist">
+            <Activity className="size-3.5 text-starlight-teal" />
             {healthy.length} healthy {healthy.length === 1 ? "collector" : "collectors"}
           </span>
           {healthy.map((producer) => (
-            <Badge key={producer.producer_id} variant="outline" className="text-[11px]">
+            <Badge
+              key={producer.producer_id}
+              variant="outline"
+              className="rounded-full border-starlight-gold/18 bg-starlight-abyss/80 text-[11px] text-starlight-violet-muted"
+            >
               {producer.display_name} ·{" "}
               {producer.expected_interval_seconds === 0 ? "On-demand · " : ""}
               {formatAge(producer.heartbeat_age_seconds)}

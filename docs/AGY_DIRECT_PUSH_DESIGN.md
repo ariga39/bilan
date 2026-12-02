@@ -336,7 +336,7 @@ The ingest Worker resolves the producer from its Bearer token and checks the con
 
 Usage shows measured AGY steps by account, machine and model. Accounts and units remain distinct in monthly totals and rolling series. With no measured steps, the dashboard omits AGY usage.
 
-With `expected_interval_seconds: 0`, producer health shows `On-demand`. An old heartbeat does not mark the producer stale. Errors remain visible. Quota freshness uses the sample's own timestamp. A direct-push sample has a null interval and becomes stale after ten minutes. For each source and account, the quota card takes all windows from the latest valid observation across producers.
+With `expected_interval_seconds: 0`, producer health shows `On-demand`. An old heartbeat does not mark the producer stale. Errors remain visible. Quota freshness uses the sample's own timestamp. A direct-push sample has a null interval and is marked stale only once a window's reset time has passed or the sample is older than 24 hours. For each source and account, the quota card takes all windows from the latest valid observation across producers.
 
 ---
 

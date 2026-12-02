@@ -340,6 +340,29 @@ describe("QuotaOverview display", () => {
     expect(screen.queryByText("0%")).toBeNull();
   });
 
+  it("projects Google and ChatGPT account hashes to anonymous numbered labels", () => {
+    const subjects = [
+      subject({ source: "agy", account: "acct-sample-1" }),
+      subject({ source: "agy", account: "acct-sample-2" }),
+      subject({ source: "codex", account: "codex-hash-a" }),
+      subject({ source: "codex", account: "codex-hash-b" }),
+    ];
+    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW));
+    expect(projected.map((item) => item.account)).toEqual([
+      "Google#1",
+      "Google#2",
+      "ChatGPT#1",
+      "ChatGPT#2",
+    ]);
+    expect(JSON.stringify(projected)).not.toMatch(/acct-|codex-hash-/u);
+
+    render(<QuotaOverview quota={quota(projected)} />);
+    expect(screen.getByText("Google#1")).toBeTruthy();
+    expect(screen.getByText("Google#2")).toBeTruthy();
+    expect(screen.getByText("ChatGPT#1")).toBeTruthy();
+    expect(screen.getByText("ChatGPT#2")).toBeTruthy();
+  });
+
   it("shows explicit empty states without inventing quota readings", () => {
     render(<QuotaOverview quota={quota([])} />);
 

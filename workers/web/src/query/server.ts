@@ -1,5 +1,7 @@
 /* oxlint-disable typescript/no-unsafe-assignment, typescript/no-unsafe-call, typescript/no-unsafe-return, typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- TanStack Start server-function boundary with framework-generated types */
 import {
+  anonymizeUsageAccounts,
+  buildDashboardAccountLabels,
   dashboardQuotaSubjects,
   isUsageRangeWindow,
   isValidMonth,
@@ -32,8 +34,13 @@ const getOverviewData = createServerFn({ method: "GET" })
     setResponseHeader("Cache-Control", "private, no-store");
     const now = new Date();
     const overview = await getOverview(env.DB, now, data);
+    const accountLabels = buildDashboardAccountLabels(overview.quotas.subjects);
     return {
       ...overview,
+      usage: {
+        ...overview.usage,
+        rows: anonymizeUsageAccounts(overview.usage.rows, accountLabels),
+      },
       quotas: {
         ...overview.quotas,
         subjects: dashboardQuotaSubjects(overview.quotas.subjects, now),
@@ -45,7 +52,11 @@ const getUsageDailyData = createServerFn({ method: "GET" })
   .validator(validateUsageInput)
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    return getUsageDaily(env.DB, data);
+    const daily = await getUsageDaily(env.DB, data);
+    return {
+      ...daily,
+      rows: anonymizeUsageAccounts(daily.rows),
+    };
   });
 
 function validateRangeInput(input: UsageRangeInput): UsageRangeInput {
@@ -59,7 +70,20 @@ const getUsageRangeData = createServerFn({ method: "GET" })
   .validator(validateRangeInput)
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    return getUsageRange(env.DB, data);
+    const range = await getUsageRange(env.DB, data);
+    const known = buildDashboardAccountLabels([
+      ...range.series.flatMap((item) =>
+        item.account ? [{ source: item.source, account: item.account }] : [],
+      ),
+      ...range.rows.flatMap((row) =>
+        row.account ? [{ source: row.source, account: row.account }] : [],
+      ),
+    ]);
+    return {
+      ...range,
+      series: anonymizeUsageAccounts(range.series, known),
+      rows: anonymizeUsageAccounts(range.rows, known),
+    };
   });
 
 const getHistoryData = createServerFn({ method: "GET" })
