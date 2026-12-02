@@ -50,7 +50,7 @@ flowchart TD
 * **Non-goals**:
   - No Push ingest endpoint or host shippers (`debitmetre`, `orihsus`, `telemetre`) — those are independent outcomes (B2–B4).
   - No token usage or quota window sections on the page yet.
-  - No built-in login UI, subscription cost ledger, equivalent API pricing, or alerting webhooks.
+  - No built-in login UI, subscription cost ledger, or alerting webhooks.
 * **Evidence**:
   - **Falsifiable entry-path observations**:
     1. Trigger the write Worker's scheduled entry point against mocked OpenRouter (`/api/v1/credits`) and DeepSeek (`/user/balance`, multi-currency) upstreams, then query the read Worker's overview/history endpoints and load the web page: observe accurate USD/CNY balances, OpenRouter `reported_usage_delta`, and DeepSeek `net_delta` (not labeled spend).
@@ -78,7 +78,7 @@ flowchart TD
 * **Non-goals**:
   - No `orihsus` or `telemetre` shippers and no quota window UI (B3–B4).
   - No Codex quota windows (owned by B4 via `telemetre`).
-  - No mutable-event range-revocation protocol or equivalent dollar cost estimation.
+  - No mutable-event range-revocation protocol or cost calculation in the shipper.
 * **Evidence**:
   - **Falsifiable entry-path observations**:
     1. Run the `debitmetre` shipper CLI against synthetic `usage.jsonl` spanning a UTC+8 month boundary, including multiple `effort` values (and unlabelled `""`), explicit zeros, and requests missing token fields (`coverage_gaps > 0`). Verify UTC+8 calendar-month slicing through the overview and daily endpoints. Select a rolling window spanning the boundary on Usage and verify that both sides contribute to that window, with distinct `effort` rows, separate token columns, and partial-sum flags where `SUM(col_counted) < SUM(unit_count)`.
@@ -106,7 +106,7 @@ flowchart TD
 * **Non-goals**:
   - No `telemetre` shipper or AGY/Codex quota handling (B4).
   - No Worker Pull adapter for `orihsus`.
-  - No equivalent dollar cost calculation or key-pool management controls.
+  - No upstream billing reconciliation or key-pool management controls.
 * **Evidence**:
   - **Falsifiable entry-path observations**:
     1. Run the `orihsus` shipper against synthetic multi-key `usage/YYYY-MM-DD.jsonl` where `fp_a` and `fp_b` are polled at different times: observe both keys appear independently on the overview API and dashboard without hiding each other.
@@ -164,7 +164,7 @@ flowchart TD
   - Preserve every v1 security, privacy, and accounting invariant in [docs/DESIGN.md](DESIGN.md): zero manual-pull acceptance (§1), logical `producer_id` migration invariance (§2.2), locked tech stack & linting (§6), two-Worker secret/route isolation and disabled `workers.dev`/preview URLs (§9), and zero prompt/raw-key persistence (§9).
 * **Non-goals**:
   - No actual production deployment or secret provisioning.
-  - No v2 features (pricing catalog, subscription ledger, alerting, or AGY token ingestion).
+  - No v2 features (automated price updates, subscription ledger, alerting, or AGY token ingestion).
 * **Evidence**:
   - **Falsifiable entry-path observations**:
     1. Execute a clean end-to-end local verification combining mocked OpenRouter/DeepSeek Cron pulls + `debitmetre`, `orihsus`, and `telemetre` shippers running from separate working directories/state files (simulating independent hosts), with zero manual-pull steps: observe all 5 platforms render coherently on one dashboard page.

@@ -37,6 +37,7 @@ import {
   meteredCaption,
   overallCoverageBasis,
 } from "@/lib/usage-summary";
+import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { cn } from "@/lib/utils";
 
 export function sourceAccent(source: string) {
@@ -171,6 +172,12 @@ function DetailTable({
       { accessorKey: "actor_id", header: actor },
       { accessorKey: "model", header: "Model" },
       { accessorKey: "effort", header: "Effort", accessorFn: (row) => row.effort || "—" },
+      {
+        id: "value",
+        header: "Est. API value",
+        accessorFn: (row) => estimateValue([row]).usd ?? undefined,
+        cell: ({ row }) => estimateLabel(estimateValue([row.original])),
+      },
       ...metricColumns<UsageBreakdownRow>(mode, TOKEN_COLUMNS),
     ];
     return (
@@ -187,6 +194,12 @@ function DetailTable({
       accessorKey: "label",
       header: view === "By model" ? `Model / ${actor}` : `${actor} / Model`,
       cell: ({ row }) => <TreeLabel row={row} actor={actor} />,
+    },
+    {
+      id: "value",
+      header: "Est. API value",
+      accessorFn: (row) => row.estimate.usd ?? undefined,
+      cell: ({ row }) => estimateLabel(row.original.estimate),
     },
     ...metricColumns<BreakdownNode>(mode, TOKEN_COLUMNS),
   ];
@@ -392,6 +405,7 @@ export function RollingBreakdown({
             {groups.map((group) => {
               const metered = groupMeteredCaption(group);
               const accent = sourceAccent(group.source);
+              const estimate = estimateValue(group.rows);
               return (
                 <div
                   key={group.key}
@@ -435,6 +449,7 @@ export function RollingBreakdown({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <span>Est. API value {estimateLabel(estimate)}</span>
                         <span
                           className="rounded-full border border-starlight-gold/15 bg-starlight-abyss/80 px-2.5 py-0.5"
                           title={formatNumber(group.requests)}
@@ -459,6 +474,11 @@ export function RollingBreakdown({
                       </div>
                     </summary>
                     <div className="border-t border-starlight-gold/12 px-3.5 pt-3 pb-3.5">
+                      {estimate.missing.length > 0 && (
+                        <p className="mb-2 break-words text-xs text-muted-foreground">
+                          Unpriced: {estimate.missing.join(", ")}
+                        </p>
+                      )}
                       <DetailTable key={view} group={group} mode={mode} view={view} />
                     </div>
                   </details>

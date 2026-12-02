@@ -1,6 +1,7 @@
 import type { OverviewResponse } from "@bilan/shared";
 import { ArrowRight, BarChart3 } from "lucide-react";
 
+import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, formatNumber } from "@/lib/format";
@@ -146,6 +147,9 @@ export function UsageEntry({
                       </dd>
                     </div>
                   </dl>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Est. API value {estimateLabel(estimateValue(item.rows))}
+                  </p>
                 </div>
               );
             })}

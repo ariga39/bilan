@@ -24,7 +24,7 @@ OpenRouter and DeepSeek balance path.
   standard library only, durable cursors/outboxes, monotonic `batch_seq`, and
   idle heartbeats.
 
-AGY token usage, pricing, and alerting remain out of scope.
+Usage estimates API value from a dated snapshot of standard text rates. AGY token usage, subscription billing, and alerting remain out of scope.
 
 ## Layout
 

@@ -110,6 +110,31 @@ const usage: MonthlyUsage = {
 };
 
 describe("Token usage dashboard section", () => {
+  it("prices Flash aliases at Go rates and identifies the excluded model in mixed totals", () => {
+    const base = {
+      ...usage.rows[2]!,
+      input_tokens: 1_000_000,
+      cached_tokens: 500_000,
+      uncached_tokens: 500_000,
+      output_tokens: 100_000,
+    };
+    const rows = [
+      "opencode-go/deepseek-v4.1-flash",
+      "deepseek-v4-flash",
+      "deepseek-v4-pro-unknown",
+    ].map((model) => ({ ...base, model }));
+    render(
+      <UsageSection
+        usage={usage}
+        range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
+        timezone="UTC"
+        onTimezoneChange={() => undefined}
+      />,
+    );
+    expect(screen.getAllByText(/\$0\.273.*4\/6 requests/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Unpriced: deepseek-v4-pro-unknown/)).toBeTruthy();
+  });
+
   it("groups rolling usage across models or machines and sorts numeric totals", () => {
     const rows = [
       ...usage.rows,

@@ -5,6 +5,7 @@ import type {
   UsageTokenColumn,
 } from "@bilan/shared";
 
+import { estimateValue } from "./usage-value";
 import { formatCompactNumber, formatNumber } from "./format";
 
 export type NumberMode = "compact" | "exact";
@@ -104,6 +105,7 @@ export function aggregateToken<T extends UsageCounters>(
 type Dimension = "actor" | "model" | "effort";
 
 export interface BreakdownNode extends UsageCounters {
+  estimate: ReturnType<typeof estimateValue>;
   id: string;
   label: string;
   dimension: Dimension;
@@ -139,6 +141,7 @@ export function buildBreakdownTree(
       const nodePath = [...path, key];
       const node: BreakdownNode = {
         ...first,
+        estimate: estimateValue(bucket),
         id: JSON.stringify(nodePath),
         dimension,
         label: dimension === "actor" ? first.actor_id : first[dimension] || "—",

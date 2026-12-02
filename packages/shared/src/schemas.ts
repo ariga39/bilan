@@ -95,6 +95,9 @@ const usageCountersShape = {
 } as const;
 
 const usageBreakdownRowSchema: z.ZodType<UsageBreakdownRow> = z.object({
+  valuation: z
+    .object({ usd: z.number().nonnegative().nullable(), priced: z.number().int().nonnegative() })
+    .optional(),
   source: z.string(),
   accounting_basis: z.string(),
   unit_kind: z.string(),

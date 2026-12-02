@@ -1,3 +1,4 @@
+import { bucketValue } from "../client/lib/usage-value";
 import {
   BALANCE_PROVIDERS,
   DEFAULT_TIMEZONE,
@@ -372,29 +373,44 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
 
 function usageBreakdownStatement(db: D1Database, range: { start: string; end: string }) {
   return db
-    .prepare(
-      `SELECT source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
-                SUM(unit_count) AS unit_count,
-                SUM(coverage_gaps) AS coverage_gaps,
-                SUM(input_tokens) AS input_tokens,
-                SUM(input_counted) AS input_counted,
-                SUM(cached_tokens) AS cached_tokens,
-                SUM(cached_counted) AS cached_counted,
-                SUM(uncached_tokens) AS uncached_tokens,
-                SUM(uncached_counted) AS uncached_counted,
-                SUM(cache_write_tokens) AS cache_write_tokens,
-                SUM(cache_write_counted) AS cache_write_counted,
-                SUM(output_tokens) AS output_tokens,
-                SUM(output_counted) AS output_counted,
-                SUM(reasoning_tokens) AS reasoning_tokens,
-                SUM(reasoning_counted) AS reasoning_counted
+    .prepare(`SELECT source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
+           unit_count, coverage_gaps, input_tokens, input_counted, cached_tokens, cached_counted,
+           uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
+           output_tokens, output_counted, reasoning_tokens, reasoning_counted
          FROM usage_buckets
-         WHERE bucket_start >= ? AND bucket_start < ?
-           AND unit_count > 0
-         GROUP BY source, accounting_basis, unit_kind, actor_kind, actor_id, model, effort
-         ORDER BY source, actor_kind, actor_id, model, effort, accounting_basis, unit_kind`,
-    )
+         WHERE bucket_start >= ? AND bucket_start < ? AND unit_count > 0
+         ORDER BY source, actor_kind, actor_id, model, effort, accounting_basis, unit_kind`)
     .bind(range.start, range.end);
+}
+
+function breakdownRows(buckets: Array<UsageAggregateRow>): Array<UsageBreakdownRow> {
+  const groups = new Map<
+    string,
+    UsageAggregateRow & { valuation: { usd: number | null; priced: number } }
+  >();
+  for (const bucket of buckets) {
+    const key = JSON.stringify([
+      bucket.source,
+      bucket.actor_kind,
+      bucket.actor_id,
+      bucket.model,
+      bucket.effort,
+      bucket.accounting_basis,
+      bucket.unit_kind,
+    ]);
+    let group = groups.get(key);
+    if (!group) {
+      group = { ...bucket, ...emptyUsageCounters(), valuation: { usd: null, priced: 0 } };
+      groups.set(key, group);
+    }
+    addUsageCounters(group, bucket);
+    const usd = bucketValue(bucket);
+    if (usd !== null) {
+      group.valuation.usd = (group.valuation.usd ?? 0) + usd;
+      group.valuation.priced += bucket.unit_count;
+    }
+  }
+  return Array.from(groups.values(), (group) => withCompleteness(group));
 }
 
 async function loadMonthlyUsage(
@@ -421,7 +437,7 @@ async function loadMonthlyUsage(
       .all<SourceLatestUsageRow>(),
   ]);
 
-  const rows: Array<UsageBreakdownRow> = usage.results.map((row) => withCompleteness(row));
+  const rows: Array<UsageBreakdownRow> = breakdownRows(usage.results);
   const sourceFreshness = latestPerSource.results.map((row) => {
     const age = row.latest === null ? null : ageSeconds(now.getTime(), row.latest);
     return {
@@ -709,7 +725,7 @@ async function loadRangeUsage(
     range_end: range.end,
     current_hour_start: range.current_hour_start,
     ...attribution,
-    rows: detail.results.map((row) => withCompleteness(row)),
+    rows: breakdownRows(detail.results),
     series,
   };
 }
