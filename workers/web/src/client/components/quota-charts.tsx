@@ -21,13 +21,12 @@ const dollars = new Intl.NumberFormat("en-US", {
   currency: "USD",
   maximumFractionDigits: 0,
 });
-const preciseDollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const percent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 export const formatPercent = (value: number | null) =>
   value === null ? "—" : `${percent.format(value)}%`;
 export const observedValue = (value: number | null) =>
-  value === null ? "—" : preciseDollars.format(value);
+  value === null ? "NA" : value > 0 && value < 1 ? "<$1" : dollars.format(value);
 
 export function impliedValue(cycle: WeeklyQuotaCycle): string {
   if (cycle.implied_weekly_usd === null) {

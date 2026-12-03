@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -433,23 +433,23 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
       series: [
         {
           ...subject,
-          cycles: [
-            {
-              started_at: FIXED_NOW,
-              ended_at: FIXED_NOW,
-              latest_resets_at: null,
-              in_progress: true,
-              used_percent: 2,
-              segment_count: 1,
-              mid_cycle_resets: 0,
-              observed_usd: null,
-              implied_weekly_usd: null,
-              priced_ratio: null,
-              top_models: [],
-              unpriced_models: [],
-              status: "insufficient_sample" as const,
-            },
-          ],
+          cycles: [16.72, 0.75, 0, null].map((observed_usd, index) => ({
+            started_at: new Date(
+              Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
+            ).toISOString(),
+            ended_at: new Date(Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000).toISOString(),
+            latest_resets_at: null,
+            in_progress: observed_usd === null,
+            used_percent: 2,
+            segment_count: 1,
+            mid_cycle_resets: 0,
+            observed_usd,
+            implied_weekly_usd: null,
+            priced_ratio: null,
+            top_models: [],
+            unpriced_models: [],
+            status: "insufficient_sample" as const,
+          })),
         },
       ],
     }),
@@ -461,6 +461,13 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   expect(await screen.findByRole("heading", { name: "Quota remaining history" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Quotas" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByText("NA", { selector: "span" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Weekly cycles (4)"));
+  const cycleRows = within(
+    screen.getByRole("region", { name: "ChatGPT#1 weekly cycles" }),
+  ).getAllByRole("row");
+  expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(
+    ["NA", "$0", "<$1", "$17"],
+  );
   expect(screen.getByText("Scheduled", { selector: "td span" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mid-cycle only" }));
   expect(screen.queryByText("Scheduled", { selector: "td span" })).toBeNull();
