@@ -7,6 +7,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./db": {
+      "types": "./src/db/index.ts",
+      "import": "./src/db/index.ts"
+    },
     "./schemas": {
       "types": "./src/schemas.ts",
       "import": "./src/schemas.ts"
@@ -20,9 +24,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261125.1",
     "typescript": "^5.9.3"
   }
 }
