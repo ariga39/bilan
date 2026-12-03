@@ -4,18 +4,36 @@ import {
   dashboardQuotaSubjects,
 } from "@bilan/shared";
 import type { QuotaSubject } from "@bilan/shared";
+import { createDb, quotaObservations, usageBuckets } from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
+import { and, eq, gt, ne, notInArray, or } from "drizzle-orm";
 
 export async function dashboardAccountLabels(db: D1Database) {
-  const { results } = await db
-    .prepare(
-      `SELECT source, account FROM quota_observations
-       WHERE source <> 'codex' OR account NOT IN ('default', 'unattributed')
-       UNION SELECT source, account FROM usage_buckets
-       WHERE unit_count > 0 AND (source = 'agy' OR
-         (source = 'codex' AND account NOT IN ('default', 'unattributed')))`,
+  const database = createDb(db);
+  const unattributed = ["default", "unattributed"];
+  const results = await database
+    .select({ source: quotaObservations.source, account: quotaObservations.account })
+    .from(quotaObservations)
+    .where(
+      or(
+        ne(quotaObservations.source, "codex"),
+        notInArray(quotaObservations.account, unattributed),
+      ),
     )
-    .all<{ source: string; account: string }>();
+    .union(
+      database
+        .select({ source: usageBuckets.source, account: usageBuckets.account })
+        .from(usageBuckets)
+        .where(
+          and(
+            gt(usageBuckets.unitCount, 0),
+            or(
+              eq(usageBuckets.source, "agy"),
+              and(eq(usageBuckets.source, "codex"), notInArray(usageBuckets.account, unattributed)),
+            ),
+          ),
+        ),
+    );
   results.sort((a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account));
   return buildDashboardAccountLabels(results);
 }

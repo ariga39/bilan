@@ -441,6 +441,7 @@ Architectural stack decisions are fixed here so implementation stays consistent 
   - **Tailwind CSS** + **shadcn/ui** (Radix UI primitives) + **lucide-react** icons
   - **Recharts** for balance history and rolling usage charts
 - **Cloudflare Build/Runtime**: **`@cloudflare/vite-plugin`** + `wrangler`; a custom Worker entry routes public `/api/*` through Hono while TanStack Start serves SSR. D1 remains server-only.
+- **D1 queries & migrations**: **`drizzle-orm`** (`drizzle-orm/d1`) for typed queries. Apply schema changes from `migrations/*.sql` with `wrangler d1 migrations`.
 - **Formatting, Linting & Testing (JS/TS)**:
   - **oxfmt** (formatter)
   - **oxlint** with Cloudflare's official preset (**`@cloudflare/oxlint-config`**)

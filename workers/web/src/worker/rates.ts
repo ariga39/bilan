@@ -1,3 +1,4 @@
+import { createDb, modelRateAliases, modelRates } from "@bilan/shared/db";
 import {
   bucketValue,
   modelForRate,
@@ -6,17 +7,6 @@ import {
 } from "@bilan/shared/valuation";
 import type { EffectiveRate, ValuationCounters } from "@bilan/shared/valuation";
 import type { D1Database } from "@cloudflare/workers-types";
-
-interface RateRow extends EffectiveRate {
-  provider: string;
-  model: string;
-}
-
-interface AliasRow {
-  provider: string;
-  alias: string;
-  canonical_model: string;
-}
 
 export type ValueBucket = (bucket: ValuationCounters & { model: string; bucket_start: string }) => {
   usd: number | null;
@@ -27,14 +17,24 @@ export type ValueBucket = (bucket: ValuationCounters & { model: string; bucket_s
  * A matched rate with incomplete counters returns { usd: null, missing: false }.
  */
 export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
-  const rates = db.prepare(
-    `SELECT provider, model, effective_from, source, input_per_mtok, output_per_mtok,
-            cache_read_per_mtok, cache_write_per_mtok FROM model_rates`,
-  );
-  const aliases = db.prepare("SELECT provider, alias, canonical_model FROM model_rate_aliases");
-  const [rateRows, aliasRows] = await Promise.all([rates.all<RateRow>(), aliases.all<AliasRow>()]);
+  const database = createDb(db);
+  const [rateRows, aliasRows] = await Promise.all([
+    database
+      .select({
+        provider: modelRates.provider,
+        model: modelRates.model,
+        effective_from: modelRates.effectiveFrom,
+        source: modelRates.source,
+        input_per_mtok: modelRates.inputPerMtok,
+        output_per_mtok: modelRates.outputPerMtok,
+        cache_read_per_mtok: modelRates.cacheReadPerMtok,
+        cache_write_per_mtok: modelRates.cacheWritePerMtok,
+      })
+      .from(modelRates),
+    database.select().from(modelRateAliases),
+  ]);
   const versions = new Map<string, Array<EffectiveRate>>();
-  for (const rate of rateRows.results) {
+  for (const rate of rateRows) {
     const key = rate.provider + "/" + rate.model;
     const existing = versions.get(key);
     if (existing) {
@@ -51,7 +51,7 @@ export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
     );
   }
   const canonicalModels = new Map(
-    aliasRows.results.map((row) => [row.provider + "/" + row.alias, row.canonical_model]),
+    aliasRows.map((row) => [row.provider + "/" + row.alias, row.canonicalModel]),
   );
 
   return (bucket) => {
