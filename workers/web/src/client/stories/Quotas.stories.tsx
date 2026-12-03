@@ -19,5 +19,8 @@ export const Google: Story = {
 export const ChatGPT: Story = { args: { quotaView: "chatgpt", quotaStory: "insufficient" } };
 export const OpenCodeGo: Story = { name: "OpenCode Go", args: { quotaView: "opencode" } };
 export const Resets: Story = { args: { quotaView: "resets", quotaStory: "mid-cycle" } };
-export const Mobile: Story = { globals: { viewport: { value: "mobile" } } };
+export const Mobile: Story = {
+  args: { quotaStory: "mid-cycle" },
+  globals: { viewport: { value: "mobile" } },
+};
 export const Empty: Story = { args: { scenario: "empty" } };

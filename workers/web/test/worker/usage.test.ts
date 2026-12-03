@@ -33,6 +33,55 @@ afterEach(() => {
 });
 
 describe("GET /api/v1/overview usage", () => {
+  it("keeps auto-review requests and reported tokens while excluding them from priced usage", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+    await seedUsageBucket({
+      bucketStart: "2026-12-10T09:00:00Z",
+      model: "codex-auto-review",
+      unitCount: 2,
+      inputTokens: 1_000_000,
+      inputCounted: 2,
+    });
+    await seedUsageBucket({
+      bucketStart: "2026-12-10T10:00:00Z",
+      model: "codex-auto-review",
+    });
+    await seedUsageBucket({
+      bucketStart: "2026-12-10T11:00:00Z",
+      model: "unknown-fixture",
+    });
+
+    const hourly = await range("?tz=UTC&window=24h");
+    for (const rows of [(await overview("?tz=UTC&month=2026-12")).usage.rows, hourly.rows]) {
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            model: "codex-auto-review",
+            unit_count: 3,
+            input_tokens: 1_000_000,
+            input_counted: 2,
+            output_tokens: null,
+            valuation: { usd: 0, priced: 0, excluded: 3, missing: [] },
+          }),
+          expect.objectContaining({
+            model: "unknown-fixture",
+            valuation: { usd: null, priced: 0, missing: ["unknown-fixture"] },
+          }),
+        ]),
+      );
+    }
+    expect(hourly.series[0]?.points.map((point) => point.valuation)).toEqual([
+      { usd: 0, priced: 0, excluded: 2, missing: [] },
+      { usd: 0, priced: 0, excluded: 1, missing: [] },
+      { usd: null, priced: 0, missing: ["unknown-fixture"] },
+    ]);
+    expect(hourly.series[0]?.totals).toMatchObject({
+      unit_count: 4,
+      valuation: { usd: 0, priced: 0, excluded: 3, missing: ["unknown-fixture"] },
+    });
+  });
+
   it("values each hour at its effective rate and reports unknown models across usage views", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));

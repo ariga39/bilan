@@ -184,6 +184,25 @@ describe("Token usage dashboard section", () => {
     expect(screen.getAllByText("<$1")).toHaveLength(2);
   });
 
+  it("shows zero dollars without a subtotal for excluded auto-review usage", () => {
+    const row = {
+      ...usage.rows[0]!,
+      source: "codex",
+      model: "codex-auto-review",
+      unit_count: 3,
+      valuation: { usd: 0, priced: 0, excluded: 3, missing: [] },
+    };
+    render(
+      <UsageSection
+        range={{ ...buildPopulatedRange("UTC", "7d"), rows: [row], series: [] }}
+        timezone="UTC"
+        onTimezoneChange={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Est. API value $0")).toBeTruthy();
+    expect(screen.queryByText(/subtotal/u)).toBeNull();
+  });
+
   it("groups rolling usage across models or machines and sorts numeric totals", () => {
     const rows = [
       ...usage.rows,

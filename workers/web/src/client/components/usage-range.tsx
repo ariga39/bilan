@@ -252,6 +252,7 @@ function TrendChart({
                       ? estimateLabel({
                           usd: numeric,
                           priced: point?.priced ?? 0,
+                          excluded: point?.excluded,
                           requests: point?.requests ?? 0,
                         })
                       : formatMetric(numeric, mode),

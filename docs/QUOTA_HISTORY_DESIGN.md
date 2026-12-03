@@ -56,7 +56,7 @@ The existing `workers/web/src/client/lib/api-rates.json` bundles a 475-line stat
 3. **Server-side valuation only**:
    - Delete `workers/web/src/client/lib/api-rates.json`.
    - Move pure valuation math (`bucketValue`, `resolveRate`) into `packages/shared/src/valuation.ts` (zero bundled rate JSON).
-   - `bilan-web` Worker (`queries.ts`) loads `model_rates` + `model_rate_aliases` from D1 and computes `valuation` (`usd`, `priced`, `missing`) server-side for Overview usage, `/usage` ranges & breakdowns, and `/quotas` weekly value cycles.
+   - `bilan-web` loads `model_rates` and `model_rate_aliases` from D1 to value Overview usage, `/usage` ranges and breakdowns, and `/quotas` valuation intervals. Usage returns `usd`, `priced`, `missing`, and `excluded` when the estimate excludes logged units.
    - The browser client only formats and displays server-computed `valuation`; Storybook uses a compact synthetic fixture rate map.
 
 ## 3. Existing Data Capabilities & Attribution Rules
@@ -71,6 +71,7 @@ No changes are required to `quota_observations`, `quota_windows`, or `usage_buck
    - Upstream `debitmetre` already supports `account_hash` and is being deployed/backfilled in production.
    - `bilan` does **not** perform multi-account combined valuation and never mixes unattributed usage (`account = "default"` or `"unattributed"`) into per-account subscription valuation.
    - Once `shippers/debitmetre.py` emits per-account `account_hash` and legacy `default` buckets are replaced and reconciled (Slice 4), each ChatGPT account's weekly value is computed strictly from its own attributed usage buckets aligned to its `telemetre` quota account alias.
+   - Bilan values `codex-auto-review` approval operations at $0 and preserves logged requests and token counters, including missing counters. Excluded operations contribute neither priced nor eligible units and never appear in missing models or model shares. OpenAI staff clarified that Auto Review is free and does not count against usage limits when signed in with ChatGPT. [OpenAI Developer Community staff reply](https://community.openai.com/t/auto-review-usage-is-absurd/1395145/8)
 
 ## 4. Privacy & Public Projection Boundary
 
@@ -106,7 +107,7 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
      - `full`: `currUsed <= 5%`
      - `partial`: `currUsed > 5%`
      - Never infer or label whether a mid-cycle drop was an upstream global reset or a manual redemption.
-  3. **Schedule-only drift**: If `resets_at` changes without satisfying `scheduled_reset` and without a `≥ 5%` used drop, **keep the segment and weekly cycle continuous** and emit no reset event.
+  3. **Schedule-only drift**: If `resets_at` changes without satisfying `scheduled_reset` and without a `≥ 5%` used drop, keep the valuation interval continuous and emit no reset event.
 - **Reset event payload (`resets[]`)**:
   - `source`, `account` (anonymized `ChatGPT#1` / `Google#1` / `Go#1`), `bucket_id`, `slot`
   - `kind`: `"scheduled_reset" | "mid_cycle_reset"`
@@ -117,35 +118,22 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 - **Chart discontinuity**: Insert a `null` gap before every `scheduled_reset` / `mid_cycle_reset` so lines never bridge across resets, and render distinct vertical markers for scheduled vs. mid-cycle resets.
 - **Reset log** at `GET /api/v1/quotas/resets` defaults to the last 7 days of weekly rollovers and mid-cycle resets across windows. It accepts optional `source`, `window`, and `midCycleOnly=true` filters and returns the newest events first, with a default limit of 50 and a maximum of 200.
 
-### 5.3 Implied Weekly Value & Cycle History (`GET /api/v1/quotas/weekly-value`)
+### 5.3 Implied Weekly Value & Valuation Intervals (`GET /api/v1/quotas/weekly-value`)
 
-- **Query parameters** include required `source=codex|agy` and `weeks=12` (default `12`, max `26`).
+- **Query parameters** include required `source=codex|agy` and the observation lookback `weeks` (default `12`, max `26`). Return every observed interval in the lookback.
 - **Eligible series**: Weekly windows (`window_duration_mins === 10080` or weekly `slot` fallback) for `codex` and `agy` (per `bucket_id` pool), excluding unattributed usage buckets (`default` / `unattributed`).
-- **Monotonic consumption segmenting (reset-safe foundation)**:
-  - Split ordered valid observations (skipping missing-percentage points where both `used_percent` and `remaining_percent` are `null`) into monotonic consumption segments `S_1, S_2, ...`:
-    - Start a new segment on `scheduled_reset` or `mid_cycle_reset`.
-    - Keep the segment continuous on schedule-only `resets_at` drift.
-    - Never back-project `resets_at - 7d` as a segment start.
-  - **Reset-gap hour exclusion & half-open bucket alignment**:
-    - Any hourly `usage_buckets` bucket `[h, h + 1h)` that intersects a reset gap `(prev.sampled_at, curr.sampled_at)` is **skipped whole** so pre-reset and post-reset usage never bleed into the same bucket.
-    - Within each clean segment `[t_start, t_end)`, select matching attributed hourly usage buckets whose `bucket_start` falls inside the half-open interval `[t_start, t_end)` and does not intersect any reset gap.
-    - When two or more valid samples in one hour show positive consumption, include that hour once per cycle if it intersects neither adjacent reset gap.
-    - Compute segment net consumption `Δu_i = max(0, u_end - u_start)` and observed API value `V_i` using D1 `model_rates` active at each bucket's `bucket_start`.
-- **Cycle aggregation**:
-  - A new weekly cycle starts only on a `scheduled_reset` (schedule-only `resets_at` drift keeps the current cycle continuous; `mid_cycle_reset` starts a new segment within the same weekly cycle).
-  - Flag the latest open cycle (`latest_resets_at > now`) as `in_progress: true`.
-  - Aggregate clean segments inside cycle `C`:
-    ```
-    Δu_cycle = Σ Δu_i
-    V_obs    = Σ V_i
-    V_100%   = V_obs / (Δu_cycle / 100)
-    ```
-  - Record `segment_count` and `mid_cycle_resets` on each cycle.
+- **Interval boundaries**: Skip observations with both percentages missing. Every scheduled rollover, mid-cycle full reset, and mid-cycle partial refill ends the preceding interval at the last valid observation and starts the next at the first valid observation after the reset. Schedule-only drift keeps the interval continuous. Interval starts use observed timestamps.
+- **Reset-gap hour exclusion and half-open alignment**:
+  - Skip the whole hourly bucket `[h, h + 1h)` if it overlaps a reset gap between the two observations that bracket a reset.
+  - Use matching attributed buckets starting in `[started_at, ended_at)`. When at least two valid samples in one hour show positive consumption, include that hour once if it intersects neither adjacent reset gap. An hour contributes to at most one interval.
+- **Value each interval independently**: Compute `Δu = max(0, u_end - u_start)` and observed API value `V_obs` using prices effective at each bucket's `bucket_start`. When the thresholds are met, `implied_weekly_usd = V_obs / (Δu / 100)`.
+  - The API returns intervals in `cycles`. Each interval's `started_by_reset` carries the event's `kind` and `reset_scope`, or `null` when the first observation has no preceding reset in the lookback.
+  - Flag the last interval as `in_progress: true` when `latest_resets_at > now`.
 - **Accounting integrity guardrails**:
-  - **Minimum consumption threshold**: Applied to the cycle's total net consumption across valid segments (`Δu_cycle`). If `Δu_cycle < 10%`, return `status = "insufficient_sample"` and `implied_weekly_usd = null` (plot as empty gap, never `$0`).
+  - **Minimum consumption threshold**: If the interval's `Δu < 10%`, return `status = "insufficient_sample"` and `implied_weekly_usd = null`. Plot the missing estimate as a gap.
   - **Pricing coverage threshold**:
     - `priced_ratio` divides priced units by total units within compatible unit kinds. If kinds differ, use the lowest coverage among them.
-    - `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`.
+    - Missing coverage or `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`. An interval with only excluded auto-review usage has $0 observed value and missing pricing coverage.
     - `0.8 <= priced_ratio < 1.0`: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names.
     - `priced_ratio === 1.0`: `status = "ok"`, display whole-dollar `$X`.
   - **Model-mix context**: Return up to three `top_models` by estimated USD share. When observed USD is unavailable, use unit-count share within compatible units.
@@ -163,9 +151,9 @@ An open quota page does not poll. Use the header Refresh button to update it.
    - Right: `7d / 30d / 90d` range selector + timezone selector.
 2. **Section 1 — Implied weekly value**:
    - One card per eligible subscription pool (e.g. `ChatGPT#1`, `Google#1 · Gemini Models`, `Google#1 · Claude and GPT models`):
-     - Header right: current-cycle implied value gold pill (omitted or `NA` when below threshold / incomplete).
-     - Main chart: weekly cycle bar + trend line over the last 8–12 cycles (current `in_progress` cycle styled with translucent/dashed bar; insufficient cycles left empty).
-     - Collapsible `Weekly cycles (N)` table: cycle dates, `Δ used%`, `Mid-cycle reset` badge (when `mid_cycle_resets > 0`), observed API value, implied weekly value, top models, and status/coverage tag.
+     - Header right: current interval's implied weekly value, with `NA` when the estimate is unavailable.
+     - Main chart: one bar per observed valuation interval and a trend line. The current interval uses a translucent, dashed bar. Intervals without an estimate show a gap.
+     - Collapsible `Valuation intervals (N)` table: observed start and end times, `Δ used%`, a reset or refill badge for intervals that start at a mid-cycle event, observed API value, implied weekly value, top models, and pricing coverage.
 3. **Section 2 — Quota remaining history**:
    - One card per account, with a window selector for the platform. Weekly history is the default. The `5h` data loads when that window is selected.
    - Discontinuous line across resets with subtle vertical reset markers and timestamp/reset tooltips.
@@ -178,6 +166,6 @@ An open quota page does not poll. Use the header Refresh button to update it.
 | Slice | Scope | Acceptance criteria |
 | --- | --- | --- |
 | **Slice 1: D1 versioned pricing & `models.dev` sync** | Add `migrations/0005_model_rates.sql` (`model_rates`, `model_rate_aliases`) seeded from current `api-rates.json`; add daily `pull-model-rates` sync in `bilan-ingest`; move pure valuation to `packages/shared/src/valuation.ts`; compute valuation server-side in `bilan-web` (including AGY `google`/`anthropic` rates and pool mapping); delete `workers/web/src/client/lib/api-rates.json`. | Zero pricing JSON in browser bundle; `bilan-ingest` sync is idempotent and preserves `manual` overrides; historical buckets use rates active at `bucket_start`; `/usage` and Overview show server-computed API value for Codex, OpenCode Go, and AGY. |
-| **Slice 2: Quota history, reset log & weekly value Worker APIs** | Implement `GET /api/v1/quotas/history` and `GET /api/v1/quotas/weekly-value` with `10080`-min weekly detection, `effectiveUsed` with null preservation, `scheduled_reset` (`prev.sampled_at < prev.resets_at <= curr.sampled_at`), `mid_cycle_reset` (`≥ 5%` drop), continuous schedule-only drift, reset-gap whole-hour exclusion + half-open `[t_start, t_end)` alignment, cycle-level `10%` net-consumption threshold, pricing coverage guardrails, unattributed-bucket exclusion, and anonymous account projection. | Miniflare/D1 Worker tests pass for: scheduled rollover, mid-cycle full reset, mid-cycle partial refill, schedule-only drift continuity, dual-null missing sample preservation, reset-gap hour exclusion, multi-segment cycle `≥ 10%` threshold, `< 80%` / partial pricing guardrails, and unattributed bucket exclusion. |
+| **Slice 2: Quota history, reset log & weekly value Worker APIs** | Implement quota history and weekly estimates for reset-bounded intervals, with reset-gap hour exclusion, anonymous accounts, and attributed usage. | Worker tests cover scheduled rollover, full resets, partial refills, continuous schedule drift, missing samples, whole-hour gap exclusion, interval-level `10%` consumption and `80%` pricing thresholds, and unattributed bucket exclusion. |
 | **Slice 3: `/quotas` UI route & Storybook** | Add `/quotas` route and top navigation tab; implement Implied Weekly Value charts/tables, Quota Remaining History charts with reset markers, and Reset History table (`All / Mid-cycle only`); add `Dashboard/Quotas` Storybook stories (default, mid-cycle reset, insufficient sample, multi-account, mobile, empty). | `/quotas` renders cleanly with anonymous labels only (`Google#N`, `ChatGPT#N`, `Go#N`), no forced explanatory prose, no zero-filled missing cycles, and full UI tests, `oxfmt`, `oxlint`, `typecheck`, `build`, and `build-storybook` pass. |
 | **Slice 4: Codex per-account attribution & backfill migration** | Update `shippers/debitmetre.py` to emit `account_hash` into `usage_buckets.account`; replace legacy `default` buckets over the backfilled range; reconcile usage totals before/after replacement; align `debitmetre` account hashes with `telemetre` quota account aliases. | No double-counting between legacy `default` and backfilled `account_hash` buckets in `/usage`; reconciled totals match; multi-account ChatGPT Subs usage and `/quotas` weekly value attribute cleanly per `ChatGPT#N` while excluding any remaining unattributed rows. |

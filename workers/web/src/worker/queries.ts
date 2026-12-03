@@ -398,7 +398,7 @@ function emptyValuation(): UsageValuation {
 }
 
 function addBucketValue(value: UsageValuation, bucket: UsageBucketRow, price: ValueBucket): void {
-  const { usd, missing } = price(bucket);
+  const { usd, missing, excluded } = price(bucket);
   if (missing) {
     const model = bucket.model || "unknown";
     if (!value.missing.includes(model)) {
@@ -407,6 +407,10 @@ function addBucketValue(value: UsageValuation, bucket: UsageBucketRow, price: Va
   }
   if (usd !== null) {
     value.usd = (value.usd ?? 0) + usd;
+  }
+  if (excluded) {
+    value.excluded = (value.excluded ?? 0) + bucket.unit_count;
+  } else if (usd !== null) {
     value.priced += bucket.unit_count;
   }
 }
@@ -594,11 +598,14 @@ async function loadRangeUsage(
       partial_columns: complete.partial_columns,
     });
     addUsageCounters(series.counters, point);
-    const { usd, priced, missing } = point.valuation;
+    const { usd, priced, excluded, missing } = point.valuation;
     if (usd !== null) {
       series.valuation.usd = (series.valuation.usd ?? 0) + usd;
     }
     series.valuation.priced += priced;
+    if (excluded !== undefined) {
+      series.valuation.excluded = (series.valuation.excluded ?? 0) + excluded;
+    }
     series.valuation.missing = [...new Set([...series.valuation.missing, ...missing])];
   }
 

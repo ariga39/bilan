@@ -1,8 +1,9 @@
 import { effectiveUsed, HOUR_MS } from "@bilan/shared";
 import type {
+  QuotaReset,
   QuotaSeriesIdentity,
   WeeklyQuotaInput,
-  WeeklyQuotaCycle,
+  WeeklyQuotaInterval,
   WeeklyQuotaResponse,
 } from "@bilan/shared";
 import {
@@ -34,68 +35,46 @@ import type { ValueBucket } from "./rates";
 
 type Usage = Awaited<ReturnType<typeof weeklyUsage>>[number];
 
-interface Segment {
-  start: string;
-  end: string;
+interface Interval {
+  start: QuotaSample;
+  end: QuotaSample;
   startUsed: number;
   endUsed: number;
-  endsAtResetGap: boolean;
-  previousResetSample: string | null;
+  nextReset: boolean;
+  previousReset: QuotaReset | null;
 }
 
-interface Cycle {
-  startedAt: string;
-  endedAt: string;
-  segments: Array<Segment>;
-  resetsAt: string | null;
-  midCycleResets: number;
-}
-
-function splitCycles(identity: QuotaSeriesIdentity, samples: Array<QuotaSample>): Array<Cycle> {
-  const cycles: Array<Cycle> = [];
-  let previous: (typeof samples)[number] | undefined;
-  let cycle: Cycle | undefined;
-  let segment: Segment | undefined;
+function splitIntervals(
+  identity: QuotaSeriesIdentity,
+  samples: Array<QuotaSample>,
+): Array<Interval> {
+  const intervals: Array<Interval> = [];
+  let interval: Interval | undefined;
   for (const sample of samples) {
     const used = effectiveUsed(sample);
     if (used === null) {
       continue;
     }
-    const event = previous ? detectQuotaReset(identity, previous, sample) : null;
-    if (event && segment) {
-      segment.endsAtResetGap = true;
-    }
-    if (!cycle || event?.kind === "scheduled_reset") {
-      cycle = {
-        startedAt: sample.sampled_at,
-        endedAt: sample.sampled_at,
-        segments: [],
-        resetsAt: null,
-        midCycleResets: 0,
-      };
-      cycles.push(cycle);
-    }
-    if (!segment || event) {
-      segment = {
-        start: sample.sampled_at,
-        end: sample.sampled_at,
+    const reset = interval ? detectQuotaReset(identity, interval.end, sample) : null;
+    if (!interval || reset) {
+      if (interval) {
+        interval.nextReset = true;
+      }
+      interval = {
+        start: sample,
+        end: sample,
         startUsed: used,
         endUsed: used,
-        endsAtResetGap: false,
-        previousResetSample: event?.window_start ?? null,
+        nextReset: false,
+        previousReset: reset,
       };
-      cycle.segments.push(segment);
+      intervals.push(interval);
+    } else {
+      interval.end = sample;
+      interval.endUsed = used;
     }
-    if (event?.kind === "mid_cycle_reset") {
-      cycle.midCycleResets += 1;
-    }
-    segment.end = sample.sampled_at;
-    segment.endUsed = used;
-    cycle.endedAt = sample.sampled_at;
-    cycle.resetsAt = sample.resets_at;
-    previous = sample;
   }
-  return cycles;
+  return intervals;
 }
 
 interface Coverage {
@@ -104,46 +83,37 @@ interface Coverage {
   models: Map<string, number>;
 }
 
-function cycleValue(
-  cycle: Cycle,
+function intervalValue(
+  interval: Interval,
   buckets: Array<Usage>,
   value: ValueBucket,
   inProgress: boolean,
-): WeeklyQuotaCycle {
+): WeeklyQuotaInterval {
   const coverage = new Map<string, Coverage>();
   const missing = new Set<string>();
   let usd: number | null = null;
-  let used = 0;
-  let cursor = 0;
+  let hasExcludedUsage = false;
   const valueByModel = new Map<string, number>();
-  for (const segment of cycle.segments) {
-    const start = Date.parse(segment.start);
-    const end = Date.parse(segment.end);
-    const consumption = Math.max(0, segment.endUsed - segment.startUsed);
-    used += consumption;
-    if (start >= end) {
-      continue;
-    }
-    const startHour = Math.floor(start / HOUR_MS) * HOUR_MS;
-    const sameHour = startHour === Math.floor(end / HOUR_MS) * HOUR_MS;
-    if (sameHour && consumption === 0) {
-      continue;
-    }
-    const min = sameHour ? startHour : start;
-    const prior =
-      segment.previousResetSample === null ? null : Date.parse(segment.previousResetSample);
-    for (let bucket = buckets[cursor]; bucket; bucket = buckets[cursor]) {
+  const used = Math.max(0, interval.endUsed - interval.startUsed);
+  const start = Date.parse(interval.start.sampled_at);
+  const end = Date.parse(interval.end.sampled_at);
+  const startHour = Math.floor(start / HOUR_MS) * HOUR_MS;
+  const sameHour = startHour === Math.floor(end / HOUR_MS) * HOUR_MS;
+  const min = sameHour ? startHour : start;
+  const prior = interval.previousReset ? Date.parse(interval.previousReset.window_start) : null;
+  if (start < end && (!sameHour || used > 0)) {
+    for (const bucket of buckets) {
       const hour = Date.parse(bucket.bucket_start);
-      if (hour >= end) {
-        break;
-      }
-      // Moving the cursor only forward counts each hour's records once per cycle.
-      cursor += 1;
       if (
         hour < min ||
-        (segment.endsAtResetGap && hour + HOUR_MS > end) ||
+        (interval.nextReset && hour + HOUR_MS > end) ||
         (prior !== null && hour < start && hour + HOUR_MS > prior)
       ) {
+        continue;
+      }
+      const price = value(bucket);
+      if (price.excluded) {
+        hasExcludedUsage = true;
         continue;
       }
       const key = bucket.unit_kind;
@@ -154,7 +124,6 @@ function cycleValue(
       }
       group.units += bucket.unit_count;
       group.models.set(bucket.model, (group.models.get(bucket.model) ?? 0) + bucket.unit_count);
-      const price = value(bucket);
       if (price.missing) {
         missing.add(bucket.model);
       }
@@ -182,7 +151,7 @@ function cycleValue(
       models.set(model, usd === 0 ? 0 : amount / usd);
     }
   }
-  let status: WeeklyQuotaCycle["status"];
+  let status: WeeklyQuotaInterval["status"];
   if (used < 10) {
     status = "insufficient_sample";
   } else if (ratio === null || ratio < 0.8) {
@@ -193,14 +162,15 @@ function cycleValue(
     status = "ok";
   }
   return {
-    started_at: cycle.startedAt,
-    ended_at: cycle.endedAt,
-    latest_resets_at: cycle.resetsAt,
+    started_at: interval.start.sampled_at,
+    ended_at: interval.end.sampled_at,
+    latest_resets_at: interval.end.resets_at,
     in_progress: inProgress,
     used_percent: used,
-    segment_count: cycle.segments.length,
-    mid_cycle_resets: cycle.midCycleResets,
-    observed_usd: usd,
+    started_by_reset: interval.previousReset
+      ? { kind: interval.previousReset.kind, reset_scope: interval.previousReset.reset_scope }
+      : null,
+    observed_usd: usd ?? (coverage.size === 0 && hasExcludedUsage ? 0 : null),
     implied_weekly_usd:
       usd !== null && (status === "ok" || status === "partial") ? usd / (used / 100) : null,
     priced_ratio: ratio,
@@ -251,7 +221,7 @@ export async function getWeeklyQuotaValue(
   }
   const eligible = Array.from(groups.values(), ({ identity, samples }) => ({
     identity,
-    cycles: splitCycles(identity, samples).slice(-weeks),
+    intervals: splitIntervals(identity, samples),
   }));
   if (!eligible.length) {
     return { generated_at: now.toISOString(), series: [] };
@@ -271,21 +241,32 @@ export async function getWeeklyQuotaValue(
       byPool.set(key, [bucket]);
     }
   }
-  const series = eligible.map(({ identity, cycles }) => {
+  const series = eligible.map(({ identity, intervals }) => {
     const buckets =
       byPool.get(poolKey(identity.source, identity.account, identity.bucket_id)) ?? [];
+    let cursor = 0;
     return {
       ...identity,
-      cycles: cycles.map((cycle, index) =>
-        cycleValue(
-          cycle,
-          buckets,
+      cycles: intervals.map((interval) => {
+        const end = Date.parse(interval.end.sampled_at);
+        const first = cursor;
+        // Hand each hour to at most one interval. The interval then excludes hours
+        // outside its observations or touching either reset gap.
+        for (
+          let bucket = buckets[cursor];
+          bucket && Date.parse(bucket.bucket_start) < end;
+          bucket = buckets[cursor]
+        ) {
+          cursor += 1;
+        }
+        const resetsAt = interval.end.resets_at;
+        return intervalValue(
+          interval,
+          buckets.slice(first, cursor),
           value,
-          index === cycles.length - 1 &&
-            cycle.resetsAt !== null &&
-            Date.parse(cycle.resetsAt) > now.getTime(),
-        ),
-      ),
+          !interval.nextReset && resetsAt !== null && Date.parse(resetsAt) > now.getTime(),
+        );
+      }),
     };
   });
   return { generated_at: now.toISOString(), series: publicQuotaSeries(series, labels) };
