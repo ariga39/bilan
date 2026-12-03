@@ -172,9 +172,7 @@ export function SoulGemRing({
             >
               Resets {reset.short}
             </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">Remaining quota</p>
-          )}
+          ) : null}
         </div>
 
         {secondary && secColors ? (

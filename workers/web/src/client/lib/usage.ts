@@ -141,6 +141,8 @@ export interface RangeTrendPoint {
   input: number | null;
   output: number | null;
   cacheHitRate: number | null;
+  value: number | null;
+  priced?: number;
 }
 
 function trendPoint(point: UsageRangePoint): Omit<RangeTrendPoint, "label"> {
@@ -150,6 +152,8 @@ function trendPoint(point: UsageRangePoint): Omit<RangeTrendPoint, "label"> {
     input: point.input_tokens,
     output: point.output_tokens,
     cacheHitRate: point.cache_hit_rate,
+    value: point.valuation?.usd ?? null,
+    priced: point.valuation?.priced ?? 0,
   };
 }
 
@@ -176,7 +180,7 @@ export function buildRangeTrendPoints(
       points.push({
         ...(observed
           ? trendPoint(observed)
-          : { key, requests: null, input: null, output: null, cacheHitRate: null }),
+          : { key, requests: null, input: null, output: null, cacheHitRate: null, value: null }),
         label: hourLabel(key, range.timezone),
       });
     }
@@ -199,7 +203,14 @@ export function buildRangeTrendPoints(
     points.push({
       ...(observed
         ? trendPoint(observed)
-        : { key: date, requests: null, input: null, output: null, cacheHitRate: null }),
+        : {
+            key: date,
+            requests: null,
+            input: null,
+            output: null,
+            cacheHitRate: null,
+            value: null,
+          }),
       label: dayLabel(date),
     });
   }

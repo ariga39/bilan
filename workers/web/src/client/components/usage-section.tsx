@@ -1,10 +1,10 @@
 import type { MonthlyUsage, UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
-import { BarChart3, Clock3, TriangleAlert } from "lucide-react";
+import { BarChart3, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { formatAge } from "@/lib/format";
-import { sourceLabel } from "@/lib/usage";
+import { RANGE_WINDOW_OPTIONS, rangeBoundaryLabel, sourceLabel } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
 import { groupBreakdownRows } from "@/lib/usage-summary";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,17 @@ const TIMEZONES = [
 const CONTROL_CLASS =
   "h-8 rounded-full border border-starlight-gold/30 bg-starlight-night/90 px-3 text-xs text-foreground shadow-xs outline-none transition-colors [color-scheme:dark] hover:border-starlight-gold/50 focus-visible:ring-2 focus-visible:ring-ring";
 
+export const PILL_GROUP_CLASS =
+  "inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs";
+
+export const PILL_BUTTON_BASE =
+  "rounded-full px-2.5 py-0.5 text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export const PILL_BUTTON_ACTIVE =
+  "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]";
+
+export const PILL_BUTTON_IDLE = "text-muted-foreground hover:text-foreground";
+
 function SourceFreshness({ usage }: { usage: MonthlyUsage }) {
   if (usage.source_freshness.length === 0) {
     return null;
@@ -39,12 +50,9 @@ function SourceFreshness({ usage }: { usage: MonthlyUsage }) {
             className="inline-flex items-center gap-1.5 rounded-full border border-starlight-gold/18 bg-starlight-abyss/80 px-2.5 py-0.5 text-[11px] text-starlight-violet-muted"
           >
             <span aria-hidden="true" className={cn("size-1.5 rounded-full", accent.dot)} />
-            <Clock3 className="size-3 text-muted-foreground" aria-hidden="true" />
             <span className="font-medium text-foreground/90">{sourceLabel(source.source)}</span>
             <span className="text-muted-foreground">
-              {source.latest_bucket_start
-                ? ` · ${formatAge(source.data_age_seconds)}`
-                : " · no data"}
+              {source.latest_bucket_start ? formatAge(source.data_age_seconds) : "no data"}
             </span>
             {source.is_stale ? (
               <Badge
@@ -91,77 +99,102 @@ export function UsageSection({
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-starlight-gold/22 bg-starlight-void/80 px-4 py-3 backdrop-blur-md">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h2
-            style={{ fontFamily: "var(--font-display)" }}
-            className="flex items-center gap-2 text-sm font-semibold tracking-[0.1em] text-starlight-parchment sm:text-base"
-          >
-            <span className="flex size-6 items-center justify-center rounded-full border border-pink-300/40 bg-pink-400/15 text-pink-200">
-              <BarChart3 className="size-3.5" aria-hidden="true" />
-            </span>
-            Token usage
-          </h2>
-          {usage ? <SourceFreshness usage={usage} /> : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Number format"
-            className="inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              aria-pressed={numberMode === "compact"}
-              className={cn(
-                "rounded-full px-2.5 py-0.5 transition-all",
-                numberMode === "compact"
-                  ? "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => {
-                setNumberMode("compact");
-              }}
+      <div className="space-y-2.5 rounded-2xl border border-starlight-gold/22 bg-starlight-void/80 px-4 py-3 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2
+              style={{ fontFamily: "var(--font-display)" }}
+              className="flex items-center gap-2 text-sm font-semibold tracking-[0.1em] text-starlight-parchment sm:text-base"
             >
-              Compact
-            </button>
-            <button
-              type="button"
-              aria-pressed={numberMode === "exact"}
-              className={cn(
-                "rounded-full px-2.5 py-0.5 transition-all",
-                numberMode === "exact"
-                  ? "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => {
-                setNumberMode("exact");
-              }}
-            >
-              Exact
-            </button>
+              <span className="flex size-6 items-center justify-center rounded-full border border-pink-300/40 bg-pink-400/15 text-pink-200">
+                <BarChart3 className="size-3.5" aria-hidden="true" />
+              </span>
+              Token usage
+            </h2>
+            {range ? (
+              <span
+                className="text-xs text-muted-foreground"
+                title="Hour-based UTC bucket boundary; includes the current partial hour."
+              >
+                {rangeBoundaryLabel(range)}
+              </span>
+            ) : null}
           </div>
 
-          <label className="sr-only" htmlFor="usage-timezone">
-            Timezone
-          </label>
-          <select
-            id="usage-timezone"
-            aria-label="Timezone"
-            className={CONTROL_CLASS}
-            value={timezone}
-            onChange={(event) => {
-              onTimezoneChange(event.target.value);
-            }}
-          >
-            {timezoneOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {rangeWindow && onWindowChange ? (
+              <div role="group" aria-label="Rolling usage window" className={PILL_GROUP_CLASS}>
+                {RANGE_WINDOW_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={rangeWindow === option.value}
+                    title={option.label}
+                    className={cn(
+                      PILL_BUTTON_BASE,
+                      rangeWindow === option.value ? PILL_BUTTON_ACTIVE : PILL_BUTTON_IDLE,
+                    )}
+                    onClick={() => {
+                      onWindowChange(option.value);
+                    }}
+                  >
+                    {option.shortLabel}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <div role="group" aria-label="Number format" className={PILL_GROUP_CLASS}>
+              <button
+                type="button"
+                aria-pressed={numberMode === "compact"}
+                className={cn(
+                  PILL_BUTTON_BASE,
+                  numberMode === "compact" ? PILL_BUTTON_ACTIVE : PILL_BUTTON_IDLE,
+                )}
+                onClick={() => {
+                  setNumberMode("compact");
+                }}
+              >
+                Compact
+              </button>
+              <button
+                type="button"
+                aria-pressed={numberMode === "exact"}
+                className={cn(
+                  PILL_BUTTON_BASE,
+                  numberMode === "exact" ? PILL_BUTTON_ACTIVE : PILL_BUTTON_IDLE,
+                )}
+                onClick={() => {
+                  setNumberMode("exact");
+                }}
+              >
+                Exact
+              </button>
+            </div>
+
+            <label className="sr-only" htmlFor="usage-timezone">
+              Timezone
+            </label>
+            <select
+              id="usage-timezone"
+              aria-label="Timezone"
+              className={CONTROL_CLASS}
+              value={timezone}
+              onChange={(event) => {
+                onTimezoneChange(event.target.value);
+              }}
+            >
+              {timezoneOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        {usage && usage.source_freshness.length > 0 ? <SourceFreshness usage={usage} /> : null}
       </div>
 
       {attributionApproximate ? (
@@ -180,12 +213,10 @@ export function UsageSection({
       {rangeWindow && onWindowChange ? (
         <RollingUsageSection
           range={range}
-          window={rangeWindow}
           mode={numberMode}
           loading={rangeLoading}
           updating={rangeUpdating}
           error={rangeError}
-          onWindowChange={onWindowChange}
         />
       ) : null}
 

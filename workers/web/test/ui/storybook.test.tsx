@@ -2,6 +2,7 @@ import { dashboardQuotaSubjects } from "@bilan/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAgyMixedRange,
   buildEmptyDaily,
   buildEmptyOverview,
   buildEmptyRange,
@@ -54,6 +55,13 @@ describe("Storybook fixtures", () => {
     expect(hourly.series[0]?.points).toHaveLength(24);
     expect(hourly.series[0]?.points.at(-1)?.includes_current_hour).toBe(true);
     expect(hourly.series[0]?.totals.cache_hit_rate).toBeGreaterThan(0);
+    expect(hourly.series[0]?.points[0]?.valuation?.usd).toBeGreaterThan(0);
+
+    const mixed = buildAgyMixedRange("Asia/Shanghai", "24h");
+    expect(mixed.series.some((item) => item.source === "agy" && item.unit_kind === "step")).toBe(
+      true,
+    );
+    expect(mixed.rows.some((row) => row.model === "deepseek-v4-pro-preview")).toBe(true);
 
     const daily = buildPopulatedRange("UTC", "7d");
     expect(daily.granularity).toBe("day");

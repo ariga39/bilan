@@ -20,12 +20,12 @@ const PROVIDER_META: Record<
   openrouter: {
     label: "OpenRouter",
     icon: Sparkles,
-    iconClassName: "border-violet-200 bg-violet-50 text-violet-700",
+    iconClassName: "border-violet-400/35 bg-violet-500/15 text-violet-200",
   },
   deepseek: {
     label: "DeepSeek",
     icon: Waves,
-    iconClassName: "border-sky-200 bg-sky-50 text-sky-700",
+    iconClassName: "border-sky-400/35 bg-sky-500/15 text-sky-200",
   },
 };
 
@@ -53,11 +53,14 @@ function DeltaMetric({
   discontinuity?: boolean;
 }) {
   return (
-    <div className="rounded-lg border bg-muted/30 px-3 py-2.5">
+    <div className="rounded-xl border border-starlight-gold/15 bg-starlight-abyss/70 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-muted-foreground">{label}</p>
         {discontinuity ? (
-          <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+          <Badge
+            variant="outline"
+            className="rounded-full border-amber-400/40 bg-amber-500/15 text-amber-200"
+          >
             <TriangleAlert />
             Discontinuity
           </Badge>
@@ -72,7 +75,7 @@ function DeltaMetric({
         {value === null ? emptyLabel : formatSignedCurrency(value, currency)}
       </p>
       {coverage === "partial" ? (
-        <p className="mt-0.5 text-[11px] leading-snug text-amber-700">
+        <p className="mt-0.5 text-[11px] leading-snug text-amber-200/90">
           Partial coverage · actual {formatSpan(actualIntervalSeconds)}
         </p>
       ) : null}
@@ -101,7 +104,7 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
       : "Not reported";
 
   return (
-    <Card className={cn("overflow-hidden", balance.is_stale && "border-amber-300/80")}>
+    <Card className={cn("overflow-hidden", balance.is_stale && "border-amber-400/50")}>
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -121,9 +124,14 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
             </div>
           </div>
           <div className="flex flex-col items-end gap-1.5">
-            <Badge variant="outline">{balance.currency}</Badge>
+            <Badge variant="outline" className="rounded-full border-starlight-gold/30">
+              {balance.currency}
+            </Badge>
             {balance.is_stale ? (
-              <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+              <Badge
+                variant="outline"
+                className="rounded-full border-amber-400/40 bg-amber-500/15 text-amber-200"
+              >
                 <Clock3 />
                 Delayed
               </Badge>
@@ -205,7 +213,6 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
                 emptyLabel={usage7Label}
                 coverage={delta7?.coverage ?? "unavailable"}
                 actualIntervalSeconds={delta7?.actual_interval_seconds ?? null}
-                note="From OpenRouter's cumulative usage field."
                 discontinuity={delta7?.reported_usage_delta_discontinuity ?? false}
               />
               <DeltaMetric
@@ -215,7 +222,6 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
                 emptyLabel={usage30Label}
                 coverage={delta30?.coverage ?? "unavailable"}
                 actualIntervalSeconds={delta30?.actual_interval_seconds ?? null}
-                note="From OpenRouter's cumulative usage field."
                 discontinuity={delta30?.reported_usage_delta_discontinuity ?? false}
               />
             </>

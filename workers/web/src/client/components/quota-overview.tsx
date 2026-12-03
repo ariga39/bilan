@@ -106,7 +106,9 @@ function ChatGPTSubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
             <Sparkles className="size-4 text-starlight-codex-soft" />
             {sourceMeta("codex").label}
           </CardTitle>
-          {singleValid ? (
+          {showAccount ? (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{subjects.length} accounts</p>
+          ) : singleValid ? (
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
               {singleValid.is_stale ? (
                 <Badge
@@ -138,7 +140,8 @@ function ChatGPTSubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
                 aria-label={showAccount ? subject.account : undefined}
                 className={cn(
                   "space-y-2",
-                  showAccount && "rounded-xl border border-starlight-gold/20 p-3",
+                  showAccount &&
+                    "border-t border-starlight-gold/15 pt-3 first:border-t-0 first:pt-0",
                 )}
               >
                 {showAccount ? <SubjectMetaRow subject={subject} showAccount /> : null}
@@ -222,7 +225,9 @@ function GoogleAISubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
             <Sparkles className="size-4 text-starlight-arcane" />
             {sourceMeta("agy").label}
           </CardTitle>
-          {singleValid ? (
+          {showAccount ? (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{subjects.length} accounts</p>
+          ) : singleValid ? (
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
               {singleValid.is_stale ? (
                 <Badge
@@ -261,7 +266,8 @@ function GoogleAISubsCard({ subjects }: { subjects: Array<QuotaSubject> }) {
                 aria-label={showAccount ? subject.account : undefined}
                 className={cn(
                   "space-y-2",
-                  showAccount && "rounded-xl border border-starlight-gold/20 p-3",
+                  showAccount &&
+                    "border-t border-starlight-gold/15 pt-3 first:border-t-0 first:pt-0",
                 )}
               >
                 {showAccount ? <SubjectMetaRow subject={subject} showAccount /> : null}

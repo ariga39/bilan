@@ -1,12 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import type {
-  UsageRangePoint,
-  UsageRangeResponse,
-  UsageRangeSeries,
-  UsageRangeWindow,
-} from "@bilan/shared";
-import { estimateLabel, estimateValue } from "@/lib/usage-value";
-import { Activity, ChevronDown, Clock3 } from "lucide-react";
+import type { UsageRangePoint, UsageRangeResponse, UsageRangeSeries } from "@bilan/shared";
+import { Activity, ChevronDown } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -22,14 +16,13 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, formatNumber } from "@/lib/format";
 import {
-  RANGE_WINDOW_OPTIONS,
   buildRangeTrendPoints,
   formatCacheHitRate,
-  rangeBoundaryLabel,
   rangeWindowLabel,
   sourceLabel,
   unitLabel,
 } from "@/lib/usage";
+import type { RangeTrendPoint } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
 import {
   TOKEN_COLUMNS,
@@ -37,12 +30,24 @@ import {
   meteredCaption,
   overallCoverageBasis,
 } from "@/lib/usage-summary";
+import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { cn } from "@/lib/utils";
 
 import { TokenCell, metricColumns, SortableUsageTable, sourceAccent } from "./usage-tables";
 
-const SELECTOR_BUTTON =
-  "rounded-full px-2.5 py-0.5 transition-all text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+function seriesHasTokenMetrics(series: UsageRangeSeries): boolean {
+  return (
+    series.totals.input_tokens !== null ||
+    series.totals.output_tokens !== null ||
+    series.totals.cache_hit_rate !== null ||
+    series.points.some(
+      (point) =>
+        point.input_tokens !== null ||
+        point.output_tokens !== null ||
+        point.cache_hit_rate !== null,
+    )
+  );
+}
 
 function CacheRate({ series }: { series: UsageRangeSeries }) {
   const { totals } = series;
@@ -80,9 +85,30 @@ function CacheRate({ series }: { series: UsageRangeSeries }) {
   );
 }
 
+function seriesHasValueTrend(series: UsageRangeSeries): boolean {
+  return series.points.some(
+    (point) =>
+      point.valuation !== undefined && point.valuation !== null && point.valuation.usd !== null,
+  );
+}
+
+function formatUsdAxis(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "";
+  }
+  if (value === 0) {
+    return "$0";
+  }
+  if (value > 0 && value < 1) {
+    return "<$1";
+  }
+  return `$${formatCompactNumber(Math.round(value))}`;
+}
+
 /**
- * Volume metrics (requests, input, output) render as discrete bars; cache hit
- * rate is a continuous 0–100% ratio so it renders as a smooth area line.
+ * Volume metrics (requests, input, output, est. API value) render as discrete
+ * bars; cache hit rate is a continuous 0–100% ratio so it renders as a smooth
+ * area line.
  */
 function TrendChart({
   series,
@@ -91,14 +117,16 @@ function TrendChart({
   title,
   color,
   percent = false,
+  currency = false,
   mode,
 }: {
   series: UsageRangeSeries;
   range: UsageRangeResponse;
-  metric: "requests" | "input" | "output" | "cacheHitRate";
+  metric: "requests" | "input" | "output" | "cacheHitRate" | "value";
   title: string;
   color: string;
   percent?: boolean;
+  currency?: boolean;
   mode: NumberMode;
 }) {
   const points = buildRangeTrendPoints(series, range);
@@ -200,22 +228,34 @@ function TrendChart({
                 tick={{ fontSize: 9, fill: "var(--muted-foreground)" }}
               />
               <YAxis
-                width={34}
-                allowDecimals={false}
+                width={36}
+                allowDecimals={currency}
                 domain={[0, "auto"]}
-                tickFormatter={(value) => formatCompactNumber(Number(value))}
+                tickFormatter={(value) =>
+                  currency ? formatUsdAxis(Number(value)) : formatCompactNumber(Number(value))
+                }
                 tickLine={false}
                 axisLine={false}
                 tick={{ fontSize: 9, fill: "var(--muted-foreground)" }}
               />
               <Tooltip
                 cursor={{ fill: "rgba(244, 114, 182, 0.1)" }}
-                formatter={(value) => {
+                formatter={(value, _name, entry: { payload?: RangeTrendPoint }) => {
+                  const point = entry.payload;
                   const numeric = Number(value);
                   if (!Number.isFinite(numeric)) {
                     return ["NA", title];
                   }
-                  return [formatMetric(numeric, mode), title];
+                  return [
+                    currency
+                      ? estimateLabel({
+                          usd: numeric,
+                          priced: point?.priced ?? 0,
+                          requests: point?.requests ?? 0,
+                        })
+                      : formatMetric(numeric, mode),
+                    title,
+                  ];
                 }}
                 contentStyle={tooltipStyle}
               />
@@ -239,10 +279,12 @@ function RangeDetailTable({
   series,
   mode,
   range,
+  hasTokens,
 }: {
   series: UsageRangeSeries;
   mode: NumberMode;
   range: UsageRangeResponse;
+  hasTokens: boolean;
 }) {
   const hour = new Intl.DateTimeFormat("en-GB", {
     timeZone: range.timezone,
@@ -251,6 +293,14 @@ function RangeDetailTable({
     timeZoneName: "shortOffset",
   });
   const tableTitle = range.granularity === "hour" ? "Hourly data" : "Daily data";
+  const hasValuation = series.points.some(
+    (point) => point.valuation !== undefined && point.valuation !== null,
+  );
+  const tokenCols = hasTokens
+    ? TOKEN_COLUMNS.filter((column) =>
+        ["input_tokens", "cached_tokens", "output_tokens"].includes(column.value),
+      )
+    : [];
   const columns: Array<ColumnDef<UsageRangePoint>> = [
     {
       accessorKey: "start",
@@ -259,43 +309,55 @@ function RangeDetailTable({
         <span>
           {point.date}
           {range.granularity === "hour" ? " " + hour.format(new Date(point.start)) : ""}
-          {point.includes_current_hour ? " (partial)" : ""}
+          {point.includes_current_hour ? (
+            <span className="ml-1 text-[10px] text-muted-foreground">(partial)</span>
+          ) : null}
         </span>
       ),
     },
-    {
-      id: "value",
-      header: "Est. API value",
-      accessorFn: (point) => point.valuation?.usd ?? undefined,
-      sortingFn: "basic",
-      sortUndefined: "last",
-      sortDescFirst: true,
-      cell: ({ row: { original: point } }) =>
-        point.valuation ? estimateLabel({ ...point.valuation, requests: point.unit_count }) : "NA",
-    },
-    ...metricColumns<UsageRangePoint>(
-      mode,
-      TOKEN_COLUMNS.filter((column) =>
-        ["input_tokens", "cached_tokens", "output_tokens"].includes(column.value),
-      ),
-      series.unit_kind,
-    ),
-    {
-      id: "cache_hit_rate",
-      header: "Cache hit",
-      accessorFn: (point) => point.cache_hit_rate ?? undefined,
-      sortingFn: "basic",
-      sortUndefined: "last",
-      sortDescFirst: true,
-      cell: ({ row: { original: point } }) =>
-        point.cache_hit_rate === null ? (
-          <span aria-label="Cache hit rate unavailable" className="text-muted-foreground/70">
-            —
-          </span>
-        ) : (
-          formatCacheHitRate(point.cache_hit_rate)
-        ),
-    },
+    ...metricColumns<UsageRangePoint>(mode, tokenCols, series.unit_kind),
+    ...(hasTokens
+      ? [
+          {
+            id: "cache_hit_rate",
+            header: "Cache hit",
+            accessorFn: (point: UsageRangePoint) => point.cache_hit_rate ?? undefined,
+            sortingFn: "basic" as const,
+            sortUndefined: "last" as const,
+            sortDescFirst: true,
+            cell: ({ row: { original: point } }: { row: { original: UsageRangePoint } }) =>
+              point.cache_hit_rate === null ? (
+                <span aria-label="Cache hit rate unavailable" className="text-muted-foreground/70">
+                  —
+                </span>
+              ) : (
+                formatCacheHitRate(point.cache_hit_rate)
+              ),
+          },
+        ]
+      : []),
+    ...(hasValuation
+      ? [
+          {
+            id: "value",
+            header: "Est. API value",
+            accessorFn: (point: UsageRangePoint) => point.valuation?.usd ?? undefined,
+            sortingFn: "basic" as const,
+            sortUndefined: "last" as const,
+            sortDescFirst: true,
+            cell: ({ row: { original: point } }: { row: { original: UsageRangePoint } }) => {
+              if (!point.valuation || point.valuation.usd === null) {
+                return <span className="text-muted-foreground/60">NA</span>;
+              }
+              return (
+                <span className="font-medium text-starlight-star">
+                  {estimateLabel({ ...point.valuation, requests: point.unit_count })}
+                </span>
+              );
+            },
+          },
+        ]
+      : []),
   ];
   return (
     <details className="group rounded-xl border border-starlight-gold/15 bg-starlight-abyss/65 text-xs">
@@ -347,6 +409,17 @@ function RangeSeriesPanel({
     { unit: unitLabel(series.unit_kind).toLowerCase(), basis: overallCoverageBasis(series.source) },
   );
   const accent = sourceAccent(series.source);
+  const hasTokens = seriesHasTokenMetrics(series);
+  const hasValueTrend = seriesHasValueTrend(series);
+  const estimate = estimateValue(
+    range.rows.filter(
+      (row) =>
+        row.source === series.source &&
+        (row.account ?? null) === (series.account ?? null) &&
+        row.accounting_basis === series.accounting_basis &&
+        row.unit_kind === series.unit_kind,
+    ),
+  );
 
   return (
     <div
@@ -374,195 +447,202 @@ function RangeSeriesPanel({
             {sourceLabel(series.source, series.account)}
           </h3>
         </div>
-        {metered ? (
-          <span
-            className="rounded-full border border-starlight-gold/18 bg-starlight-abyss/80 px-2 py-0.5 text-[10px] text-starlight-violet-muted"
-            title={metered.title}
-          >
-            {metered.text}
-          </span>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {estimate.usd !== null && !hasValueTrend ? (
+            <span className="rounded-full border border-starlight-gold/30 bg-starlight-gold/10 px-2.5 py-0.5 text-[11px] font-medium text-starlight-star tabular-nums">
+              Est. API value {estimateLabel(estimate)}
+            </span>
+          ) : null}
+          {metered ? (
+            <span
+              className="rounded-full border border-starlight-gold/18 bg-starlight-abyss/80 px-2 py-0.5 text-[10px] text-starlight-violet-muted"
+              title={metered.title}
+            >
+              {metered.text}
+            </span>
+          ) : null}
+        </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        Est. API value{" "}
-        {estimateLabel(
-          estimateValue(
-            range.rows.filter(
-              (row) =>
-                row.source === series.source &&
-                (row.account ?? null) === (series.account ?? null) &&
-                row.accounting_basis === series.accounting_basis &&
-                row.unit_kind === series.unit_kind,
-            ),
-          ),
-        )}
-      </p>
-      <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
-          <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            {unitLabel(series.unit_kind)}
-          </dt>
-          <dd
-            className="mt-0.5 wrap-anywhere text-lg font-bold tracking-tight text-starlight-mist tabular-nums sm:text-xl"
-            title={formatNumber(series.totals.unit_count)}
+      {hasTokens ? (
+        <>
+          <dl
+            className={cn(
+              "grid grid-cols-2 gap-2.5",
+              hasValueTrend ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-4",
+            )}
           >
-            {formatMetric(series.totals.unit_count, mode)}
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
-          <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            Input
-          </dt>
-          <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-parchment sm:text-xl">
-            <TokenCell
-              unitKind={series.unit_kind}
-              aggregate={{
-                value: series.totals.input_tokens,
-                counted: series.totals.input_counted,
-                units: series.totals.unit_count,
-              }}
+            {hasValueTrend ? (
+              <div className="min-w-0 rounded-xl border border-starlight-gold/25 bg-starlight-gold/[0.06] px-3 py-2">
+                <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-starlight-gold/85">
+                  Est. API value
+                </dt>
+                <dd className="mt-0.5 wrap-anywhere text-lg font-bold tracking-tight text-starlight-star tabular-nums sm:text-xl">
+                  {estimateLabel(estimate)}
+                </dd>
+              </div>
+            ) : null}
+            <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                {unitLabel(series.unit_kind)}
+              </dt>
+              <dd
+                className="mt-0.5 wrap-anywhere text-lg font-bold tracking-tight text-starlight-mist tabular-nums sm:text-xl"
+                title={formatNumber(series.totals.unit_count)}
+              >
+                {formatMetric(series.totals.unit_count, mode)}
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                Input
+              </dt>
+              <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-parchment sm:text-xl">
+                <TokenCell
+                  unitKind={series.unit_kind}
+                  aggregate={{
+                    value: series.totals.input_tokens,
+                    counted: series.totals.input_counted,
+                    units: series.totals.unit_count,
+                  }}
+                  mode={mode}
+                />
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                Output
+              </dt>
+              <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-blush sm:text-xl">
+                <TokenCell
+                  unitKind={series.unit_kind}
+                  aggregate={{
+                    value: series.totals.output_tokens,
+                    counted: series.totals.output_counted,
+                    units: series.totals.unit_count,
+                  }}
+                  mode={mode}
+                />
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                Cache hit rate
+              </dt>
+              <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-teal-soft sm:text-xl">
+                <CacheRate series={series} />
+              </dd>
+            </div>
+          </dl>
+
+          <div
+            className={cn(
+              "grid gap-2.5 sm:grid-cols-2",
+              hasValueTrend ? "lg:grid-cols-5" : "lg:grid-cols-4",
+            )}
+          >
+            {hasValueTrend ? (
+              <TrendChart
+                series={series}
+                range={range}
+                metric="value"
+                title="Est. API value"
+                color="var(--starlight-gold)"
+                currency
+                mode={mode}
+              />
+            ) : null}
+            <TrendChart
+              series={series}
+              range={range}
+              metric="requests"
+              title={unitLabel(series.unit_kind)}
+              color="var(--starlight-star)"
               mode={mode}
             />
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
-          <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            Output
-          </dt>
-          <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-blush sm:text-xl">
-            <TokenCell
-              unitKind={series.unit_kind}
-              aggregate={{
-                value: series.totals.output_tokens,
-                counted: series.totals.output_counted,
-                units: series.totals.unit_count,
-              }}
+            <TrendChart
+              series={series}
+              range={range}
+              metric="input"
+              title="Input tokens"
+              color="var(--starlight-blush)"
               mode={mode}
             />
-          </dd>
+            <TrendChart
+              series={series}
+              range={range}
+              metric="output"
+              title="Output tokens"
+              color="var(--starlight-periwinkle)"
+              mode={mode}
+            />
+            <TrendChart
+              series={series}
+              range={range}
+              metric="cacheHitRate"
+              title="Cache hit rate"
+              color="var(--starlight-teal)"
+              percent
+              mode={mode}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="grid gap-2.5 sm:grid-cols-[160px_1fr]">
+          <dl className="flex flex-col justify-center rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3.5 py-2.5">
+            <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              {unitLabel(series.unit_kind)}
+            </dt>
+            <dd
+              className="mt-0.5 wrap-anywhere text-2xl font-bold tracking-tight text-starlight-mist tabular-nums"
+              title={formatNumber(series.totals.unit_count)}
+            >
+              {formatMetric(series.totals.unit_count, mode)}
+            </dd>
+          </dl>
+          <TrendChart
+            series={series}
+            range={range}
+            metric="requests"
+            title={unitLabel(series.unit_kind)}
+            color="var(--starlight-arcane)"
+            mode={mode}
+          />
         </div>
-        <div className="min-w-0 rounded-xl border border-starlight-gold/12 bg-starlight-abyss/70 px-3 py-2">
-          <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            Cache hit rate
-          </dt>
-          <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-teal-soft sm:text-xl">
-            <CacheRate series={series} />
-          </dd>
-        </div>
-      </dl>
+      )}
 
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <TrendChart
-          series={series}
-          range={range}
-          metric="requests"
-          title={unitLabel(series.unit_kind)}
-          color="var(--starlight-star)"
-          mode={mode}
-        />
-        <TrendChart
-          series={series}
-          range={range}
-          metric="input"
-          title="Input tokens"
-          color="var(--starlight-blush)"
-          mode={mode}
-        />
-        <TrendChart
-          series={series}
-          range={range}
-          metric="output"
-          title="Output tokens"
-          color="var(--starlight-periwinkle)"
-          mode={mode}
-        />
-        <TrendChart
-          series={series}
-          range={range}
-          metric="cacheHitRate"
-          title="Cache hit rate"
-          color="var(--starlight-teal)"
-          percent
-          mode={mode}
-        />
-      </div>
-
-      <RangeDetailTable series={series} mode={mode} range={range} />
+      <RangeDetailTable series={series} mode={mode} range={range} hasTokens={hasTokens} />
     </div>
   );
 }
 
 export function RollingUsageSection({
   range,
-  window,
   mode,
   loading = false,
   updating = false,
   error = null,
-  onWindowChange,
 }: {
   range: UsageRangeResponse | null;
-  window: UsageRangeWindow;
   mode: NumberMode;
   loading?: boolean;
   updating?: boolean;
   error?: string | null;
-  onWindowChange: (window: UsageRangeWindow) => void;
 }) {
   return (
     <Card
       className={cn("min-w-0 gap-3 py-4 transition-opacity duration-150", updating && "opacity-65")}
     >
       <CardHeader className="px-4 pb-0">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <CardTitle
-              style={{ fontFamily: "var(--font-display)" }}
-              className="flex items-center gap-2 text-sm tracking-[0.1em] text-starlight-parchment sm:text-base"
-            >
-              <span className="flex size-6 items-center justify-center rounded-full border border-teal-300/40 bg-teal-400/15 text-teal-200">
-                <Activity className="size-3.5" aria-hidden="true" />
-              </span>
-              Rolling usage
-            </CardTitle>
-            {range ? (
-              <span
-                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-                title="Hour-based UTC bucket boundary; includes the current partial hour."
-              >
-                <Clock3 className="size-3 text-starlight-gold/70" aria-hidden="true" />
-                {rangeBoundaryLabel(range)}
-              </span>
-            ) : null}
-          </div>
-
-          <div
-            role="group"
-            aria-label="Rolling usage window"
-            className="inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs"
-          >
-            {RANGE_WINDOW_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={window === option.value}
-                title={option.label}
-                className={cn(
-                  SELECTOR_BUTTON,
-                  window === option.value
-                    ? "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => {
-                  onWindowChange(option.value);
-                }}
-              >
-                {option.shortLabel}
-              </button>
-            ))}
-          </div>
-        </div>
+        <CardTitle
+          style={{ fontFamily: "var(--font-display)" }}
+          className="flex items-center gap-2 text-sm tracking-[0.1em] text-starlight-parchment sm:text-base"
+        >
+          <span className="flex size-6 items-center justify-center rounded-full border border-teal-300/40 bg-teal-400/15 text-teal-200">
+            <Activity className="size-3.5" aria-hidden="true" />
+          </span>
+          Rolling usage
+        </CardTitle>
       </CardHeader>
 
       <CardContent className="space-y-3 px-4">

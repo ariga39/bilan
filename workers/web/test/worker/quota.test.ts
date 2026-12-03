@@ -433,6 +433,76 @@ describe("B3 quota read query", () => {
     expect(byAccount.get("fp_fresh")?.latest_valid?.is_stale).toBe(false);
   });
 
+  it("keeps passive on-demand quota samples fresh until a window resets or 24 hours pass", async () => {
+    await seedObservation({
+      sampleId: "passive-fresh",
+      source: "agy",
+      account: "acct-fresh",
+      sampledAt: "2026-11-27T11:45:00Z",
+      intervalSeconds: null,
+      windows: [
+        {
+          slot: "five-hour",
+          usedPercent: 20,
+          remainingPercent: 80,
+          resetsAt: "2026-11-27T15:00:00Z",
+        },
+      ],
+    });
+    await seedObservation({
+      sampleId: "passive-epoch-sentinel",
+      source: "agy",
+      account: "acct-epoch",
+      sampledAt: "2026-11-27T11:45:00Z",
+      intervalSeconds: null,
+      windows: [
+        {
+          slot: "five-hour",
+          usedPercent: 20,
+          remainingPercent: 80,
+          resetsAt: "1970-01-01T00:00:00Z",
+        },
+      ],
+    });
+    await seedObservation({
+      sampleId: "passive-reset-passed",
+      source: "agy",
+      account: "acct-reset-passed",
+      sampledAt: "2026-11-27T11:45:00Z",
+      intervalSeconds: null,
+      windows: [
+        {
+          slot: "five-hour",
+          usedPercent: 20,
+          remainingPercent: 80,
+          resetsAt: "2026-11-27T11:55:00Z",
+        },
+      ],
+    });
+    await seedObservation({
+      sampleId: "passive-too-old",
+      source: "agy",
+      account: "acct-old",
+      sampledAt: "2026-11-26T11:00:00Z",
+      intervalSeconds: null,
+      windows: [
+        {
+          slot: "weekly",
+          usedPercent: 20,
+          remainingPercent: 80,
+          resetsAt: "2026-12-03T00:00:00Z",
+        },
+      ],
+    });
+
+    const body = await getQuotaOverview(env.DB, NOW);
+    const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
+    expect(byAccount.get("acct-fresh")?.latest_valid?.is_stale).toBe(false);
+    expect(byAccount.get("acct-epoch")?.latest_valid?.is_stale).toBe(false);
+    expect(byAccount.get("acct-reset-passed")?.latest_valid?.is_stale).toBe(true);
+    expect(byAccount.get("acct-old")?.latest_valid?.is_stale).toBe(true);
+  });
+
   it("sanitizes arbitrary upstream error summaries before public return", async () => {
     const sentinel = "synthetic-secret-sentinel-must-never-return";
     const ctx = createExecutionContext();

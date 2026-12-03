@@ -650,15 +650,15 @@ async function loadRangeUsage(
   }
 
   const seriesByKey = new Map<string, SeriesAccumulator>();
-  for (const point of points.values()) {
-    const seriesKey = `${point.source}\u0000${point.account ?? ""}\u0000${point.accounting_basis}\u0000${point.unit_kind}`;
+  for (const { source, account, accounting_basis, unit_kind, ...point } of points.values()) {
+    const seriesKey = `${source}\u0000${account ?? ""}\u0000${accounting_basis}\u0000${unit_kind}`;
     let series = seriesByKey.get(seriesKey);
     if (!series) {
       series = {
-        account: point.account,
-        source: point.source,
-        accounting_basis: point.accounting_basis,
-        unit_kind: point.unit_kind,
+        account,
+        source,
+        accounting_basis,
+        unit_kind,
         points: [],
         counters: emptyUsageCounters(),
       };

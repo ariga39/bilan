@@ -58,7 +58,7 @@ interface MutableSubject {
   anomalies: Array<QuotaAnomaly>;
 }
 
-const DEFAULT_INTERVAL_SECONDS = 300;
+const PASSIVE_STALE_AFTER_SECONDS = 24 * 60 * 60;
 const MAX_ANOMALIES_PER_SUBJECT = 5;
 // Telemetre already flags samples that are more than five minutes ahead of
 // their receive time. Apply the same allowance at the read boundary so a push
@@ -174,12 +174,29 @@ function windowStatus(value: string | null): QuotaWindowStatus | null {
   return value === null ? null : "unknown";
 }
 
-function isStale(age: number | null, intervalSeconds: number | null): boolean {
+function hasPassedReset(windows: ReadonlyArray<QuotaWindow>, nowMs: number): boolean {
+  for (const window of windows) {
+    const resetsAt = parseTimestamp(window.resets_at);
+    if (resetsAt !== null && resetsAt > 0 && resetsAt <= nowMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isStale(
+  age: number | null,
+  intervalSeconds: number | null,
+  windows: ReadonlyArray<QuotaWindow>,
+  nowMs: number,
+): boolean {
   if (age === null) {
     return true;
   }
-  const interval = Math.max(1, intervalSeconds ?? DEFAULT_INTERVAL_SECONDS);
-  return age > interval * 2;
+  if (intervalSeconds !== null && intervalSeconds > 0) {
+    return age > intervalSeconds * 2;
+  }
+  return age > PASSIVE_STALE_AFTER_SECONDS || hasPassedReset(windows, nowMs);
 }
 
 function subjectFor(
@@ -210,7 +227,7 @@ function validObservation(row: LatestValidRow, nowMs: number): QuotaObservation 
     sampled_at: row.sampled_at,
     interval_seconds: row.interval_seconds,
     sample_age_seconds: age,
-    is_stale: isStale(age, row.interval_seconds),
+    is_stale: false,
     status: observationStatus(row.status),
     time_anomaly: row.time_anomaly,
     error_summary: row.error_summary,
@@ -280,6 +297,18 @@ export async function getQuotaOverview(
     const window = windowView(row, nowMs);
     if (window !== null) {
       latest.windows.push(window);
+    }
+  }
+
+  for (const subject of subjects.values()) {
+    const latest = subject.latest_valid;
+    if (latest !== null) {
+      latest.is_stale = isStale(
+        latest.sample_age_seconds,
+        latest.interval_seconds,
+        latest.windows,
+        nowMs,
+      );
     }
   }
 
