@@ -28,9 +28,12 @@ import type {
   UsageRangeSeries,
   UsageRangeWindow,
   UsageTokenColumn,
+  UsageValuation,
 } from "@bilan/shared";
+import { bucketValue } from "@bilan/shared/valuation";
+import type { ModelRate, ValuationCounters } from "@bilan/shared/valuation";
 
-import { bucketValue } from "../lib/usage-value";
+import { estimateValue } from "../lib/usage-value";
 
 /**
  * Storybook fixtures are synthetic and deterministic. They are only imported by
@@ -80,12 +83,41 @@ function counters(input: CounterInput): UsageCounters {
   };
 }
 
+const fixtureRates = new Map<string, ModelRate>(
+  (
+    [
+      ["codex/gpt-5", 1.25, 10, 0.125, null],
+      ["codex/gpt-5.1-codex", 1.25, 10, 0.125, null],
+      ["codex/gpt-5-mini", 0.25, 2, 0.025, null],
+      ["opencode/deepseek-v4", 0.66, 1.98, 0.022, null],
+      ["opencode/qwen3.8-max", 1.2, 6, 0.12, 5.7],
+      ["agy/gemini-3-pro", 2, 12, 0.2, null],
+      ["agy/gemini-3-flash", 0.5, 3, 0.05, null],
+    ] as const
+  ).map(([key, input, output, read, write]) => [
+    key,
+    {
+      input_per_mtok: input,
+      output_per_mtok: output,
+      cache_read_per_mtok: read,
+      cache_write_per_mtok: write,
+    },
+  ]),
+);
+
+function fixtureValuation(row: ValuationCounters, model: string): UsageValuation {
+  const rate = fixtureRates.get(row.source + "/" + model);
+  const usd = rate ? bucketValue(row, rate) : null;
+  return { usd, priced: usd === null ? 0 : row.unit_count, missing: rate ? [] : [model] };
+}
+
 function usageRow(
   base: Omit<UsageBreakdownRow, "is_partial" | "partial_columns">,
   partialColumns: Array<UsageTokenColumn> = [],
 ): UsageBreakdownRow {
   return {
     ...base,
+    valuation: fixtureValuation(base, base.model),
     is_partial: partialColumns.length > 0,
     partial_columns: partialColumns,
   };
@@ -98,12 +130,17 @@ function dailyRow(
   values: CounterInput,
   partialColumns: Array<UsageTokenColumn> = [],
 ): DailyUsageRow {
+  const totals = counters(values);
   return {
     source,
     accounting_basis: accountingBasis,
     unit_kind: "request",
     date,
-    ...counters(values),
+    ...totals,
+    valuation: fixtureValuation(
+      { ...totals, source },
+      source === "codex" ? "gpt-5" : "deepseek-v4",
+    ),
     is_partial: partialColumns.length > 0,
     partial_columns: partialColumns,
   };
@@ -757,11 +794,10 @@ function rangePoint(
 function pointValuation(
   source: "codex" | "opencode",
   values: CounterInput,
-): UsageRangePoint["valuation"] {
-  const countersValue = counters(values);
-  const model = source === "codex" ? "gpt-5" : "deepseek-v4";
-  const usd = bucketValue({ ...countersValue, source, model });
-  return { usd, priced: usd === null ? 0 : countersValue.unit_count };
+  index = 0,
+): UsageValuation {
+  const model = source === "codex" ? (index % 4 === 3 ? "gpt-5-mini" : "gpt-5") : "deepseek-v4";
+  return fixtureValuation({ ...counters(values), source }, model);
 }
 
 function sumRangeCounters(points: ReadonlyArray<UsageRangePoint>): UsageCounters {
@@ -797,6 +833,7 @@ function rangeSeries(
   points: ReadonlyArray<UsageRangePoint>,
 ): UsageRangeSeries {
   const totals = sumRangeCounters(points);
+  const { usd, priced, missing } = estimateValue(points);
   return {
     source,
     accounting_basis: accountingBasis,
@@ -804,6 +841,7 @@ function rangeSeries(
     points: [...points],
     totals: {
       ...totals,
+      valuation: { usd, priced, missing },
       cache_hit_rate: cacheHitRate(totals),
       is_partial: false,
       partial_columns: [],
@@ -910,7 +948,13 @@ export function buildPopulatedRange(
       const codexValues = hourlyRangeValues("codex", index);
       const openCodeValues = hourlyRangeValues("opencode", index);
       codexPoints.push(
-        rangePoint(startIso, date, codexValues, current, pointValuation("codex", codexValues)),
+        rangePoint(
+          startIso,
+          date,
+          codexValues,
+          current,
+          pointValuation("codex", codexValues, index),
+        ),
       );
       openCodePoints.push(
         rangePoint(
@@ -930,7 +974,7 @@ export function buildPopulatedRange(
       const codexValues = dailyRangeValues("codex", index);
       const openCodeValues = dailyRangeValues("opencode", index);
       codexPoints.push(
-        rangePoint(start, date, codexValues, current, pointValuation("codex", codexValues)),
+        rangePoint(start, date, codexValues, current, pointValuation("codex", codexValues, index)),
       );
       openCodePoints.push(
         rangePoint(

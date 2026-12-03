@@ -10,6 +10,7 @@ import type {
 } from "@bilan/shared";
 import { Hono } from "hono";
 
+import { dashboardAccountLabels, publicCodexQuotaHashes } from "./dashboard-accounts";
 import type { Env } from "./types";
 
 interface LatestValidRow {
@@ -333,7 +334,12 @@ export async function getQuotaOverview(
 export const quotaRoutes = new Hono<{ Bindings: Env }>();
 
 quotaRoutes.get("/api/v1/quotas", async (context) => {
-  const quota = await getQuotaOverview(context.env.DB, new Date());
+  const now = new Date();
+  const db = context.env.DB;
+  const [quota, labels] = await Promise.all([
+    getQuotaOverview(db, now),
+    dashboardAccountLabels(db),
+  ]);
   context.header("cache-control", "no-store");
-  return context.json(quota);
+  return context.json({ ...quota, subjects: publicCodexQuotaHashes(quota.subjects, now, labels) });
 });

@@ -1,4 +1,3 @@
-import { bucketValue } from "../client/lib/usage-value";
 import {
   BALANCE_PROVIDERS,
   DEFAULT_TIMEZONE,
@@ -33,9 +32,12 @@ import type {
   UsageRangeSeries,
   UsageRangeWindow,
   UsageTokenColumn,
+  UsageValuation,
 } from "@bilan/shared";
 
 import { getQuotaOverview } from "./quota";
+import { loadRateBook } from "./rates";
+import type { ValueBucket } from "./rates";
 
 interface ProducerRow {
   producer_id: string;
@@ -368,7 +370,9 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
 
 async function loadUsageBuckets(db: D1Database, range: { start: string; end: string }) {
   const { results } = await db
-    .prepare(`SELECT bucket_start, source, CASE WHEN source = 'agy' THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
+    .prepare(`SELECT bucket_start, source, CASE
+           WHEN source = 'agy' OR (source = 'codex' AND account NOT IN ('default', 'unattributed'))
+           THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
            unit_count, coverage_gaps, input_tokens, input_counted, cached_tokens, cached_counted,
            uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
            output_tokens, output_counted, reasoning_tokens, reasoning_counted
@@ -381,7 +385,9 @@ async function loadUsageBuckets(db: D1Database, range: { start: string; end: str
     if (row.source !== "agy") {
       return row;
     }
-    const match = /^(gemini-.+)-(low|medium|high)$/u.exec(row.model);
+    const match = /^(?:google\/)?(gemini-.+)-(low|medium|high)$/u.exec(
+      row.model.trim().toLowerCase(),
+    );
     if (!match) {
       return row;
     }
@@ -389,22 +395,29 @@ async function loadUsageBuckets(db: D1Database, range: { start: string; end: str
   });
 }
 
-function addBucketValue(
-  value: { usd: number | null; priced: number },
-  bucket: UsageBucketRow,
-): void {
-  const usd = bucketValue(bucket);
+function emptyValuation(): UsageValuation {
+  return { usd: null, priced: 0, missing: [] };
+}
+
+function addBucketValue(value: UsageValuation, bucket: UsageBucketRow, price: ValueBucket): void {
+  const { usd, missing } = price(bucket);
+  if (missing) {
+    const model = bucket.model || "unknown";
+    if (!value.missing.includes(model)) {
+      value.missing.push(model);
+    }
+  }
   if (usd !== null) {
     value.usd = (value.usd ?? 0) + usd;
     value.priced += bucket.unit_count;
   }
 }
 
-function breakdownRows(buckets: Array<UsageBucketRow>): Array<UsageBreakdownRow> {
-  const groups = new Map<
-    string,
-    UsageAggregateRow & { valuation: { usd: number | null; priced: number } }
-  >();
+function breakdownRows(
+  buckets: Array<UsageBucketRow>,
+  price: ValueBucket,
+): Array<UsageBreakdownRow> {
+  const groups = new Map<string, UsageAggregateRow & { valuation: UsageValuation }>();
   for (const bucket of buckets) {
     const key = JSON.stringify([
       bucket.source,
@@ -419,11 +432,11 @@ function breakdownRows(buckets: Array<UsageBucketRow>): Array<UsageBreakdownRow>
     let group = groups.get(key);
     if (!group) {
       const { bucket_start: _start, ...row } = bucket;
-      group = { ...row, ...emptyUsageCounters(), valuation: { usd: null, priced: 0 } };
+      group = { ...row, ...emptyUsageCounters(), valuation: emptyValuation() };
       groups.set(key, group);
     }
     addUsageCounters(group, bucket);
-    addBucketValue(group.valuation, bucket);
+    addBucketValue(group.valuation, bucket, price);
   }
   return Array.from(groups.values(), (group) => withCompleteness(group));
 }
@@ -437,7 +450,7 @@ async function loadMonthlyUsage(
   const range = monthRangeUtc(month, timezone);
   const attribution = bucketAttributionForRange(timezone, range);
   const nowIso = utcSecondIso(now);
-  const [usage, latestPerSource] = await Promise.all([
+  const [usage, latestPerSource, price] = await Promise.all([
     loadUsageBuckets(db, range),
     db
       .prepare(
@@ -450,9 +463,10 @@ async function loadMonthlyUsage(
       )
       .bind(nowIso)
       .all<SourceLatestUsageRow>(),
+    loadRateBook(db),
   ]);
 
-  const rows: Array<UsageBreakdownRow> = breakdownRows(usage);
+  const rows: Array<UsageBreakdownRow> = breakdownRows(usage, price);
   const sourceFreshness = latestPerSource.results.map((row) => {
     const age = row.latest === null ? null : ageSeconds(now.getTime(), row.latest);
     return {
@@ -491,23 +505,12 @@ async function loadDailyUsage(
 ): Promise<UsageDailyResponse> {
   const range = monthRangeUtc(month, timezone);
   const attribution = bucketAttributionForRange(timezone, range);
-  const result = await db
-    .prepare(
-      `SELECT bucket_start, source, CASE WHEN source = 'agy' THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id,
-              model, effort, unit_count, coverage_gaps,
-              input_tokens, input_counted, cached_tokens, cached_counted,
-              uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
-              output_tokens, output_counted, reasoning_tokens, reasoning_counted
-       FROM usage_buckets
-       WHERE bucket_start >= ? AND bucket_start < ?
-         AND unit_count > 0
-       ORDER BY bucket_start, source, accounting_basis, unit_kind`,
-    )
-    .bind(range.start, range.end)
-    .all<UsageBucketRow>();
-
-  const accumulators = new Map<string, UsageAggregateRow & { date: string }>();
-  for (const bucket of result.results) {
+  const [buckets, price] = await Promise.all([loadUsageBuckets(db, range), loadRateBook(db)]);
+  const accumulators = new Map<
+    string,
+    UsageAggregateRow & { date: string; valuation: UsageValuation }
+  >();
+  for (const bucket of buckets) {
     const date = localDateInTimeZone(bucket.bucket_start, timezone);
     const key = `${bucket.source}\u0000${bucket.account ?? ""}\u0000${bucket.accounting_basis}\u0000${bucket.unit_kind}\u0000${date}`;
     let accumulator = accumulators.get(key);
@@ -521,35 +524,15 @@ async function loadDailyUsage(
         actor_id: "",
         model: "",
         effort: "",
-        unit_count: 0,
-        coverage_gaps: 0,
-        input_tokens: null,
-        input_counted: 0,
-        cached_tokens: null,
-        cached_counted: 0,
-        uncached_tokens: null,
-        uncached_counted: 0,
-        cache_write_tokens: null,
-        cache_write_counted: 0,
-        output_tokens: null,
-        output_counted: 0,
-        reasoning_tokens: null,
-        reasoning_counted: 0,
+        ...emptyUsageCounters(),
+        valuation: emptyValuation(),
         date,
       };
       accumulators.set(key, accumulator);
     }
 
-    accumulator.unit_count += bucket.unit_count;
-    accumulator.coverage_gaps += bucket.coverage_gaps;
-    for (const column of USAGE_TOKEN_COLUMNS) {
-      const countedKey = TOKEN_COUNTED_COLUMNS[column];
-      const value = bucket[column];
-      if (value !== null) {
-        accumulator[column] = (accumulator[column] ?? 0) + value;
-      }
-      accumulator[countedKey] += bucket[countedKey];
-    }
+    addUsageCounters(accumulator, bucket);
+    addBucketValue(accumulator.valuation, bucket, price);
   }
 
   const rows = [...accumulators.values()]
@@ -560,6 +543,7 @@ async function loadDailyUsage(
       accounting_basis: row.accounting_basis,
       unit_kind: row.unit_kind,
       date: row.date,
+      valuation: row.valuation,
       unit_count: row.unit_count,
       coverage_gaps: row.coverage_gaps,
       input_tokens: row.input_tokens,
@@ -607,11 +591,11 @@ async function loadRangeUsage(
     month: "2-digit",
     day: "2-digit",
   });
-  const detail = await loadUsageBuckets(db, range);
+  const [detail, price] = await Promise.all([loadUsageBuckets(db, range), loadRateBook(db)]);
 
   interface PointAccumulator extends UsageCounters {
     account: string | null;
-    valuation: { usd: number | null; priced: number };
+    valuation: UsageValuation;
     source: string;
     accounting_basis: string;
     unit_kind: string;
@@ -638,7 +622,7 @@ async function loadRangeUsage(
         start: row.bucket_start,
         date,
         includes_current_hour: false,
-        valuation: { usd: null, priced: 0 },
+        valuation: emptyValuation(),
         ...emptyUsageCounters(),
       };
       points.set(key, point);
@@ -648,7 +632,7 @@ async function loadRangeUsage(
     }
     point.includes_current_hour ||= row.bucket_start === range.current_hour_start;
     addUsageCounters(point, row);
-    addBucketValue(point.valuation, row);
+    addBucketValue(point.valuation, row, price);
   }
 
   interface SeriesAccumulator {
@@ -658,6 +642,7 @@ async function loadRangeUsage(
     unit_kind: string;
     points: Array<UsageRangePoint>;
     counters: UsageCounters;
+    valuation: UsageValuation;
   }
 
   const seriesByKey = new Map<string, SeriesAccumulator>();
@@ -672,9 +657,11 @@ async function loadRangeUsage(
         unit_kind,
         points: [],
         counters: emptyUsageCounters(),
+        valuation: emptyValuation(),
       };
       seriesByKey.set(seriesKey, series);
     }
+    point.valuation.missing.sort();
     const complete = withCompleteness(point);
     series.points.push({
       ...point,
@@ -683,6 +670,12 @@ async function loadRangeUsage(
       partial_columns: complete.partial_columns,
     });
     addUsageCounters(series.counters, point);
+    const { usd, priced, missing } = point.valuation;
+    if (usd !== null) {
+      series.valuation.usd = (series.valuation.usd ?? 0) + usd;
+    }
+    series.valuation.priced += priced;
+    series.valuation.missing = [...new Set([...series.valuation.missing, ...missing])];
   }
 
   const series: Array<UsageRangeSeries> = [...seriesByKey.values()]
@@ -699,6 +692,7 @@ async function loadRangeUsage(
         ),
         totals: {
           ...item.counters,
+          valuation: { ...item.valuation, missing: item.valuation.missing.sort() },
           cache_hit_rate: cacheHitRate(item.counters, item.source),
           is_partial: complete.is_partial,
           partial_columns: complete.partial_columns,
@@ -721,7 +715,7 @@ async function loadRangeUsage(
     range_end: range.end,
     current_hour_start: range.current_hour_start,
     ...attribution,
-    rows: breakdownRows(detail),
+    rows: breakdownRows(detail, price),
     series,
   };
 }

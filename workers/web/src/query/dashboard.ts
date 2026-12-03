@@ -2,6 +2,9 @@ import type {
   BalanceHistoryResponse,
   BalanceProvider,
   OverviewResponse,
+  QuotaHistoryResponse,
+  QuotaRange,
+  WeeklyQuotaResponse,
   UsageDailyResponse,
   UsageRangeResponse,
   UsageRangeWindow,
@@ -24,6 +27,8 @@ export interface DashboardDataSource {
   overview(input: UsageInput): Promise<OverviewResponse>;
   daily(input: UsageInput): Promise<UsageDailyResponse>;
   range(input: UsageRangeInput): Promise<UsageRangeResponse>;
+  quotaHistory(range: QuotaRange): Promise<QuotaHistoryResponse>;
+  weeklyQuota(weeks: number): Promise<WeeklyQuotaResponse>;
   history(provider: BalanceProvider, days: number): Promise<BalanceHistoryResponse>;
 }
 
@@ -61,5 +66,19 @@ export const historyQueryOptions = (
   queryOptions({
     queryKey: ["balance-history", provider, days],
     queryFn: () => dataSource.history(provider, days),
+    staleTime: 60_000,
+  });
+
+export const quotaHistoryQueryOptions = (dataSource: DashboardDataSource, range: QuotaRange) =>
+  queryOptions({
+    queryKey: ["quota-history", range],
+    queryFn: () => dataSource.quotaHistory(range),
+    staleTime: 60_000,
+  });
+
+export const weeklyQuotaQueryOptions = (dataSource: DashboardDataSource, weeks = 12) =>
+  queryOptions({
+    queryKey: ["quota-weekly-value", weeks],
+    queryFn: () => dataSource.weeklyQuota(weeks),
     staleTime: 60_000,
   });

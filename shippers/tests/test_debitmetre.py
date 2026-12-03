@@ -11,11 +11,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Iterator, Optional
@@ -24,6 +26,10 @@ from shippers import debitmetre as shipper_module
 from shippers.tests.support import measure_peak_bytes, measure_read_bytes
 
 SHIPPER = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "debitmetre.py"))
+REPARTITION = os.path.join(os.path.dirname(SHIPPER), "debitmetre_repartition.py")
+USAGE_MIGRATION = os.path.join(
+    os.path.dirname(os.path.dirname(SHIPPER)), "migrations", "0003_usage_buckets.sql"
+)
 INGEST_PATH = "/api/v1/ingest"
 TOKEN = "test-scoped-token"
 
@@ -704,6 +710,118 @@ class DebitmetreShipperTests(unittest.TestCase):
         self.assertEqual(after["batch_seq"], before["batch_seq"])
         self.assertEqual(after["cursor"], before["cursor"])
         self.assertEqual(len(self.ingest.snapshot_rows()), 1)
+
+    def test_cli_groups_codex_accounts_and_retries_backfill(self) -> None:
+        first = "a" * 64
+        second = "b" * 64
+        records = [
+            dict(audit_record("2026-11-01T00:01:00Z"), account_hash=first),
+            dict(audit_record("2026-11-01T00:02:00Z", usage=None), account_hash=second),
+            audit_record("2026-11-01T00:03:00Z", usage=_usage(input_total=0)),
+        ]
+        self.write_records(records)
+        self.assert_ok(self.run_cli())
+        before = self.ingest.snapshot_rows()
+        rows = list(before.values())
+        self.assertEqual(
+            sorted((row["account"], row["input_tokens"], row["input_counted"]) for row in rows),
+            [(first, 100, 1), (second, None, 0), ("default", 0, 1)],
+        )
+
+        self.ingest.drop_next_response = True
+        self.assertNotEqual(self.run_cli(extra=["--backfill"]).returncode, 0)
+        self.assert_ok(self.run_cli())
+        attempts = self.ingest.snapshot_requests()
+        self.assertEqual(attempts[-2]["body"], attempts[-1]["body"])
+        self.assertEqual(self.ingest.snapshot_rows(), before)
+
+    def test_offline_cutover_reconciles_closed_buckets_and_resumes_v1_shipping(self) -> None:
+        matched = [
+            audit_record("2026-11-01T00:01:00Z"),
+            audit_record("2026-11-01T00:02:00Z", usage=None),
+            audit_record("2026-11-01T00:03:00Z", usage=_usage(input_total=0)),
+        ]
+        partial = [
+            audit_record("2026-11-01T01:01:00Z"),
+            audit_record("2026-11-01T01:02:00Z"),
+        ]
+        unmatched = audit_record("2026-11-01T02:01:00Z")
+        open_hour = audit_record("2026-11-01T03:01:00Z")
+        fully_attributed = audit_record("2026-11-01T00:04:00Z", reasoning_effort="low")
+        self.write_records(matched + partial + [unmatched, open_hour, fully_attributed])
+        self.assert_ok(self.run_cli())
+
+        database = os.path.join(self.tempdir, "snapshot.sqlite3")
+        sql_path = os.path.join(self.tempdir, "cutover.sql")
+        staged = os.path.join(self.tempdir, "completed-backfill.jsonl")
+        with closing(sqlite3.connect(database)) as db, open(USAGE_MIGRATION, encoding="utf-8") as schema:
+            db.executescript(schema.read())
+            for row in self.ingest.snapshot_rows().values():
+                stored = dict(row, producer_id="debitmetre-main", batch_seq=1, updated_at="earlier")
+                columns = ", ".join(stored)
+                values = ", ".join("?" for _ in stored)
+                db.execute(f"INSERT INTO usage_buckets ({columns}) VALUES ({values})", tuple(stored.values()))
+            db.commit()
+
+            first, second = "a" * 64, "b" * 64
+            self.write_records([
+                dict(matched[0], account_hash=first),
+                dict(matched[1], account_hash=second),
+                matched[2],
+                dict(fully_attributed, account_hash=second),
+                dict(partial[0], account_hash=first),
+                dict(open_hour, account_hash=first),
+            ], path=staged)
+            command = [
+                sys.executable, REPARTITION, "--usage-file", staged, "--snapshot", database,
+                "--producer-id", "debitmetre-main", "--closed-before", "2026-11-01T03:00:00Z",
+            ]
+            result = subprocess.run(
+                command + ["--sql-out", sql_path], text=True, capture_output=True, timeout=30
+            )
+            self.assert_ok(result)
+            self.assertEqual(json.loads(result.stdout), {
+                "replace": 2, "verified": 0, "unmatched": 2, "requests_to_replace": 4,
+            })
+            with open(sql_path, encoding="utf-8") as sql_file:
+                # D1 supplies the transaction for the generated file.
+                sql = "BEGIN;\n" + sql_file.read() + "\nCOMMIT;"
+
+            db.execute("UPDATE usage_buckets SET input_counted = 0 WHERE effort = 'low'")
+            db.commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.executescript(sql)
+            db.rollback()
+            self.assertEqual(db.execute("SELECT count(*) FROM usage_buckets").fetchone(), (5,))
+            db.execute("UPDATE usage_buckets SET input_counted = 1 WHERE effort = 'low'")
+            db.commit()
+            db.executescript(sql)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.executescript(sql)
+            db.rollback()
+            self.assertEqual(db.execute("""
+                SELECT account, unit_count, input_tokens, input_counted
+                FROM usage_buckets ORDER BY bucket_start, effort, account
+            """).fetchall(), [
+                (first, 1, 100, 1), (second, 1, None, 0), ("default", 1, 0, 1),
+                (second, 1, 100, 1),
+                ("default", 2, 200, 2), ("default", 1, 100, 1), ("default", 1, 100, 1),
+            ])
+            result = subprocess.run(command, text=True, capture_output=True, timeout=30)
+            self.assert_ok(result)
+            self.assertEqual(json.loads(result.stdout), {
+                "replace": 0, "verified": 2, "unmatched": 2, "requests_to_replace": 0,
+            })
+
+        successor = os.path.join(self.tempdir, "successor.jsonl")
+        self.write_records([
+            dict(audit_record("2026-11-01T04:01:00Z"), account_hash=first),
+        ], path=successor)
+        self.assert_ok(self.run_cli(usage_path=successor))
+        resumed = self.ingest.snapshot_requests()[-1]["payload"]
+        self.assertEqual((resumed["schema_version"], resumed["batch_seq"]), (1, 2))
+        self.assertEqual([(row["account"], row["bucket_start"]) for row in resumed["usage_buckets"]],
+                         [(first, "2026-11-01T04:00:00Z")])
 
     def test_backfill_replays_history_without_moving_cursor_and_is_idempotent(self) -> None:
         self.write_records(

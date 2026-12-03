@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as DashboardRouteImport } from './routes/_dashboard'
 import { Route as DashboardIndexRouteImport } from './routes/_dashboard/index'
+import { Route as DashboardQuotasRouteImport } from './routes/_dashboard/quotas'
 import { Route as DashboardUsageRouteImport } from './routes/_dashboard/usage'
 
 const DashboardRoute = DashboardRouteImport.update({
@@ -22,6 +23,11 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardQuotasRoute = DashboardQuotasRouteImport.update({
+  id: '/quotas',
+  path: '/quotas',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardUsageRoute = DashboardUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
@@ -30,24 +36,32 @@ const DashboardUsageRoute = DashboardUsageRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof DashboardIndexRoute
+  '/quotas': typeof DashboardQuotasRoute
   '/usage': typeof DashboardUsageRoute
 }
 export interface FileRoutesByTo {
+  '/quotas': typeof DashboardQuotasRoute
   '/usage': typeof DashboardUsageRoute
   '/': typeof DashboardIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_dashboard': typeof DashboardRouteWithChildren
+  '/_dashboard/quotas': typeof DashboardQuotasRoute
   '/_dashboard/usage': typeof DashboardUsageRoute
   '/_dashboard/': typeof DashboardIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/usage'
+  fullPaths: '/' | '/quotas' | '/usage'
   fileRoutesByTo: FileRoutesByTo
-  to: '/usage' | '/'
-  id: '__root__' | '/_dashboard' | '/_dashboard/usage' | '/_dashboard/'
+  to: '/quotas' | '/usage' | '/'
+  id:
+    | '__root__'
+    | '/_dashboard'
+    | '/_dashboard/quotas'
+    | '/_dashboard/usage'
+    | '/_dashboard/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -70,6 +84,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardIndexRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/_dashboard/quotas': {
+      id: '/_dashboard/quotas'
+      path: '/quotas'
+      fullPath: '/quotas'
+      preLoaderRoute: typeof DashboardQuotasRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/_dashboard/usage': {
       id: '/_dashboard/usage'
       path: '/usage'
@@ -81,11 +102,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface DashboardRouteChildren {
+  DashboardQuotasRoute: typeof DashboardQuotasRoute
   DashboardUsageRoute: typeof DashboardUsageRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
+  DashboardQuotasRoute: DashboardQuotasRoute,
   DashboardUsageRoute: DashboardUsageRoute,
   DashboardIndexRoute: DashboardIndexRoute,
 }

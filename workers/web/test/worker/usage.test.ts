@@ -44,6 +44,71 @@ afterEach(() => {
 });
 
 describe("GET /api/v1/overview usage", () => {
+  it("values each hour at its effective rate and reports unknown models across usage views", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+    await seedProducer({
+      producerId: "debitmetre-main",
+      displayName: "Codex usage",
+      heartbeatAt: "2026-12-10T12:00:00Z",
+    });
+    await env.DB.batch(
+      [
+        ["2026-12-10T09:00:00.000Z", "seed", 1],
+        ["2026-12-10T10:00:00.000Z", "models.dev", 2],
+        ["2026-12-10T10:00:00.000Z", "manual", 4],
+        ["2026-12-10T11:00:00.000Z", "models.dev", 8],
+      ].map(([start, source, rate]) =>
+        env.DB.prepare(
+          "INSERT INTO model_rates VALUES ('openai', 'gpt-test', ?, ?, ?, 1, NULL, NULL, ?)",
+        ).bind(start, source, rate, start),
+      ),
+    );
+    for (const [hour, model] of [
+      ["08", " OpenAI/GPT-TEST "],
+      ["10", " OpenAI/GPT-TEST "],
+      ["11", " OpenAI/GPT-TEST "],
+      ["11", "gpt-unlisted"],
+      ["11", "gpt-5"],
+    ] as const) {
+      await seedUsageBucket({
+        bucketStart: `2026-12-10T${hour}:00:00Z`,
+        model,
+        inputTokens: 1_000_000,
+        inputCounted: 1,
+        outputTokens: model === "gpt-5" ? null : 0,
+        outputCounted: model === "gpt-5" ? 0 : 1,
+      });
+    }
+
+    const hourly = await range("?tz=UTC&window=24h");
+    expect(hourly.series[0]?.points.map((point) => point.valuation)).toEqual([
+      { usd: 1, priced: 1, missing: [] },
+      { usd: 4, priced: 1, missing: [] },
+      { usd: 8, priced: 1, missing: ["gpt-unlisted"] },
+    ]);
+    for (const rows of [(await overview("?tz=UTC&month=2026-12")).usage.rows, hourly.rows]) {
+      expect(rows.find((row) => row.model.includes("GPT-TEST"))?.valuation).toEqual({
+        usd: 13,
+        priced: 3,
+        missing: [],
+      });
+      expect(rows.find((row) => row.model === "gpt-unlisted")?.valuation).toEqual({
+        usd: null,
+        priced: 0,
+        missing: ["gpt-unlisted"],
+      });
+      expect(rows.find((row) => row.model === "gpt-5")?.valuation).toEqual({
+        usd: null,
+        priced: 0,
+        missing: [],
+      });
+    }
+    const totals = { usd: 13, priced: 3, missing: ["gpt-unlisted"] };
+    expect(hourly.series[0]?.totals).toMatchObject({ valuation: totals });
+    expect((await daily("?tz=UTC&month=2026-12")).rows[0]).toMatchObject({ valuation: totals });
+  });
+
   it("keeps the value of metered hours when a later hour has missing output", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
@@ -91,6 +156,52 @@ describe("GET /api/v1/overview usage", () => {
         valuation: { usd: 8.1, priced: 2 },
       });
     }
+  });
+
+  it("normalizes Gemini effort and Go aliases and prices AGY Claude from the Anthropic catalog", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+    await seedProducer({
+      producerId: "debitmetre-main",
+      displayName: "Usage collector",
+      heartbeatAt: "2026-12-10T12:00:00Z",
+    });
+    await env.DB.prepare(
+      `INSERT INTO model_rates VALUES
+        ('anthropic', 'claude-test', '2026-12-09T00:00:00Z', 'models.dev', 3, 15, 0.3, 3.75,
+         '2026-12-09T00:00:00Z')`,
+    ).run();
+    for (const [source, model] of [
+      ["agy", "Google/Gemini-4-Neon-High"],
+      ["agy", "anthropic/claude-test"],
+      ["opencode", "opencode-go/deepseek-v4-flash"],
+    ] as const) {
+      await seedUsageBucket({
+        source,
+        model,
+        effort: "",
+        bucketStart: "2026-12-10T11:00:00Z",
+        accountingBasis: source === "agy" ? "agy-transcript-v1" : "orihsus-audit-v1",
+        unitKind: source === "agy" ? "step" : "request",
+        inputTokens: 1_000_000,
+        inputCounted: 1,
+        cachedTokens: 500_000,
+        cachedCounted: 1,
+        outputTokens: 200_000,
+        outputCounted: 1,
+      });
+    }
+    const { rows } = await range("?tz=UTC&window=24h");
+    for (const [model, usd] of [
+      ["gemini-4-neon", 6.075],
+      ["anthropic/claude-test", 6.15],
+      ["opencode-go/deepseek-v4-flash", 0.1965],
+    ] as const) {
+      const row = rows.find((item) => item.model === model);
+      expect(row?.valuation?.usd).toBeCloseTo(usd, 10);
+      expect(row?.valuation).toMatchObject({ priced: 1, missing: [] });
+    }
+    expect(rows.find((row) => row.model === "gemini-4-neon")?.effort).toBe("high");
   });
 
   it("slices the exact UTC+8 month and keeps machine, model, effort and partial counters distinct", async () => {

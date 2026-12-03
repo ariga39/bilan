@@ -1,6 +1,9 @@
 import {
   DEFAULT_TIMEZONE,
   currentMonthInTimeZone,
+  isQuotaRange,
+  isQuotaSource,
+  isQuotaWeekCount,
   isUsageRangeWindow,
   isValidMonth,
   isValidTimeZone,
@@ -14,6 +17,13 @@ import {
   getUsageRange,
   isBalanceProvider,
 } from "./queries";
+import {
+  dashboardAccountLabels,
+  publicCodexQuotaHashes,
+  publicCodexUsageAccounts,
+} from "./dashboard-accounts";
+import { getQuotaHistory } from "./quota-history";
+import { getWeeklyQuotaValue } from "./quota-weekly-value";
 import { quotaRoutes } from "./quota";
 import type { Env } from "./types";
 
@@ -43,9 +53,21 @@ app.get("/api/v1/overview", async (context) => {
   if (usageQuery === null) {
     return context.json({ error: "invalid_usage_query" }, 400);
   }
-  const overview = await getOverview(context.env.DB, new Date(), usageQuery);
+  const now = new Date();
+  const db = context.env.DB;
+  const [overview, labels] = await Promise.all([
+    getOverview(db, now, usageQuery),
+    dashboardAccountLabels(db),
+  ]);
   context.header("cache-control", "no-store");
-  return context.json(overview);
+  return context.json({
+    ...overview,
+    usage: { ...overview.usage, rows: publicCodexUsageAccounts(overview.usage.rows, labels) },
+    quotas: {
+      ...overview.quotas,
+      subjects: publicCodexQuotaHashes(overview.quotas.subjects, now, labels),
+    },
+  });
 });
 
 app.get("/api/v1/usage/daily", async (context) => {
@@ -53,9 +75,13 @@ app.get("/api/v1/usage/daily", async (context) => {
   if (usageQuery === null) {
     return context.json({ error: "invalid_usage_query" }, 400);
   }
-  const daily = await getUsageDaily(context.env.DB, usageQuery);
+  const db = context.env.DB;
+  const [daily, labels] = await Promise.all([
+    getUsageDaily(db, usageQuery),
+    dashboardAccountLabels(db),
+  ]);
   context.header("cache-control", "no-store");
-  return context.json(daily);
+  return context.json({ ...daily, rows: publicCodexUsageAccounts(daily.rows, labels) });
 });
 
 app.get("/api/v1/usage/range", async (context) => {
@@ -67,9 +93,17 @@ app.get("/api/v1/usage/range", async (context) => {
   if (!isUsageRangeWindow(window)) {
     return context.json({ error: "invalid_usage_query" }, 400);
   }
-  const range = await getUsageRange(context.env.DB, { timezone, window });
+  const db = context.env.DB;
+  const [range, labels] = await Promise.all([
+    getUsageRange(db, { timezone, window }),
+    dashboardAccountLabels(db),
+  ]);
   context.header("cache-control", "no-store");
-  return context.json(range);
+  return context.json({
+    ...range,
+    rows: publicCodexUsageAccounts(range.rows, labels),
+    series: publicCodexUsageAccounts(range.series, labels),
+  });
 });
 
 app.get("/api/v1/balances/history", async (context) => {
@@ -91,6 +125,26 @@ app.get("/api/v1/balances/history", async (context) => {
   const history = await getBalanceHistory(context.env.DB, provider, days);
   context.header("cache-control", "no-store");
   return context.json(history);
+});
+
+app.get("/api/v1/quotas/history", async (context) => {
+  const range = context.req.query("range") ?? "30d";
+  const source = context.req.query("source");
+  if (!isQuotaRange(range) || (source !== undefined && !isQuotaSource(source))) {
+    return context.json({ error: "invalid_quota_query" }, 400);
+  }
+  context.header("cache-control", "no-store");
+  return context.json(await getQuotaHistory(context.env.DB, range, source));
+});
+
+app.get("/api/v1/quotas/weekly-value", async (context) => {
+  const input = context.req.query("weeks") ?? "12";
+  const weeks = Number(input);
+  if (!/^\d+$/u.test(input) || !isQuotaWeekCount(weeks)) {
+    return context.json({ error: "invalid_quota_query" }, 400);
+  }
+  context.header("cache-control", "no-store");
+  return context.json(await getWeeklyQuotaValue(context.env.DB, weeks));
 });
 
 app.route("/", quotaRoutes);

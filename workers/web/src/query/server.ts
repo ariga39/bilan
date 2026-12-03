@@ -1,14 +1,14 @@
 /* oxlint-disable typescript/no-unsafe-assignment, typescript/no-unsafe-call, typescript/no-unsafe-return, typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- TanStack Start server-function boundary with framework-generated types */
 import {
   anonymizeUsageAccounts,
-  buildDashboardAccountLabels,
   dashboardQuotaSubjects,
+  isQuotaRange,
+  isQuotaWeekCount,
   isUsageRangeWindow,
   isValidMonth,
   isValidTimeZone,
 } from "@bilan/shared";
-import type { BalanceProvider, OverviewResponse } from "@bilan/shared";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { BalanceProvider, OverviewResponse, QuotaRange } from "@bilan/shared";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
@@ -20,18 +20,10 @@ import {
   getUsageRange,
   isBalanceProvider,
 } from "~/worker/queries";
+import { dashboardAccountLabels } from "~/worker/dashboard-accounts";
+import { getQuotaHistory } from "~/worker/quota-history";
+import { getWeeklyQuotaValue } from "~/worker/quota-weekly-value";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "./dashboard";
-
-async function dashboardAccountLabels(db: D1Database) {
-  const { results } = await db
-    .prepare(
-      `SELECT source, account FROM quota_observations
-     UNION SELECT source, account FROM usage_buckets WHERE source = 'agy' AND unit_count > 0`,
-    )
-    .all<{ source: string; account: string }>();
-  results.sort((a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account));
-  return buildDashboardAccountLabels(results);
-}
 
 function validateUsageInput(input: UsageInput): UsageInput {
   if (!isValidTimeZone(input.timezone) || !isValidMonth(input.month)) {
@@ -115,7 +107,33 @@ const getHistoryData = createServerFn({ method: "GET" })
     return getBalanceHistory(env.DB, data.provider, data.days);
   });
 
+const getQuotaHistoryData = createServerFn({ method: "GET" })
+  .validator((range: QuotaRange) => {
+    if (!isQuotaRange(range)) {
+      throw new Error("invalid_quota_query");
+    }
+    return range;
+  })
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    return getQuotaHistory(env.DB, data);
+  });
+
+const getWeeklyQuotaData = createServerFn({ method: "GET" })
+  .validator((weeks: number) => {
+    if (!isQuotaWeekCount(weeks)) {
+      throw new Error("invalid_quota_query");
+    }
+    return weeks;
+  })
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    return getWeeklyQuotaValue(env.DB, data);
+  });
+
 export const dashboardServerSource: DashboardDataSource = {
+  quotaHistory: (range) => getQuotaHistoryData({ data: range }),
+  weeklyQuota: (weeks) => getWeeklyQuotaData({ data: weeks }),
   overview: (input) => getOverviewData({ data: input }),
   daily: (input) => getUsageDailyData({ data: input }),
   range: (input) => getUsageRangeData({ data: input }),

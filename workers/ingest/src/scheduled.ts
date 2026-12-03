@@ -3,6 +3,7 @@ import type { BalanceSnapshotInput } from "@bilan/shared";
 import { commitBalancePull, recordPullError } from "./db";
 import { PullError, pullAdapters } from "./pull/adapters";
 import type { PullAdapter } from "./pull/adapters";
+import { MODEL_RATES_CRON, syncModelRates } from "./pull/model-rates";
 import type { Env } from "./types";
 
 function errorMessage(adapter: PullAdapter, error: unknown): string {
@@ -40,6 +41,10 @@ export async function runScheduledPulls(
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   const sampledAt = new Date(controller.scheduledTime).toISOString();
+  if (controller.cron === MODEL_RATES_CRON) {
+    await syncModelRates(env, sampledAt, fetchImpl);
+    return;
+  }
   const enabled = pullAdapters.filter((adapter) => adapter.isEnabled(env));
 
   await Promise.allSettled(

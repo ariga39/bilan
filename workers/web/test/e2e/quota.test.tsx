@@ -1254,5 +1254,10 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       expect(page.body).toContain("Usage breakdown for AGY · " + account);
     }
     expect(page.body).toContain(">Steps<");
+    const quotasPage = await httpCall(baseUrl(web) + "/quotas?tz=UTC&range=30d");
+    expect(quotasPage.status).toBe(200);
+    expect(quotasPage.body).toContain("Google#2");
+    expect(quotasPage.body).not.toContain("account-a");
+    expect(quotasPage.body).not.toContain("00-quota-only");
   });
 });

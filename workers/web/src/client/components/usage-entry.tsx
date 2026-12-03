@@ -186,6 +186,11 @@ export function UsageEntry({
                       </>
                     ) : null}
                   </dl>
+                  {estimate.missing.length > 0 ? (
+                    <p className="mt-2 break-words text-[11px] text-amber-200/85">
+                      Unpriced: {estimate.missing.join(", ")}
+                    </p>
+                  ) : null}
                 </div>
               );
             })}

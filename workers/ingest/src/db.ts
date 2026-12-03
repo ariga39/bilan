@@ -3,6 +3,10 @@ import type { BalanceSnapshotInput } from "@bilan/shared";
 import type { Env } from "./types";
 import type { PullAdapter } from "./pull/adapters";
 
+type PullProducer = Pick<PullAdapter, "producerId" | "displayName" | "expectedIntervalSeconds"> & {
+  provider: PullAdapter["provider"] | "models.dev";
+};
+
 export function sanitizeError(message: string): string {
   return message
     .replaceAll(/[\r\n\t]+/gu, " ")
@@ -37,7 +41,8 @@ ON CONFLICT(producer_id) DO UPDATE SET
   last_attempt_at = excluded.last_attempt_at,
   last_status = 'ok',
   last_error = NULL,
-  updated_at = excluded.updated_at`;
+  updated_at = excluded.updated_at
+WHERE producers.last_attempt_at IS NULL OR producers.last_attempt_at <= excluded.last_attempt_at`;
 
 const UPSERT_PULL_ERROR = `INSERT INTO producers (
   producer_id, mode, display_name, scopes_json, expected_interval_seconds,
@@ -51,10 +56,28 @@ ON CONFLICT(producer_id) DO UPDATE SET
   last_attempt_at = excluded.last_attempt_at,
   last_status = 'error',
   last_error = excluded.last_error,
-  updated_at = excluded.updated_at`;
+  updated_at = excluded.updated_at
+WHERE producers.last_attempt_at IS NULL OR producers.last_attempt_at <= excluded.last_attempt_at`;
 
-function scopesJson(adapter: PullAdapter): string {
-  return JSON.stringify([{ source: adapter.provider, kind: "balance_snapshots" }]);
+function scopesJson(producer: PullProducer): string {
+  return JSON.stringify([
+    {
+      source: producer.provider,
+      kind: producer.provider === "models.dev" ? "model_rates" : "balance_snapshots",
+    },
+  ]);
+}
+
+export function pullSuccessStatement(env: Env, producer: PullProducer, sampledAt: string) {
+  return env.DB.prepare(UPSERT_PULL_SUCCESS).bind(
+    producer.producerId,
+    producer.displayName,
+    scopesJson(producer),
+    producer.expectedIntervalSeconds,
+    sampledAt,
+    sampledAt,
+    new Date().toISOString(),
+  );
 }
 
 export async function commitBalancePull(
@@ -81,24 +104,14 @@ export async function commitBalancePull(
     ),
   );
 
-  statements.push(
-    env.DB.prepare(UPSERT_PULL_SUCCESS).bind(
-      adapter.producerId,
-      adapter.displayName,
-      scopesJson(adapter),
-      adapter.expectedIntervalSeconds,
-      sampledAt,
-      sampledAt,
-      ingestedAt,
-    ),
-  );
+  statements.push(pullSuccessStatement(env, adapter, sampledAt));
 
   await env.DB.batch(statements);
 }
 
 export async function recordPullError(
   env: Env,
-  adapter: PullAdapter,
+  adapter: PullProducer,
   sampledAt: string,
   message: string,
 ): Promise<void> {

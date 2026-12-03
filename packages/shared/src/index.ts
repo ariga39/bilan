@@ -204,9 +204,15 @@ export interface UsageCounters {
   reasoning_counted: number;
 }
 
+export interface UsageValuation {
+  usd: number | null;
+  priced: number;
+  missing: Array<string>;
+}
+
 export interface UsageBreakdownRow extends UsageCounters {
   account?: string | null | undefined;
-  valuation?: { usd: number | null; priced: number } | undefined;
+  valuation?: UsageValuation | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;
@@ -239,6 +245,7 @@ export interface MonthlyUsage {
 
 export interface DailyUsageRow extends UsageCounters {
   account?: string | null | undefined;
+  valuation?: UsageValuation | undefined;
   source: string;
   accounting_basis: string;
   unit_kind: string;
@@ -287,6 +294,7 @@ export interface UsageRangePoint extends UsageCounters {
 }
 
 export interface UsageRangeTotals extends UsageCounters {
+  valuation?: UsageValuation | undefined;
   cache_hit_rate: number | null;
   is_partial: boolean;
   partial_columns: Array<UsageTokenColumn>;
@@ -363,3 +371,4 @@ export function cacheHitRate(
   }
   return counters.cached_tokens / totalInput;
 }
+export * from "./quota-history";

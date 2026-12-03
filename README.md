@@ -7,11 +7,11 @@ and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation ste
 - Write Worker (`bilan-ingest`): scoped, replay-safe `POST /api/v1/ingest` on
   its own HTTPS hostname, plus scheduled pull adapters, D1 writes, and
   per-provider failure isolation. Zero read or UI routes.
-- Read Worker (`bilan-web`): TanStack Start SSR Overview/Usage application
+- Read Worker (`bilan-web`): TanStack Start SSR Overview, Usage, and Quotas application
   (file routes, URL search, TanStack Query hydration) plus the read-only JSON
   API, served exclusively on a separate Access-protected HTTPS hostname. No
   write routes and no upstream/ingest credentials. `workers_dev` and preview URLs are disabled.
-- Shared D1 database: `producers`, `balance_snapshots`, `usage_buckets`, `quota_observations`, and `quota_windows`.
+- Shared D1 database: `producers`, `balance_snapshots`, `usage_buckets`, `quota_observations`, `quota_windows`, `model_rates`, and `model_rate_aliases`.
 - Dashboard: producer heartbeat health, balances, 7d/30d net balance change,
   OpenRouter reported usage delta, Codex machine, OpenCode Go identity, and AGY account and machine usage, and latest-valid OpenCode Go, AGY, and Codex quota windows with
   failed/empty/clock-anomaly callouts.
@@ -20,7 +20,7 @@ and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation ste
   `shippers/telemetre.py` for AGY and Codex quota history, and `shippers/agy.py` for AGY workstation steps and quota. All use the Python 3
   standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats; AGY workstation hooks push on demand.
 
-Usage estimates API value from a dated snapshot of standard text rates. Subscription billing and alerting remain out of scope. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
+Usage values each hourly bucket using versioned D1 rates synced daily from models.dev. The Quotas page shows remaining quota, detected resets, and implied weekly value by subscription. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
 
 ## Layout
 
