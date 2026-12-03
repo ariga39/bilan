@@ -8,6 +8,7 @@ import { buildAgyMixedRange, buildPopulatedRange, buildSparseRange } from "../fi
 const meta = {
   title: "UI/Usage/RollingBreakdown",
   parameters: { layout: "padded" },
+  excludeStories: ["RollingBreakdownStates"],
 } satisfies Meta;
 
 export default meta;
@@ -16,16 +17,16 @@ type Story = StoryObj<typeof meta>;
 const populated = buildPopulatedRange("UTC", "7d");
 const sparse = buildSparseRange("UTC", "7d");
 const mixed = buildAgyMixedRange("Asia/Shanghai", "24h");
-const excludedRow = populated.rows[0];
+const excludedRow = populated.rows.find((row) => row.source === "codex");
 if (!excludedRow) {
-  throw new Error("Missing populated usage fixture");
+  throw new Error("Missing Codex usage fixture");
 }
 const excludedRows = [
   {
     ...excludedRow,
     model: "codex-auto-review",
     valuation: {
-      usd: null,
+      usd: 0,
       priced: 0,
       excluded: excludedRow.unit_count,
       missing: [],
@@ -33,8 +34,8 @@ const excludedRows = [
   },
 ];
 
-export const PopulatedAndPartial: Story = {
-  render: () => (
+export function RollingBreakdownStates() {
+  return (
     <div className="max-w-6xl space-y-5">
       <div>
         <h3 className="mb-2 text-sm font-semibold text-starlight-parchment">Populated</h3>
@@ -58,7 +59,7 @@ export const PopulatedAndPartial: Story = {
       </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold text-starlight-parchment">
-          Excluded model · no measured API-equivalent price
+          Excluded Codex auto-review · $0 outside measured coverage
         </h3>
         <RollingBreakdown
           groups={groupBreakdownRows(excludedRows, usagePresentation)}
@@ -79,5 +80,9 @@ export const PopulatedAndPartial: Story = {
         />
       </div>
     </div>
-  ),
+  );
+}
+
+export const PopulatedAndPartial: Story = {
+  render: () => <RollingBreakdownStates />,
 };

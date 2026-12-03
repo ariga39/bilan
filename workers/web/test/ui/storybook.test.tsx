@@ -4,8 +4,11 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it } from "vitest";
 
 import { QuotaCardShellStates } from "@/stories/ui/card-shell.stories";
+import { QuotaTableRows } from "@/stories/ui/quota-table.stories";
 import { WeeklyValueCharts } from "@/stories/ui/quota-charts.stories";
 import { InteractiveSelectPills } from "@/stories/ui/select-pills.stories";
+import { ApproximateAttributionStates } from "@/stories/ui/usage-section.stories";
+import { RollingBreakdownStates } from "@/stories/ui/usage-tables.stories";
 import { InteractiveTimezone } from "@/stories/ui/timezone-select.stories";
 
 import {
@@ -98,6 +101,37 @@ describe("UI component stories", () => {
 
     expect(screen.getByText(/codex-main · Codex · sufficient/u)).toBeTruthy();
     expect(screen.getByText(/Claude and GPT models · partial pricing/u)).toBeTruthy();
+  });
+
+  it("uses the Kolkata 7d range for the approximate attribution banner", () => {
+    render(<ApproximateAttributionStates />);
+
+    expect(screen.getByText(/Approximate attribution · Asia\/Kolkata 7d/u)).toBeTruthy();
+    expect(screen.getByText(/Approximate bucket boundaries/u)).toBeTruthy();
+    expect(screen.getByText(/Asia\/Kolkata has a non-whole-hour/u)).toBeTruthy();
+  });
+
+  it("renders excluded Codex auto-review at $0 outside measured coverage", () => {
+    render(<RollingBreakdownStates />);
+
+    const heading = screen.getByText("Excluded Codex auto-review · $0 outside measured coverage");
+    const section = heading.parentElement;
+    if (!section) {
+      throw new Error("Missing excluded section");
+    }
+    expect(within(section).getAllByText(/\$0/u).length).toBeGreaterThan(0);
+    expect(within(section).queryByText(/subtotal/u)).toBeNull();
+    expect(within(section).queryByText(/Unpriced: codex-auto-review/u)).toBeNull();
+  });
+
+  it("renders Codex and both AGY pools in the cross-provider reset table", () => {
+    render(<QuotaTableRows />);
+
+    const region = screen.getByRole("region", { name: "Reset events table" });
+    const table = within(region).getByRole("table");
+    expect(within(table).getAllByText(/Codex/u).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/Gemini Models/u).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/Claude and GPT models/u).length).toBeGreaterThan(0);
   });
 
   it("keeps real partial and missing-rate rows in the UI story fixtures", () => {

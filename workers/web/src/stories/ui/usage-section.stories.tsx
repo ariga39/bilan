@@ -10,6 +10,7 @@ import { buildPopulatedRange } from "../fixtures";
 const meta = {
   title: "UI/Usage/UsageSection",
   parameters: { layout: "padded" },
+  excludeStories: ["ApproximateAttributionStates"],
 } satisfies Meta;
 
 export default meta;
@@ -37,18 +38,18 @@ export const InteractiveRolling: Story = {
   render: () => <InteractiveRollingStory />,
 };
 
-const approximate = buildPopulatedRange("Asia/Kolkata", "24h");
+const approximate = buildPopulatedRange("Asia/Kolkata", "7d");
 
-export const ApproximateAttribution: Story = {
-  render: () => (
+export function ApproximateAttributionStates() {
+  return (
     <div className="max-w-6xl space-y-5">
       <div>
         <h3 className="mb-2 text-sm font-semibold text-starlight-parchment">
-          Approximate attribution
+          Approximate attribution · Asia/Kolkata 7d
         </h3>
         <UsageSection
           range={approximate}
-          rangeWindow="24h"
+          rangeWindow="7d"
           timezone="Asia/Kolkata"
           onTimezoneChange={() => undefined}
           onWindowChange={() => undefined}
@@ -80,5 +81,9 @@ export const ApproximateAttribution: Story = {
         />
       </div>
     </div>
-  ),
+  );
+}
+
+export const ApproximateAttribution: Story = {
+  render: () => <ApproximateAttributionStates />,
 };

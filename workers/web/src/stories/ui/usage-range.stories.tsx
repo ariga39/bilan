@@ -40,9 +40,7 @@ export const SparseAndStepOnly: Story = {
   render: () => (
     <div className="max-w-6xl space-y-5">
       <div>
-        <h3 className="mb-2 text-sm font-semibold text-starlight-parchment">
-          Sparse coverage + unpriced model
-        </h3>
+        <h3 className="mb-2 text-sm font-semibold text-starlight-parchment">Sparse coverage</h3>
         <RollingUsageSection
           range={buildSparseRange("UTC", "24h")}
           mode="compact"
