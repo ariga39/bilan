@@ -7,7 +7,7 @@ import {
   isWeeklyQuotaSource,
   subscriptionPlugin,
 } from "@bilan/shared";
-import type { QuotaObservation, QuotaSubject } from "@bilan/shared";
+import type { QuotaObservation, QuotaSubject, WeeklyQuotaSource } from "@bilan/shared";
 import { quotaResponseSchema, usageRangeResponseSchema } from "@bilan/shared/schemas";
 import { bucketValue } from "@bilan/shared/valuation";
 import type { ValuationCounters } from "@bilan/shared/valuation";
@@ -153,6 +153,14 @@ describe("provider plugin registries", () => {
     expect(WEEKLY_VALUE_SOURCES).toEqual(["codex", "agy"]);
   });
 
+  it("types weekly quota sources as codex and agy only", () => {
+    const sources: ReadonlyArray<WeeklyQuotaSource> = ["codex", "agy"];
+    // @ts-expect-error OpenCode has no weekly-value route.
+    const opencode: WeeklyQuotaSource = "opencode";
+    expect(sources).toEqual(["codex", "agy"]);
+    expect(opencode).toBe("opencode");
+  });
+
   it("keeps balance providers backed by one unique producer identity each", () => {
     expect(new Set(BALANCE_PLUGINS.map((plugin) => plugin.id)).size).toBe(BALANCE_PLUGINS.length);
     expect(new Set(BALANCE_PLUGINS.map((plugin) => plugin.producerId)).size).toBe(
@@ -198,7 +206,7 @@ describe("cache_write valuation policies", () => {
         counters("codex", { cache_write_tokens: 100, cache_write_counted: 1 }),
         distinctCacheRate,
       ),
-    ).toBeCloseTo(0.0011);
+    ).toBeCloseTo(0.0011, 10);
   });
 
   it("prices null AGY cache_write but rejects partial non-null coverage", () => {
@@ -208,13 +216,13 @@ describe("cache_write valuation policies", () => {
       cache_write_tokens: null,
       cache_write_counted: 0,
     });
-    expect(bucketValue(agy, distinctCacheRate)).toBeCloseTo(0.00125);
+    expect(bucketValue(agy, distinctCacheRate)).toBeCloseTo(0.00125, 10);
     expect(
       bucketValue({ ...agy, cache_write_tokens: 100, cache_write_counted: 0 }, distinctCacheRate),
     ).toBeNull();
     expect(
       bucketValue({ ...agy, cache_write_tokens: 100, cache_write_counted: 1 }, distinctCacheRate),
-    ).toBeCloseTo(0.00145);
+    ).toBeCloseTo(0.00135, 10);
   });
 
   it("uses reported OpenCode cache_write, leaves null at zero, and enforces read + write bounds", () => {
@@ -223,9 +231,10 @@ describe("cache_write valuation policies", () => {
       cache_write_tokens: 100,
       cache_write_counted: 0,
     });
-    expect(bucketValue(opencode, distinctCacheRate)).toBeCloseTo(0.00105);
+    expect(bucketValue(opencode, distinctCacheRate)).toBeCloseTo(0.00105, 10);
     expect(bucketValue({ ...opencode, cache_write_tokens: null }, distinctCacheRate)).toBeCloseTo(
       0.00095,
+      10,
     );
     expect(
       bucketValue(
