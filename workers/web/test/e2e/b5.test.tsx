@@ -805,9 +805,7 @@ describe("B5 multi-host acceptance", () => {
     // Quota cards are verified through the normal shipped SSR overview path,
     // not a standalone render of a legacy component. Parse only visible markup
     // inside the matching card so hydration scripts cannot satisfy assertions.
-    const overviewPage = await httpCall(
-      `${webUrl}/?view=overview&tz=${encodeURIComponent(TIMEZONE)}&month=${MONTH}`,
-    );
+    const overviewPage = await httpCall(`${webUrl}/?tz=${encodeURIComponent(TIMEZONE)}`);
     expect(overviewPage.status, overviewPage.body).toBe(200);
     const main = visibleMain(overviewPage.body);
     expect(main.textContent).not.toContain("Something went wrong");

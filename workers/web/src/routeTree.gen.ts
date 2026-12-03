@@ -13,6 +13,11 @@ import { Route as DashboardRouteImport } from './routes/_dashboard'
 import { Route as DashboardIndexRouteImport } from './routes/_dashboard/index'
 import { Route as DashboardQuotasRouteImport } from './routes/_dashboard/quotas'
 import { Route as DashboardUsageRouteImport } from './routes/_dashboard/usage'
+import { Route as DashboardQuotasIndexRouteImport } from './routes/_dashboard/quotas.index'
+import { Route as DashboardQuotasSourceRouteImport } from './routes/_dashboard/quotas.$source'
+import { Route as DashboardQuotasResetsRouteImport } from './routes/_dashboard/quotas.resets'
+import { Route as DashboardUsageWindowRouteImport } from './routes/_dashboard/usage.$window'
+import { Route as DashboardQuotasSourceRangeRouteImport } from './routes/_dashboard/quotas.$source.$range'
 
 const DashboardRoute = DashboardRouteImport.update({
   id: '/_dashboard',
@@ -33,35 +38,95 @@ const DashboardUsageRoute = DashboardUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardQuotasIndexRoute = DashboardQuotasIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DashboardQuotasRoute,
+} as any)
+const DashboardQuotasSourceRoute = DashboardQuotasSourceRouteImport.update({
+  id: '/$source',
+  path: '/$source',
+  getParentRoute: () => DashboardQuotasRoute,
+} as any)
+const DashboardQuotasResetsRoute = DashboardQuotasResetsRouteImport.update({
+  id: '/resets',
+  path: '/resets',
+  getParentRoute: () => DashboardQuotasRoute,
+} as any)
+const DashboardUsageWindowRoute = DashboardUsageWindowRouteImport.update({
+  id: '/$window',
+  path: '/$window',
+  getParentRoute: () => DashboardUsageRoute,
+} as any)
+const DashboardQuotasSourceRangeRoute =
+  DashboardQuotasSourceRangeRouteImport.update({
+    id: '/$range',
+    path: '/$range',
+    getParentRoute: () => DashboardQuotasSourceRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof DashboardIndexRoute
-  '/quotas': typeof DashboardQuotasRoute
-  '/usage': typeof DashboardUsageRoute
+  '/quotas': typeof DashboardQuotasRouteWithChildren
+  '/usage': typeof DashboardUsageRouteWithChildren
+  '/quotas/$source': typeof DashboardQuotasSourceRouteWithChildren
+  '/quotas/resets': typeof DashboardQuotasResetsRoute
+  '/usage/$window': typeof DashboardUsageWindowRoute
+  '/quotas/': typeof DashboardQuotasIndexRoute
+  '/quotas/$source/$range': typeof DashboardQuotasSourceRangeRoute
 }
 export interface FileRoutesByTo {
-  '/quotas': typeof DashboardQuotasRoute
-  '/usage': typeof DashboardUsageRoute
+  '/usage': typeof DashboardUsageRouteWithChildren
   '/': typeof DashboardIndexRoute
+  '/quotas/$source': typeof DashboardQuotasSourceRouteWithChildren
+  '/quotas/resets': typeof DashboardQuotasResetsRoute
+  '/usage/$window': typeof DashboardUsageWindowRoute
+  '/quotas': typeof DashboardQuotasIndexRoute
+  '/quotas/$source/$range': typeof DashboardQuotasSourceRangeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_dashboard': typeof DashboardRouteWithChildren
-  '/_dashboard/quotas': typeof DashboardQuotasRoute
-  '/_dashboard/usage': typeof DashboardUsageRoute
+  '/_dashboard/quotas': typeof DashboardQuotasRouteWithChildren
+  '/_dashboard/usage': typeof DashboardUsageRouteWithChildren
   '/_dashboard/': typeof DashboardIndexRoute
+  '/_dashboard/quotas/$source': typeof DashboardQuotasSourceRouteWithChildren
+  '/_dashboard/quotas/resets': typeof DashboardQuotasResetsRoute
+  '/_dashboard/usage/$window': typeof DashboardUsageWindowRoute
+  '/_dashboard/quotas/': typeof DashboardQuotasIndexRoute
+  '/_dashboard/quotas/$source/$range': typeof DashboardQuotasSourceRangeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/quotas' | '/usage'
+  fullPaths:
+    | '/'
+    | '/quotas'
+    | '/usage'
+    | '/quotas/$source'
+    | '/quotas/resets'
+    | '/usage/$window'
+    | '/quotas/'
+    | '/quotas/$source/$range'
   fileRoutesByTo: FileRoutesByTo
-  to: '/quotas' | '/usage' | '/'
+  to:
+    | '/usage'
+    | '/'
+    | '/quotas/$source'
+    | '/quotas/resets'
+    | '/usage/$window'
+    | '/quotas'
+    | '/quotas/$source/$range'
   id:
     | '__root__'
     | '/_dashboard'
     | '/_dashboard/quotas'
     | '/_dashboard/usage'
     | '/_dashboard/'
+    | '/_dashboard/quotas/$source'
+    | '/_dashboard/quotas/resets'
+    | '/_dashboard/usage/$window'
+    | '/_dashboard/quotas/'
+    | '/_dashboard/quotas/$source/$range'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -98,18 +163,94 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardUsageRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/_dashboard/quotas/': {
+      id: '/_dashboard/quotas/'
+      path: '/'
+      fullPath: '/quotas/'
+      preLoaderRoute: typeof DashboardQuotasIndexRouteImport
+      parentRoute: typeof DashboardQuotasRoute
+    }
+    '/_dashboard/quotas/$source': {
+      id: '/_dashboard/quotas/$source'
+      path: '/$source'
+      fullPath: '/quotas/$source'
+      preLoaderRoute: typeof DashboardQuotasSourceRouteImport
+      parentRoute: typeof DashboardQuotasRoute
+    }
+    '/_dashboard/quotas/resets': {
+      id: '/_dashboard/quotas/resets'
+      path: '/resets'
+      fullPath: '/quotas/resets'
+      preLoaderRoute: typeof DashboardQuotasResetsRouteImport
+      parentRoute: typeof DashboardQuotasRoute
+    }
+    '/_dashboard/usage/$window': {
+      id: '/_dashboard/usage/$window'
+      path: '/$window'
+      fullPath: '/usage/$window'
+      preLoaderRoute: typeof DashboardUsageWindowRouteImport
+      parentRoute: typeof DashboardUsageRoute
+    }
+    '/_dashboard/quotas/$source/$range': {
+      id: '/_dashboard/quotas/$source/$range'
+      path: '/$range'
+      fullPath: '/quotas/$source/$range'
+      preLoaderRoute: typeof DashboardQuotasSourceRangeRouteImport
+      parentRoute: typeof DashboardQuotasSourceRoute
+    }
   }
 }
 
+interface DashboardQuotasSourceRouteChildren {
+  DashboardQuotasSourceRangeRoute: typeof DashboardQuotasSourceRangeRoute
+}
+
+const DashboardQuotasSourceRouteChildren: DashboardQuotasSourceRouteChildren = {
+  DashboardQuotasSourceRangeRoute: DashboardQuotasSourceRangeRoute,
+}
+
+const DashboardQuotasSourceRouteWithChildren =
+  DashboardQuotasSourceRoute._addFileChildren(
+    DashboardQuotasSourceRouteChildren,
+  )
+
+interface DashboardQuotasRouteChildren {
+  DashboardQuotasSourceRoute: typeof DashboardQuotasSourceRouteWithChildren
+  DashboardQuotasResetsRoute: typeof DashboardQuotasResetsRoute
+  DashboardQuotasIndexRoute: typeof DashboardQuotasIndexRoute
+}
+
+const DashboardQuotasRouteChildren: DashboardQuotasRouteChildren = {
+  DashboardQuotasSourceRoute: DashboardQuotasSourceRouteWithChildren,
+  DashboardQuotasResetsRoute: DashboardQuotasResetsRoute,
+  DashboardQuotasIndexRoute: DashboardQuotasIndexRoute,
+}
+
+const DashboardQuotasRouteWithChildren = DashboardQuotasRoute._addFileChildren(
+  DashboardQuotasRouteChildren,
+)
+
+interface DashboardUsageRouteChildren {
+  DashboardUsageWindowRoute: typeof DashboardUsageWindowRoute
+}
+
+const DashboardUsageRouteChildren: DashboardUsageRouteChildren = {
+  DashboardUsageWindowRoute: DashboardUsageWindowRoute,
+}
+
+const DashboardUsageRouteWithChildren = DashboardUsageRoute._addFileChildren(
+  DashboardUsageRouteChildren,
+)
+
 interface DashboardRouteChildren {
-  DashboardQuotasRoute: typeof DashboardQuotasRoute
-  DashboardUsageRoute: typeof DashboardUsageRoute
+  DashboardQuotasRoute: typeof DashboardQuotasRouteWithChildren
+  DashboardUsageRoute: typeof DashboardUsageRouteWithChildren
   DashboardIndexRoute: typeof DashboardIndexRoute
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
-  DashboardQuotasRoute: DashboardQuotasRoute,
-  DashboardUsageRoute: DashboardUsageRoute,
+  DashboardQuotasRoute: DashboardQuotasRouteWithChildren,
+  DashboardUsageRoute: DashboardUsageRouteWithChildren,
   DashboardIndexRoute: DashboardIndexRoute,
 }
 

@@ -80,14 +80,11 @@ are synthetic and deterministic. They use the fixed clock
 `2026-11-27T12:00:00Z`, synthetic accounts such as `primary`, `machine-a`, and
 `key-fp-1`, and no production identifiers. The set intentionally includes
 current samples, a delayed DeepSeek balance, a stale OpenCode Go key, a failed
-producer, and a future-clock anomaly. Usage rows only exist for November 2026:
-selecting another month returns empty usage rows (and empty freshness metadata)
-for both the overview and daily responses, while producers, balances, and live
-quota windows stay populated. The rolling range fixtures use the same fixed
+producer, and a future-clock anomaly. The rolling range fixtures use the same fixed
 clock to generate hour-bounded 24h points (with the current hour flagged) and
 daily 7d/30d points, so interval switching, weighted cache rates, and empty
 range states stay deterministic offline. The usage stories open the dedicated
-`/usage` route directly, and exercise the sparse/partial/unknown fixture, the
+`/usage/$window` route directly, and exercise the sparse/partial/unknown fixture, the
 empty rolling window, and the Asia/Kolkata approximation note. The nine OpenCode Go
 keys exercise the dashboard visibility rule: three recent keys are visible (one
 just under seven days, one restored by a recent failed attempt) and six older
@@ -111,9 +108,9 @@ future-anomalous timestamp.
    };
    ```
 
-4. Keep fixture responses keyed by the router search (`view`, `tz`, `month`) so
-   navigation, refresh and the controls keep working through the same route
-   loader and query keys.
+4. Match the data source inputs for each route. Usage takes the rolling window
+   from the path. Quota history takes the platform source, range and selected
+   window. Only the display timezone (`?tz=`) uses the page query string.
 
 The Storybook Vite config intentionally excludes the Cloudflare/Start plugins
 because the memory router and synthetic data source never call the Worker.

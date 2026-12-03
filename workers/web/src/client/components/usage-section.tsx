@@ -1,17 +1,15 @@
-import type { MonthlyUsage, UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
+import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
 import { BarChart3, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
-import { formatAge } from "@/lib/format";
-import { RANGE_WINDOW_OPTIONS, rangeBoundaryLabel, sourceLabel } from "@/lib/usage";
+import { RANGE_WINDOW_OPTIONS, rangeBoundaryLabel } from "@/lib/usage";
 import type { NumberMode } from "@/lib/usage-summary";
 import { groupBreakdownRows } from "@/lib/usage-summary";
 import { cn } from "@/lib/utils";
 
 import { TimezoneSelect } from "./timezone-select";
 import { RollingUsageSection } from "./usage-range";
-import { RollingBreakdown, sourceAccent } from "./usage-tables";
+import { RollingBreakdown } from "./usage-tables";
 
 export const PILL_GROUP_CLASS =
   "inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs";
@@ -24,42 +22,7 @@ export const PILL_BUTTON_ACTIVE =
 
 export const PILL_BUTTON_IDLE = "text-muted-foreground hover:text-foreground";
 
-function SourceFreshness({ usage }: { usage: MonthlyUsage }) {
-  if (usage.source_freshness.length === 0) {
-    return null;
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {usage.source_freshness.map((source) => {
-        const accent = sourceAccent(source.source);
-        return (
-          <span
-            key={source.source}
-            aria-label={`${sourceLabel(source.source)} freshness`}
-            className="inline-flex items-center gap-1.5 rounded-full border border-starlight-gold/18 bg-starlight-abyss/80 px-2.5 py-0.5 text-[11px] text-starlight-violet-muted"
-          >
-            <span aria-hidden="true" className={cn("size-1.5 rounded-full", accent.dot)} />
-            <span className="font-medium text-foreground/90">{sourceLabel(source.source)}</span>
-            <span className="text-muted-foreground">
-              {source.latest_bucket_start ? formatAge(source.data_age_seconds) : "no data"}
-            </span>
-            {source.is_stale ? (
-              <Badge
-                variant="outline"
-                className="rounded-full border-amber-400/40 bg-amber-500/15 px-1.5 py-0 text-[10px] text-amber-200"
-              >
-                Delayed
-              </Badge>
-            ) : null}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 export function UsageSection({
-  usage,
   range = null,
   rangeWindow,
   timezone,
@@ -69,7 +32,6 @@ export function UsageSection({
   onTimezoneChange,
   onWindowChange,
 }: {
-  usage: MonthlyUsage | null;
   range?: UsageRangeResponse | null;
   rangeWindow?: UsageRangeWindow;
   timezone: string;
@@ -162,8 +124,6 @@ export function UsageSection({
             <TimezoneSelect id="usage-timezone" timezone={timezone} onChange={onTimezoneChange} />
           </div>
         </div>
-
-        {usage && usage.source_freshness.length > 0 ? <SourceFreshness usage={usage} /> : null}
       </div>
 
       {attributionApproximate ? (

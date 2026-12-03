@@ -1,19 +1,21 @@
+import { DEFAULT_QUOTA_RESET_LIMIT, isWeeklyQuotaSource } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
   BalanceProvider,
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaHistoryInput,
+  QuotaRange,
   QuotaResetsInput,
   QuotaResetsResponse,
+  QuotaSource,
   WeeklyQuotaInput,
   WeeklyQuotaResponse,
   UsageRangeResponse,
   UsageRangeWindow,
 } from "@bilan/shared";
 import { queryOptions } from "@tanstack/react-query";
-
-import type { DashboardSearch } from "../search";
+import type { QueryClient } from "@tanstack/react-query";
 
 export interface UsageInput {
   timezone: string;
@@ -28,30 +30,25 @@ export interface UsageRangeInput {
 export interface DashboardDataSource {
   overview(input: UsageInput): Promise<OverviewResponse>;
   range(input: UsageRangeInput): Promise<UsageRangeResponse>;
-  quotaResets(input: QuotaResetsInput): Promise<QuotaResetsResponse>;
   quotaHistory(input: QuotaHistoryInput): Promise<QuotaHistoryResponse>;
   weeklyQuota(input: WeeklyQuotaInput): Promise<WeeklyQuotaResponse>;
+  quotaResets(input: QuotaResetsInput): Promise<QuotaResetsResponse>;
   history(provider: BalanceProvider, days: number): Promise<BalanceHistoryResponse>;
 }
 
-export const overviewQueryOptions = (dataSource: DashboardDataSource, search: DashboardSearch) =>
+export const overviewQueryOptions = (dataSource: DashboardDataSource, input: UsageInput) =>
   queryOptions({
-    queryKey: ["overview", search.tz, search.month],
-    queryFn: () => dataSource.overview({ timezone: search.tz, month: search.month }),
+    queryKey: ["overview", input.timezone, input.month],
+    queryFn: () => dataSource.overview(input),
     staleTime: 60_000,
   });
 
-export const usageRangeQueryOptions = (
-  dataSource: DashboardDataSource,
-  search: DashboardSearch,
-) => {
-  const window = search.range ?? "24h";
-  return queryOptions({
-    queryKey: ["usage-range", search.tz, window],
-    queryFn: () => dataSource.range({ timezone: search.tz, window }),
+export const usageRangeQueryOptions = (dataSource: DashboardDataSource, input: UsageRangeInput) =>
+  queryOptions({
+    queryKey: ["usage-range", input.timezone, input.window],
+    queryFn: () => dataSource.range(input),
     staleTime: 60_000,
   });
-};
 
 export const historyQueryOptions = (
   dataSource: DashboardDataSource,
@@ -64,6 +61,10 @@ export const historyQueryOptions = (
     staleTime: 60_000,
   });
 
+const QUOTA_STALE_TIME = 5 * 60_000;
+export const DEFAULT_QUOTA_RANGE: QuotaRange = "30d";
+export const QUOTA_RESET_SCOPE = { range: "7d", limit: DEFAULT_QUOTA_RESET_LIMIT } as const;
+
 export const quotaHistoryQueryOptions = (
   dataSource: DashboardDataSource,
   input: QuotaHistoryInput,
@@ -71,17 +72,15 @@ export const quotaHistoryQueryOptions = (
   queryOptions({
     queryKey: ["quota-history", input.source, input.range, input.window],
     queryFn: () => dataSource.quotaHistory(input),
-    staleTime: 60_000,
+    staleTime: QUOTA_STALE_TIME,
   });
 
 export const weeklyQuotaQueryOptions = (dataSource: DashboardDataSource, input: WeeklyQuotaInput) =>
   queryOptions({
     queryKey: ["quota-weekly-value", input.source, input.weeks],
     queryFn: () => dataSource.weeklyQuota(input),
-    staleTime: 60_000,
+    staleTime: QUOTA_STALE_TIME,
   });
-
-const QUOTA_STALE_TIME = 5 * 60_000;
 
 export const quotaResetsQueryOptions = (dataSource: DashboardDataSource, input: QuotaResetsInput) =>
   queryOptions({
@@ -89,3 +88,23 @@ export const quotaResetsQueryOptions = (dataSource: DashboardDataSource, input: 
     queryFn: () => dataSource.quotaResets(input),
     staleTime: QUOTA_STALE_TIME,
   });
+
+export async function loadQuotaPlatform(
+  { queryClient, dataSource }: { queryClient: QueryClient; dataSource: DashboardDataSource },
+  source: QuotaSource,
+  range: QuotaRange,
+) {
+  // Await the scoped first paint during SSR. In the browser the mounted view's
+  // query retains its previous range while the next range loads.
+  if (typeof document !== "undefined") {
+    return;
+  }
+  await Promise.all([
+    queryClient.ensureQueryData(
+      quotaHistoryQueryOptions(dataSource, { source, range, window: "7d" }),
+    ),
+    isWeeklyQuotaSource(source)
+      ? queryClient.ensureQueryData(weeklyQuotaQueryOptions(dataSource, { source, weeks: 12 }))
+      : undefined,
+  ]);
+}

@@ -17,6 +17,7 @@ const ORIHSUS_TOKEN = "test-orihsus-token";
 const ORIHSUS_BOUNDARY_TOKEN = "test-orihsus-boundary-token";
 const DEBITMETRE_TOKEN = "test-debitmetre-token";
 const TELEMETRE_TOKEN = "test-telemetre-token";
+const QUOTA_ROUTES_TOKEN = "test-quota-routes-token";
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -37,6 +38,12 @@ const PRODUCERS_JSON = JSON.stringify({
       },
     ]),
   ),
+  "quota-routes-fixture": {
+    token_sha256: sha256Hex(QUOTA_ROUTES_TOKEN),
+    display_name: "Quota route fixture",
+    expected_interval_seconds: 300,
+    scopes: ["agy", "codex", "opencode"].map((source) => ({ source, kind: "quota_observations" })),
+  },
   "debitmetre-main": {
     token_sha256: "c6c726663d39185c46966f2075416a8b8348523b809c7e09f1ea984631e98a9b",
     display_name: "debitmetre (Codex usage)",
@@ -572,7 +579,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     }
     const overview = parsedOverview.data;
 
-    const pageResponse = await httpCall(`${webUrl}/?view=overview&tz=UTC&month=${usageMonth}`);
+    const pageResponse = await httpCall(`${webUrl}/?tz=UTC`);
     expect(pageResponse.status, pageResponse.body).toBe(200);
     expect(pageResponse.body).toContain("ChatGPT Subs");
     expect(pageResponse.body).toContain("Google AI Subs");
@@ -587,7 +594,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     expect(pageResponse.body).toContain("43.5%");
     expect(pageResponse.body).toContain("monthly");
 
-    const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&range=7d`);
+    const usagePageResponse = await httpCall(`${webUrl}/usage/7d?tz=UTC`);
     expect(usagePageResponse.status, usagePageResponse.body).toBe(200);
     expect(usagePageResponse.body).toContain("Token usage");
     expect(usagePageResponse.body).toContain("Rolling usage");
@@ -600,10 +607,9 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     const legacyUsagePage = await httpCall(`${webUrl}/?view=usage&tz=UTC&month=${usageMonth}`);
     expect([302, 307]).toContain(legacyUsagePage.status);
     const legacyLocation = new URL(legacyUsagePage.location ?? "", webUrl);
-    expect(legacyLocation.pathname).toBe("/usage");
+    expect(legacyLocation.pathname).toBe("/usage/24h");
     expect(legacyLocation.searchParams.get("tz")).toBe("UTC");
-    expect(legacyLocation.searchParams.has("month")).toBe(false);
-    expect(legacyLocation.searchParams.get("range")).toBe("24h");
+    expect(legacyLocation.search).toBe("?tz=UTC");
 
     expect(overview.usage.rows).toEqual(
       expect.arrayContaining([
@@ -766,7 +772,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     expect(openCode.map((subject) => subject.account)).not.toContain(pastLabel);
     expect(api.body).not.toContain("key-e2e-");
 
-    const page = await httpCall(`${baseUrl(web)}/?view=overview&tz=UTC&month=${month}`);
+    const page = await httpCall(`${baseUrl(web)}/?tz=UTC`);
     expect(page.status, page.body).toBe(200);
     expect(page.body).toMatch(new RegExp(`${visibleLabel}(?!\\d)`, "u"));
     expect(page.body).toMatch(new RegExp(`${reappearedLabel}(?!\\d)`, "u"));
@@ -1092,7 +1098,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     // Telemetre alone supplies quota observations and cannot create token rows.
     expect(overview.usage.rows.some((row) => row.source === "agy")).toBe(false);
 
-    const pageResponse = await httpCall(`${webUrl}/?view=overview&tz=UTC&month=${overviewMonth}`);
+    const pageResponse = await httpCall(`${webUrl}/?tz=UTC`);
     expect(pageResponse.status, pageResponse.body).toBe(200);
     expect(pageResponse.body).toContain("Google#");
     expect(pageResponse.body).not.toContain("agy-main");
@@ -1234,7 +1240,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
         10,
       );
     }
-    const page = await httpCall(baseUrl(web) + "/usage?range=7d&tz=UTC");
+    const page = await httpCall(baseUrl(web) + "/usage/7d?tz=UTC");
     expect(page.status).toBe(200);
     expect(page.body).not.toContain("account-a");
     expect(page.body).not.toContain("account-b");
@@ -1243,43 +1249,142 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       expect(page.body).toContain("Usage breakdown for AGY · " + account);
     }
     expect(page.body).toContain(">Steps<");
-    const resetFixture = await httpCall(endpoint, {
-      method: "POST",
-      headers: { authorization: "Bearer " + TELEMETRE_TOKEN, "content-type": "application/json" },
-      body: JSON.stringify({
-        schema_version: 1,
-        batch_seq: 1000,
-        quota_observations: (["agy", "codex"] as const).flatMap((source) =>
-          [30, 20].map((minutes) => ({
-            source,
-            sample_id: `reset-ssr-${source}-${minutes}`,
-            account: source === "agy" ? "account-a" : "acct-reset-codex",
-            sampled_at: utcSecond(new Date(Date.now() - minutes * 60_000)),
-            status: "ok",
-            windows: [
-              {
-                slot: "five-hour",
-                bucket_id: source === "agy" ? "short-reset-fixture" : "codex-reset-fixture",
-                window_duration_mins: 300,
-                used_percent: minutes === 30 ? 48 : 1,
-              },
-            ],
-          })),
-        ),
-      }),
-    });
-    expect(resetFixture.status, resetFixture.body).toBe(200);
-    const quotasPage = await httpCall(baseUrl(web) + "/quotas?tz=UTC&range=30d");
+    const quotasPage = await httpCall(baseUrl(web) + "/quotas/google?tz=UTC");
     expect(quotasPage.status).toBe(200);
     expect(quotasPage.body).toContain("Google#2");
-    expect(quotasPage.body).toContain("<title>Google quotas · bilan</title>");
-    const resetTable = new JSDOM(quotasPage.body).window.document.querySelector(
-      '[aria-label="Reset events table"]',
-    );
-    expect(resetTable?.textContent).toContain("Google#2 · short-reset-fixture · 5h");
-    expect(resetTable?.textContent).toContain("Mid-cycle reset");
-    expect(quotasPage.body).not.toContain("codex-reset-fixture");
     expect(quotasPage.body).not.toContain("account-a");
     expect(quotasPage.body).not.toContain("00-quota-only");
   });
+});
+
+it("serves path-scoped quota markup and redirects old bookmarks in one SSR response", async () => {
+  if (!ingest || !web) {
+    throw new Error("workers unavailable");
+  }
+  const webUrl = baseUrl(web);
+  const now = Date.now();
+  const stamp = (hours: number) => utcSecond(new Date(now - hours * 3_600_000));
+  const observations = (["agy", "codex", "opencode"] as const).flatMap((source) =>
+    [2, 1].map((hours) => ({
+      source,
+      sample_id: `fixture-route-${source}-${hours}`,
+      account: `acct-route-${source}`,
+      sampled_at: stamp(hours),
+      observer_machine: "machine-a",
+      status: "ok",
+      windows: [
+        {
+          bucket_id: source === "agy" ? "Gemini Models" : `fixture-${source}-weekly`,
+          slot: "weekly",
+          window_duration_mins: 10_080,
+          used_percent: hours === 2 ? 34 : 1,
+          remaining_percent: hours === 2 ? 66 : 99,
+        },
+        {
+          bucket_id: `fixture-${source}-short-reset`,
+          slot: "five-hour",
+          window_duration_mins: 300,
+          used_percent: hours === 2 ? 48 : 12,
+        },
+      ],
+    })),
+  );
+  const push = await httpCall(baseUrl(ingest) + "/api/v1/ingest", {
+    method: "POST",
+    headers: { authorization: "Bearer " + QUOTA_ROUTES_TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({
+      schema_version: 1,
+      batch_seq: 1,
+      usage_buckets: [],
+      balance_snapshots: [],
+      quota_observations: [
+        ...observations,
+        {
+          source: "opencode",
+          sample_id: "fixture-inactive",
+          account: "key-fp-inactive",
+          sampled_at: stamp(8 * 24),
+          observer_machine: "machine-a",
+          status: "ok",
+          windows: [
+            {
+              bucket_id: "fixture-archived-window",
+              slot: "weekly",
+              window_duration_mins: 10_080,
+              used_percent: 35,
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  expect(push.status, push.body).toBe(200);
+
+  for (const [legacyPath, canonicalPath] of [
+    ["/usage", "/usage/24h"],
+    ["/usage?range=7d&tz=UTC", "/usage/7d?tz=UTC"],
+    ["/?view=usage&range=30d&month=2026-11&tz=UTC", "/usage/30d?tz=UTC"],
+    ["/quotas?tz=UTC", "/quotas/google?tz=UTC"],
+    ["/?month=2026-11&tz=UTC", "/?tz=UTC"],
+  ] as const) {
+    const response = await httpCall(webUrl + legacyPath);
+    expect(response.status).toBe(307);
+    expect(new URL(response.location ?? "", webUrl).href).toBe(webUrl + canonicalPath);
+  }
+
+  for (const [path, expected, platform, quotaQueries] of [
+    ["/quotas/google/7d", "Gemini Models", "Google", ["quota-history", "quota-weekly-value"]],
+    ["/quotas/chatgpt", "fixture-codex-weekly", "ChatGPT", ["quota-history", "quota-weekly-value"]],
+    ["/quotas/opencode", "fixture-opencode-weekly", "OpenCode Go", ["quota-history"]],
+    ["/quotas/resets", "Mid-cycle reset", "Resets", ["quota-resets"]],
+  ] as const) {
+    const response = await httpCall(webUrl + path + "?tz=UTC");
+    expect(response.status, response.body).toBe(200);
+    const document = new JSDOM(response.body).window.document;
+    const main = document.querySelector("main");
+    expect(main?.textContent).toContain(expected);
+    expect(main?.textContent).not.toContain("Loading quotas");
+    expect(
+      document.querySelector('nav[aria-label="Quota views"] a[aria-current="page"]')?.textContent,
+    ).toBe(platform);
+    expect(response.body).not.toMatch(/acct-route-|key-fp-inactive|fixture-archived-window/u);
+    for (const name of ["quota-history", "quota-weekly-value", "quota-resets"] as const) {
+      const hydrated = response.body.includes(JSON.stringify(name));
+      expect(hydrated, path + " " + name).toBe(
+        (quotaQueries as ReadonlyArray<string>).includes(name),
+      );
+    }
+    if (platform !== "Resets") {
+      expect(response.body).not.toMatch(/fixture-(?:agy|codex|opencode)-short-reset/u);
+      for (const label of ["Google", "ChatGPT", "OpenCode Go"]) {
+        if (label !== platform) {
+          const accountPrefix = label === "OpenCode Go" ? "Go#" : label + "#";
+          expect(response.body).not.toContain(accountPrefix);
+        }
+      }
+    } else {
+      const rows = Array.from(
+        document.querySelectorAll<HTMLTableRowElement>(
+          '[aria-label="Reset events table"] tbody tr',
+        ),
+      );
+      for (const [source, prefix] of [
+        ["agy", "Google"],
+        ["codex", "ChatGPT"],
+        ["opencode", "Go"],
+      ] as const) {
+        const pool = `fixture-${source}-short-reset · 5h`;
+        const row = rows.find((row) => row.cells[1]?.textContent?.includes(pool));
+        expect(row?.cells[1]?.textContent).toMatch(new RegExp(`^${prefix}#\\d+ · ${pool}$`, "u"));
+        expect(row?.cells[2]?.textContent).toBe("Mid-cycle refill");
+      }
+    }
+  }
+  const usage = await httpCall(webUrl + "/usage/7d?tz=UTC");
+  expect(usage.status).toBe(200);
+  expect(usage.body).toContain("Rolling breakdown");
+  expect(usage.body).not.toContain('"overview"');
+  for (const path of ["/usage/90d", "/quotas/agy", "/quotas/google/24h"]) {
+    expect((await httpCall(webUrl + path)).status).toBe(404);
+  }
 });

@@ -1,46 +1,30 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
-import { usageHref, validateDashboardSearch, validateOverviewSearch } from "../../src/search";
-import { FIXED_NOW } from "@/stories/fixtures";
+import {
+  displayTimezone,
+  legacyUsageWindow,
+  usageHref,
+  validateTimezoneSearch,
+} from "../../src/search";
 
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(FIXED_NOW));
+it("keeps timezone as the sole dashboard search parameter", () => {
+  const search = validateTimezoneSearch({
+    tz: "Asia/Kolkata",
+    month: "2026-10",
+    range: "7d",
+    view: "usage",
+  });
+  expect(search).toEqual({ tz: "Asia/Kolkata" });
+  expect(usageHref(search, "7d")).toBe("/usage/7d?tz=Asia%2FKolkata");
 });
 
-afterEach(() => {
-  vi.useRealTimers();
+it("uses the default timezone for a missing or invalid query value", () => {
+  expect(validateTimezoneSearch({ tz: "Not/AZone" })).toEqual({});
+  expect(displayTimezone({})).toBe("Asia/Shanghai");
 });
 
-describe("dashboard search contract", () => {
-  it("keeps linkable timezone and month values on each route", () => {
-    expect(validateDashboardSearch({ tz: "Asia/Kolkata", month: "2026-10" })).toEqual({
-      tz: "Asia/Kolkata",
-      month: "2026-10",
-    });
-    expect(usageHref(validateDashboardSearch({ tz: "Asia/Kolkata", month: "2026-10" }))).toBe(
-      "/usage?tz=Asia%2FKolkata&range=24h",
-    );
-  });
-
-  it("normalizes invalid and missing values to the defaults", () => {
-    expect(validateDashboardSearch({ tz: "Not/AZone", month: "2026-13" })).toEqual({
-      tz: "Asia/Shanghai",
-      month: "2026-11",
-    });
-  });
-
-  it("retains only the legacy usage marker on the overview route", () => {
-    expect(validateOverviewSearch({ view: "usage", tz: "Asia/Kolkata", month: "2026-10" })).toEqual(
-      { view: "usage", tz: "Asia/Kolkata", month: "2026-10" },
-    );
-    expect(validateOverviewSearch({ view: "other", tz: "UTC", month: "2026-10" })).toEqual({
-      tz: "UTC",
-      month: "2026-10",
-    });
-    expect(validateDashboardSearch({ view: "usage", tz: "UTC", month: "2026-10" })).toEqual({
-      tz: "UTC",
-      month: "2026-10",
-    });
-  });
+it("only accepts a known usage interval from legacy URLs", () => {
+  expect(legacyUsageWindow(new URLSearchParams("range=7d"))).toBe("7d");
+  expect(legacyUsageWindow(new URLSearchParams("range=90d"))).toBe("24h");
+  expect(usageHref({})).toBe("/usage/24h");
 });

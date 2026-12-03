@@ -8,7 +8,7 @@ import { HealthSummary } from "@/components/health-summary";
 import { QuotaOverview } from "@/components/quota-overview";
 import { UsageEntry } from "@/components/usage-entry";
 import { Card, CardContent } from "@/components/ui/card";
-import type { DashboardSearch } from "../search";
+import type { TimezoneSearch } from "../search";
 
 function HistorySection({
   providers,
@@ -70,7 +70,7 @@ export function OverviewDashboard({
   refreshError = null,
   onOpenUsage,
 }: {
-  search: DashboardSearch;
+  search: TimezoneSearch;
   overview: OverviewResponse;
   histories: Partial<Record<BalanceProvider, BalanceHistoryResponse>>;
   historyLoading?: boolean;

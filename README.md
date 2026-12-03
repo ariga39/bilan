@@ -70,8 +70,8 @@ pnpm build-storybook  # static build under workers/web/storybook-static/
 ```
 
 The preview uses the existing TanStack Router/Query boundary with a synthetic
-data source: route search, loaders, refresh invalidation and month/timezone
-controls keep working without Cloudflare or D1. Fixtures are deterministic and
+data source. Platform and range navigation, timezone selection and Refresh
+work without Cloudflare or D1. Fixtures are deterministic and
 use a fixed clock. Desktop (1440 x 900) and mobile
 (390 x 844) viewport presets are available in the toolbar, and the populated,
 loading, empty, and failure states are separate stories. Fixture locations and

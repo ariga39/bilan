@@ -1,73 +1,47 @@
 import {
   DEFAULT_TIMEZONE,
   currentMonthInTimeZone,
-  isQuotaRange,
   isUsageRangeWindow,
-  isValidMonth,
   isValidTimeZone,
 } from "@bilan/shared";
-import type { QuotaRange, UsageRangeWindow } from "@bilan/shared";
-import { z } from "zod";
+import type { QuotaSource, UsageRangeWindow } from "@bilan/shared";
 
 export type DashboardView = "overview" | "usage" | "quotas";
 
-export interface DashboardSearch {
-  tz: string;
-  month: string;
-  range?: UsageRangeWindow | undefined;
+export interface TimezoneSearch {
+  tz?: string;
 }
 
-/** The overview route keeps `view` only to resolve legacy `/?view=usage` links. */
-export interface OverviewSearch extends DashboardSearch {
-  view?: "usage";
+export function validateTimezoneSearch(search: unknown): TimezoneSearch {
+  const tz =
+    typeof search === "object" && search !== null && "tz" in search ? search.tz : undefined;
+  return typeof tz === "string" && isValidTimeZone(tz) ? { tz } : {};
 }
 
-const rawSearchSchema = z.object({
-  view: z.string().optional(),
-  tz: z.string().optional(),
-  month: z.string().optional(),
-  range: z.string().optional(),
-});
-
-type RawSearch = z.infer<typeof rawSearchSchema>;
-
-function normalizeSearch(raw: RawSearch): DashboardSearch {
-  const tz = raw.tz !== undefined && isValidTimeZone(raw.tz) ? raw.tz : DEFAULT_TIMEZONE;
-  const month =
-    raw.month !== undefined && isValidMonth(raw.month)
-      ? raw.month
-      : currentMonthInTimeZone(new Date(), tz);
-  const range = isUsageRangeWindow(raw.range) ? raw.range : undefined;
-  return range === undefined ? { tz, month } : { tz, month, range };
+export function displayTimezone(search: TimezoneSearch): string {
+  return search.tz ?? DEFAULT_TIMEZONE;
 }
 
-export function validateDashboardSearch(search: unknown): DashboardSearch {
-  return normalizeSearch(rawSearchSchema.parse(search));
+export function overviewInput(search: TimezoneSearch) {
+  const timezone = displayTimezone(search);
+  return { timezone, month: currentMonthInTimeZone(new Date(), timezone) };
 }
 
-export function validateOverviewSearch(search: unknown): OverviewSearch {
-  const raw = rawSearchSchema.parse(search);
-  const normalized = normalizeSearch(raw);
-  return raw.view === "usage" ? { ...normalized, view: "usage" } : normalized;
+export function legacyUsageWindow(search: URLSearchParams): UsageRangeWindow {
+  const range = search.get("range");
+  return isUsageRangeWindow(range) ? range : "24h";
 }
 
-export function usageSearch(search: Pick<DashboardSearch, "tz" | "range">) {
-  return { tz: search.tz, range: search.range ?? "24h" };
+export const QUOTA_PLATFORMS = [
+  { slug: "google", source: "agy", label: "Google" },
+  { slug: "chatgpt", source: "codex", label: "ChatGPT" },
+  { slug: "opencode", source: "opencode", label: "OpenCode Go" },
+] as const satisfies ReadonlyArray<{ slug: string; source: QuotaSource; label: string }>;
+
+export function quotaPlatform(slug: string | undefined) {
+  return QUOTA_PLATFORMS.find((platform) => platform.slug === slug);
 }
 
-export function usageHref(search: Pick<DashboardSearch, "tz" | "range">): string {
-  return `/usage?${new URLSearchParams(usageSearch(search))}`;
-}
-
-export interface QuotasSearch {
-  tz: string;
-  range: QuotaRange;
-}
-
-export function validateQuotasSearch(search: unknown): QuotasSearch {
-  const { tz, range } = rawSearchSchema.parse(search);
-  return {
-    tz: tz !== undefined && isValidTimeZone(tz) ? tz : DEFAULT_TIMEZONE,
-    range: isQuotaRange(range) ? range : "30d",
-  };
+export function usageHref(search: TimezoneSearch, window: UsageRangeWindow = "24h"): string {
+  return `/usage/${window}${search.tz ? "?tz=" + encodeURIComponent(search.tz) : ""}`;
 }

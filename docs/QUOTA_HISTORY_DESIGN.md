@@ -152,14 +152,14 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 
 ## 6. `/quotas` Page Layout
 
-**Interim PR1.** `/quotas` is titled **Google quotas** and uses `source=agy` for charts, valuation, and reset history. The reset log independently requests the newest 50 Google events for the selected range. It includes weekly rollovers and mid-cycle events across windows, even when 5h chart data has not loaded. **Mid-cycle only** filters before the limit.
+The platform views live under `/quotas/google`, `/quotas/chatgpt`, and `/quotas/opencode`. The default range is 30 days and the range selector changes the path. `/quotas/resets` serves the separate seven-day reset log. The timezone is shared through `?tz=`.
 
-**Planned routing.** `/quotas` opens `/quotas/google`. Google, ChatGPT, and OpenCode Go each have their own quota history view. `/quotas/resets` provides the cross-platform reset log, defaulting to the newest 50 events in seven days.
-
-The planned quota views share the Starlight Grimoire theme and `/usage` controls.
+Quota history, weekly value and the reset log load on demand. Their five-minute
+cache avoids repeatedly querying historical data as you move between views.
+An open quota page does not poll. Use the header Refresh button to update it.
 
 1. **Unified top toolbar**:
-   - Left: `Quotas` title + source/account filter pills (`All`, `ChatGPT#1`, `Google#1`, `Go#1`, …).
+   - The quota sub-navigation selects the platform or the reset log. Within a platform, account filters select `All` or an anonymous account.
    - Right: `7d / 30d / 90d` range selector + timezone selector.
 2. **Section 1 — Implied weekly value**:
    - One card per eligible subscription pool (e.g. `ChatGPT#1`, `Google#1 · Gemini Models`, `Google#1 · Claude and GPT models`):
@@ -167,10 +167,10 @@ The planned quota views share the Starlight Grimoire theme and `/usage` controls
      - Main chart: weekly cycle bar + trend line over the last 8–12 cycles (current `in_progress` cycle styled with translucent/dashed bar; insufficient cycles left empty).
      - Collapsible `Weekly cycles (N)` table: cycle dates, `Δ used%`, `Mid-cycle reset` badge (when `mid_cycle_resets > 0`), observed API value, implied weekly value, top models, and status/coverage tag.
 3. **Section 2 — Quota remaining history**:
-   - One card per account showing weekly (`7d`) remaining percentage by default, with an in-card `7d / 5h` toggle.
+   - One card per account, with a window selector for the platform. Weekly history is the default. The `5h` data loads when that window is selected.
    - Discontinuous line across resets with subtle vertical reset markers and timestamp/reset tooltips.
 4. **Section 3 — Reset history**:
-   - Controlled by the top `7d / 30d / 90d` range and account filter, plus an in-card `All / Mid-cycle only` pill filter.
+   - The dedicated view defaults to the newest 50 events from the last seven days. Its `All / Mid-cycle only` filter applies before the limit.
    - Reverse-chronological table: detected time (tooltip shows `window_start – detected_at`), account & pool (`Google#1 · Gemini Models · 7d`), event badge (`Scheduled`, `Mid-cycle reset`, `Mid-cycle refill`), remaining transition (`15% → 100%`), and `resets_at` transition.
 
 ## 7. Phased Implementation Plan & Acceptance Criteria

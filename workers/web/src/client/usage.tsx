@@ -1,42 +1,28 @@
-import type { OverviewResponse, UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
+import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
 
 import { UsageSection } from "@/components/usage-section";
-import type { DashboardSearch } from "../search";
 
 export function UsageDashboard({
-  search,
-  overview,
+  window,
+  timezone,
   range,
-  overviewUpdating = false,
-  rangeLoading = false,
-  rangeUpdating = false,
-  rangeError = null,
-  refreshError = null,
+  rangeLoading,
+  rangeUpdating,
+  rangeError,
+  refreshError,
   onTimezoneChange,
   onWindowChange,
 }: {
-  search: DashboardSearch;
-  overview: OverviewResponse;
+  window: UsageRangeWindow;
+  timezone: string;
   range: UsageRangeResponse | null;
-  overviewUpdating?: boolean;
-  rangeLoading?: boolean;
-  rangeUpdating?: boolean;
-  rangeError?: string | null;
-  refreshError?: string | null;
+  rangeLoading: boolean;
+  rangeUpdating: boolean;
+  rangeError: string | null;
+  refreshError: string | null;
   onTimezoneChange: (timezone: string) => void;
   onWindowChange: (window: UsageRangeWindow) => void;
 }) {
-  const rangeWindow = search.range ?? "24h";
-  const selectedUsage =
-    (overview.usage.timezone === search.tz && overview.usage.month === search.month) ||
-    overviewUpdating
-      ? overview.usage
-      : null;
-  const selectedRange =
-    range && ((range.timezone === search.tz && range.window === rangeWindow) || rangeUpdating)
-      ? range
-      : null;
-
   return (
     <>
       {refreshError ? (
@@ -47,12 +33,10 @@ export function UsageDashboard({
           {refreshError}
         </div>
       ) : null}
-
       <UsageSection
-        usage={selectedUsage}
-        range={selectedRange}
-        rangeWindow={rangeWindow}
-        timezone={search.tz}
+        range={range}
+        rangeWindow={window}
+        timezone={timezone}
         rangeLoading={rangeLoading}
         rangeUpdating={rangeUpdating}
         rangeError={rangeError}
