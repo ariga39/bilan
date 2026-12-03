@@ -23,6 +23,7 @@ import {
 import { QuotaTable } from "@/components/quota-table";
 import { TimezoneSelect } from "@/components/timezone-select";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectPills } from "@/components/ui/select-pills";
 import { formatWholeUsd } from "@/lib/format";
@@ -312,7 +313,7 @@ export function QuotasDashboard({
 }: {
   range: QuotaRange;
   timezone: string;
-  activeWindow: QuotaHistoryWindow;
+  activeWindow: QuotaHistoryWindow | undefined;
   onWindowChange: (window: QuotaHistoryWindow) => void;
   windowOptions: ReadonlyArray<QuotaHistoryWindow>;
   account: string;
@@ -333,6 +334,8 @@ export function QuotasDashboard({
   const series = (history?.series ?? []).filter(matchesAccount);
   const chartAccounts = [...new Set(series.map((item) => item.account))];
   const pools = (weekly?.series ?? []).filter(matchesAccount);
+  const canLoadShortHistory =
+    activeWindow === undefined && windowOptions.length === 1 && windowOptions[0] === "5h";
 
   return (
     <div className="min-w-0 space-y-5">
@@ -391,19 +394,23 @@ export function QuotasDashboard({
           icon={ChartNoAxesCombined}
           title="Quota remaining history"
           meta={
-            windowOptions.length > 1 ? (
+            windowOptions.length > 1 && activeWindow ? (
               <SelectPills
                 label="Quota window"
                 values={windowOptions}
                 current={activeWindow}
                 onChange={onWindowChange}
               />
-            ) : windowOptions[0] === activeWindow ? (
+            ) : (
               activeWindow
-            ) : null
+            )
           }
         />
-        {chartAccounts.length ? (
+        {canLoadShortHistory ? (
+          <Button variant="outline" size="sm" onClick={() => onWindowChange("5h")}>
+            Load 5h history
+          </Button>
+        ) : activeWindow && chartAccounts.length ? (
           <div className="grid gap-3 lg:grid-cols-2">
             {chartAccounts.map((label) => (
               <AccountHistory

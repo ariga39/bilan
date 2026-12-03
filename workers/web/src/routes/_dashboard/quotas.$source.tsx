@@ -80,13 +80,10 @@ function QuotaPlatform({
       (item) => (account === "All" || item.account === account) && item.windows.includes(window),
     ),
   );
-  const preferredWindow = requestedWindow ?? "7d";
-  // Keep the initial view on weekly history. Selecting an account also selects
-  // its first available window when the current one isn't offered for it.
   const activeWindow =
-    windowOptions.includes(preferredWindow) || (account === "All" && requestedWindow === undefined)
-      ? preferredWindow
-      : (windowOptions[0] ?? "7d");
+    requestedWindow !== undefined && windowOptions.includes(requestedWindow)
+      ? requestedWindow
+      : windowOptions.find((window) => window !== "5h");
   const extraWindow = activeWindow === "monthly" ? "monthly" : "rolling";
   const short = useQuery({
     ...quotaHistoryQueryOptions(dataSource, { source, range, window: "5h" }),
@@ -99,7 +96,14 @@ function QuotaPlatform({
     placeholderData: (previous, query) =>
       query?.queryKey[3] === extraWindow ? keepPreviousData(previous) : undefined,
   });
-  const history = activeWindow === "7d" ? primary : activeWindow === "5h" ? short : extra;
+  const history =
+    activeWindow === "7d"
+      ? primary
+      : activeWindow === "5h"
+        ? short
+        : activeWindow
+          ? extra
+          : undefined;
 
   if (primary.data === undefined) {
     if (primary.isError) {
@@ -118,9 +122,9 @@ function QuotaPlatform({
       account={account}
       accounts={accounts}
       onAccountChange={setSelectedAccount}
-      history={history.data}
-      historyPending={history.isPending}
-      historyError={history.isError}
+      history={history?.data}
+      historyPending={history?.isPending ?? false}
+      historyError={history?.isError ?? false}
       weekly={weekly?.data}
       showWeekly={isWeeklyQuotaSource(source)}
       weeklyPending={weekly?.isPending ?? false}

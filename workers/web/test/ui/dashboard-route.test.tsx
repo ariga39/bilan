@@ -1,6 +1,7 @@
 import type {
   QuotaHistoryInput,
   QuotaHistoryResponse,
+  QuotaHistoryWindow,
   QuotaResetsInput,
   WeeklyQuotaCycle,
   WeeklyQuotaInput,
@@ -582,6 +583,67 @@ it("opens OpenCode Go without loading monthly overview, weekly valuation, or oth
   expect(source.weeklyQuota).not.toHaveBeenCalled();
 });
 
+it.each([
+  { windows: ["rolling"], showSelector: false },
+  { windows: ["5h", "rolling", "monthly"], showSelector: true },
+] satisfies Array<{ windows: Array<QuotaHistoryWindow>; showSelector: boolean }>)(
+  "opens rolling history for All accounts with windows $windows",
+  async ({ windows, showSelector }) => {
+    const source = scopedSource();
+    source.quotaHistory.mockImplementation(async (input) => {
+      const history = scopedHistory(input);
+      return {
+        ...history,
+        available_windows: [{ source: "opencode", account: "Go#2", windows }],
+        series: input.window === "rolling" ? history.series : [],
+      };
+    });
+    const { router, queryClient } = createRouterFor(source, "/quotas/opencode");
+    rendered(router, queryClient);
+
+    expect(
+      await screen.findByRole("group", { name: /Go#2 .* rolling remaining quota chart/u }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText("No quota history")).toBeNull();
+    const selector = screen.queryByRole("group", { name: "Quota window" });
+    expect(Boolean(selector)).toBe(showSelector);
+    expect(source.quotaHistory.mock.calls).toEqual([
+      [{ source: "opencode", range: "30d", window: "7d" }],
+      [{ source: "opencode", range: "30d", window: "rolling" }],
+    ]);
+  },
+);
+
+it("opens short-only history for All accounts only after the user requests it", async () => {
+  const source = scopedSource();
+  source.quotaHistory.mockImplementation(async (input) => {
+    const history = scopedHistory(input);
+    return {
+      ...history,
+      available_windows: [{ source: "agy", account: "Google#1", windows: ["5h"] }],
+      series: input.window === "5h" ? history.series : [],
+    };
+  });
+  const { router, queryClient } = createRouterFor(source, "/quotas/google/7d");
+  rendered(router, queryClient);
+
+  const load = await screen.findByRole("button", { name: "Load 5h history" });
+  expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+  expect(screen.queryByText("No quota history")).toBeNull();
+  expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
+
+  fireEvent.click(load);
+  expect(
+    await screen.findByRole("group", { name: /Google#1 .* 5h remaining quota chart/u }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load 5h history" })).toBeNull();
+  expect(source.quotaHistory.mock.calls.at(-1)).toEqual([
+    { source: "agy", range: "7d", window: "5h" },
+  ]);
+});
+
 it("uses the selected account's available windows and hides the single-window selector", async () => {
   const source = scopedSource();
   source.quotaHistory.mockImplementation(async (input) => {
@@ -607,6 +669,9 @@ it("uses the selected account's available windows and hides the single-window se
   expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
 
   fireEvent.click(within(accounts).getByRole("button", { name: "Google#3" }));
+  const load = await screen.findByRole("button", { name: "Load 5h history" });
+  expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
+  fireEvent.click(load);
   expect(await screen.findByRole("heading", { name: "Google#3" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Google#1" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
