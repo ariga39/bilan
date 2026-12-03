@@ -1,47 +1,91 @@
+import { isQuotaRange, isUsageRangeWindow } from "@bilan/shared";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Outlet, createFileRoute, useRouterState } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
 
 import { DashboardHeader } from "@/components/dashboard-shell";
-import { overviewQueryOptions, quotaHistoryQueryOptions } from "../query/dashboard";
-import { validateDashboardSearch, validateQuotasSearch } from "../search";
+import {
+  DEFAULT_QUOTA_RANGE,
+  QUOTA_RESET_SCOPE,
+  overviewQueryOptions,
+  quotaHistoryQueryOptions,
+  quotaResetsQueryOptions,
+  usageRangeQueryOptions,
+} from "../query/dashboard";
+import { displayTimezone, overviewInput, quotaPlatform, validateTimezoneSearch } from "../search";
 
 export const Route = createFileRoute("/_dashboard")({
+  validateSearch: validateTimezoneSearch,
+  beforeLoad: ({ location, search }) => {
+    const pathname = location.pathname.replace(/\/$/u, "") || "/";
+    const incoming = new URLSearchParams(location.searchStr);
+    if (
+      pathname === "/usage" ||
+      pathname === "/quotas" ||
+      (pathname === "/" && incoming.get("view") === "usage")
+    ) {
+      return;
+    }
+    const canonical = new URLSearchParams(search.tz ? { tz: search.tz } : {}).toString();
+    if (incoming.toString() !== canonical) {
+      // oxlint-disable-next-line typescript/only-throw-error -- TanStack Router control-flow signal
+      throw redirect({
+        href: location.pathname + (canonical ? "?" + canonical : ""),
+        replace: true,
+      });
+    }
+  },
   component: DashboardLayout,
 });
 
 function DashboardLayout() {
   const { dataSource } = Route.useRouteContext();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const rawSearch = useRouterState({ select: (state) => state.location.search });
-  const search = validateDashboardSearch(rawSearch);
-  const quotaSearch = validateQuotasSearch(pathname === "/quotas" ? rawSearch : { tz: search.tz });
-  const view = pathname === "/usage" ? "usage" : pathname === "/quotas" ? "quotas" : "overview";
+  const search = Route.useSearch();
+  const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/" });
+  const [section, segment, range] = pathname.split("/").slice(1);
+  const view = section === "usage" ? "usage" : section === "quotas" ? "quotas" : "overview";
+  const window = isUsageRangeWindow(segment) ? segment : "24h";
+  const platform = quotaPlatform(section === "quotas" ? segment : undefined);
+  const onResets = view === "quotas" && segment === "resets";
   const queryClient = useQueryClient();
+  // The header reflects the active route's cached timestamp without starting reads.
   const overview = useQuery({
-    ...overviewQueryOptions(dataSource, search),
-    // The header only mirrors the route loader's cached overview; it must not
-    // start a second fetch while a route error is on screen.
+    ...overviewQueryOptions(dataSource, overviewInput(search)),
+    enabled: false,
+  });
+  const usage = useQuery({
+    ...usageRangeQueryOptions(dataSource, { timezone: displayTimezone(search), window }),
     enabled: false,
   });
   const quotas = useQuery({
     ...quotaHistoryQueryOptions(dataSource, {
-      source: "agy",
-      range: quotaSearch.range,
+      source: platform?.source ?? "agy",
+      range: isQuotaRange(range) ? range : DEFAULT_QUOTA_RANGE,
       window: "7d",
     }),
     enabled: false,
   });
-  const quotasFetching =
-    useIsFetching({ queryKey: ["quota-history"] }) +
-    useIsFetching({ queryKey: ["quota-weekly-value"] }) +
-    useIsFetching({ queryKey: ["quota-resets"] });
-  const overviewFetching = useIsFetching({ queryKey: ["overview"] });
+  const resets = useQuery({
+    ...quotaResetsQueryOptions(dataSource, QUOTA_RESET_SCOPE),
+    enabled: false,
+  });
+  const quotaHistoryKey = ["quota-history", platform?.source];
+  const weeklyQuotaKey = ["quota-weekly-value", platform?.source];
+  const platformFetching =
+    useIsFetching({ queryKey: quotaHistoryKey }) + useIsFetching({ queryKey: weeklyQuotaKey });
+  const resetsFetching = useIsFetching({ queryKey: ["quota-resets"] });
+  const overviewFetching =
+    useIsFetching({ queryKey: ["overview"] }) + useIsFetching({ queryKey: ["balance-history"] });
   const rangeFetching = useIsFetching({ queryKey: ["usage-range"] });
-  const historyFetching = useIsFetching({ queryKey: ["balance-history"] });
+  const selected =
+    view === "quotas" ? (onResets ? resets : quotas) : view === "usage" ? usage : overview;
   const refreshing =
-    view === "quotas"
-      ? quotasFetching > 0
-      : overviewFetching + (view === "usage" ? rangeFetching : historyFetching) > 0;
+    (view === "quotas"
+      ? onResets
+        ? resetsFetching
+        : platformFetching
+      : view === "usage"
+        ? rangeFetching
+        : overviewFetching) > 0;
 
   return (
     <div className="min-h-screen overflow-x-clip">
@@ -49,23 +93,20 @@ function DashboardLayout() {
         <DashboardHeader
           view={view}
           search={search}
-          quotaSearch={quotaSearch}
-          generatedAt={
-            (view === "quotas" ? quotas.data?.generated_at : overview.data?.generated_at) ?? null
-          }
+          usageWindow={window}
+          generatedAt={selected.data?.generated_at ?? null}
           refreshing={refreshing}
           onRefresh={() => {
-            if (view === "quotas") {
-              void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-              void queryClient.invalidateQueries({ queryKey: ["quota-weekly-value"] });
-              void queryClient.invalidateQueries({ queryKey: ["quota-resets"] });
-              return;
-            }
-            void queryClient.invalidateQueries({ queryKey: ["overview"] });
-            if (view === "usage") {
-              void queryClient.invalidateQueries({ queryKey: ["usage-range"] });
-            } else {
-              void queryClient.invalidateQueries({ queryKey: ["balance-history"] });
+            const keys =
+              view === "usage"
+                ? [["usage-range"]]
+                : view === "overview"
+                  ? [["overview"], ["balance-history"]]
+                  : onResets
+                    ? [["quota-resets"]]
+                    : [quotaHistoryKey, weeklyQuotaKey];
+            for (const queryKey of keys) {
+              void queryClient.invalidateQueries({ queryKey, type: "active" });
             }
           }}
         />

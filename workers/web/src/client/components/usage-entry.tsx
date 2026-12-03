@@ -14,7 +14,7 @@ import {
 } from "@/lib/usage-summary";
 import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { cn } from "@/lib/utils";
-import type { DashboardSearch } from "../../search";
+import type { TimezoneSearch } from "../../search";
 import { usageHref } from "../../search";
 
 import { sourceAccent } from "./usage-tables";
@@ -25,7 +25,7 @@ export function UsageEntry({
   onOpenUsage,
 }: {
   overview: OverviewResponse;
-  navigation: DashboardSearch;
+  navigation: TimezoneSearch;
   onOpenUsage: () => void;
 }) {
   const usage = overview.usage;

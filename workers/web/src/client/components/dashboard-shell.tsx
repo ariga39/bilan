@@ -1,3 +1,4 @@
+import type { UsageRangeWindow } from "@bilan/shared";
 import { useQueryClient, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
@@ -8,24 +9,25 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { DashboardSearch, DashboardView, QuotasSearch } from "../../search";
-
-import { usageSearch } from "../../search";
+import type { DashboardView, TimezoneSearch } from "../../search";
 
 function NavLink({
   to,
   active,
   label,
   search,
+  window,
 }: {
-  to: "/" | "/usage" | "/quotas";
+  to: "/" | "/usage/$window" | "/quotas";
   active: boolean;
   label: string;
-  search: ReturnType<typeof usageSearch> | QuotasSearch | Pick<DashboardSearch, "tz" | "month">;
+  search: TimezoneSearch;
+  window?: UsageRangeWindow;
 }) {
   return (
     <Link
       to={to}
+      params={{ window: window ?? "24h" }}
       search={search}
       aria-current={active ? "page" : undefined}
       className={cn(
@@ -46,14 +48,14 @@ function NavLink({
 export function DashboardHeader({
   view,
   search,
-  quotaSearch,
+  usageWindow,
   generatedAt = null,
   refreshing = false,
   onRefresh,
 }: {
   view: DashboardView;
-  search: DashboardSearch;
-  quotaSearch: QuotasSearch;
+  search: TimezoneSearch;
+  usageWindow: UsageRangeWindow;
   generatedAt?: string | null;
   refreshing?: boolean;
   onRefresh: () => void;
@@ -70,19 +72,15 @@ export function DashboardHeader({
           </h1>
           <Sparkles className="grimoire-twinkle size-4 text-starlight-amber" aria-hidden="true" />
           <nav aria-label="Dashboard views" className="flex items-center gap-1.5">
+            <NavLink to="/" active={view === "overview"} label="Overview" search={search} />
             <NavLink
-              to="/"
-              active={view === "overview"}
-              label="Overview"
-              search={{ tz: search.tz, month: search.month }}
-            />
-            <NavLink
-              to="/usage"
+              to="/usage/$window"
               active={view === "usage"}
               label="Usage"
-              search={usageSearch(search)}
+              window={usageWindow}
+              search={search}
             />
-            <NavLink to="/quotas" active={view === "quotas"} label="Quotas" search={quotaSearch} />
+            <NavLink to="/quotas" active={view === "quotas"} label="Quotas" search={search} />
           </nav>
         </div>
 

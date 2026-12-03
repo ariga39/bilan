@@ -5,22 +5,23 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
 import { OverviewDashboard } from "@/overview";
 import { historyQueryOptions, overviewQueryOptions } from "../../query/dashboard";
-import type { OverviewSearch } from "../../search";
-import { usageSearch, validateOverviewSearch } from "../../search";
+
+import { legacyUsageWindow, overviewInput, validateTimezoneSearch } from "../../search";
 
 export const Route = createFileRoute("/_dashboard/")({
-  validateSearch: (search: unknown): OverviewSearch => validateOverviewSearch(search),
-  beforeLoad: ({ search }) => {
-    if (search.view === "usage") {
+  beforeLoad: ({ search, location }) => {
+    const legacy = new URLSearchParams(location.searchStr);
+    if (legacy.get("view") === "usage") {
       // oxlint-disable-next-line typescript/only-throw-error -- TanStack Router redirect is a control-flow signal
       throw redirect({
-        to: "/usage",
-        search: usageSearch(search),
+        to: "/usage/$window",
+        search: validateTimezoneSearch({ tz: search.tz }),
+        params: { window: legacyUsageWindow(legacy) },
         replace: true,
       });
     }
   },
-  loaderDeps: ({ search }) => ({ tz: search.tz, month: search.month }),
+  loaderDeps: ({ search }) => overviewInput(search),
   loader: async ({ context, deps }) => {
     await context.queryClient.query(overviewQueryOptions(context.dataSource, deps));
   },
@@ -39,7 +40,7 @@ function OverviewRoute() {
   const { dataSource } = Route.useRouteContext();
   const navigate = useNavigate();
   const overview = useQuery({
-    ...overviewQueryOptions(dataSource, search),
+    ...overviewQueryOptions(dataSource, overviewInput(search)),
     refetchInterval: 60_000,
   });
   const historyProviders: Array<BalanceProvider> = overview.data
@@ -77,8 +78,9 @@ function OverviewRoute() {
       refreshError={refreshError}
       onOpenUsage={() => {
         void navigate({
-          to: "/usage",
-          search: usageSearch(search),
+          to: "/usage/$window",
+          search,
+          params: { window: "24h" },
         });
       }}
     />

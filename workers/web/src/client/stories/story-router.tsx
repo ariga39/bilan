@@ -29,8 +29,8 @@ import {
   buildPopulatedOverview,
   buildPopulatedRange,
   buildSparseRange,
-  FIXED_NOW,
   FIXTURE_MONTH,
+  FIXED_NOW,
   FIXTURE_TIMEZONE,
 } from "./fixtures";
 import { quotaHistoryFixture, weeklyQuotaFixture } from "./quota-fixtures";
@@ -38,7 +38,7 @@ import type { QuotaStory } from "./quota-fixtures";
 import type { StorybookScenario } from "./scenarios";
 import { buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
-import { usageHref, validateQuotasSearch } from "../../search";
+import { QUOTA_PLATFORMS, usageHref } from "../../search";
 import { routeTree } from "../../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
@@ -150,12 +150,15 @@ function createDataSource(
       };
     },
     quotaResets: async ({ source, range, window, limit = 50, midCycleOnly }) => {
-      const resets = (["agy", "codex", "opencode"] as const)
-        .filter((platform) => source === undefined || platform === source)
+      const resets = QUOTA_PLATFORMS.filter(
+        (platform) => source === undefined || platform.source === source,
+      )
         .flatMap(
           (platform) =>
-            quotaHistoryFixture({ source: platform, range, window: window ?? "7d" }, quotaStory)
-              .resets,
+            quotaHistoryFixture(
+              { source: platform.source, range, window: window ?? "7d" },
+              quotaStory,
+            ).resets,
         )
         .filter((reset) => !midCycleOnly || reset.kind === "mid_cycle_reset")
         .sort((a, b) => b.detected_at.localeCompare(a.detected_at))
@@ -186,7 +189,7 @@ export interface StoryArgs {
   quotaStory?: QuotaStory;
   quotaRange?: QuotaRange;
   timezone?: string;
-  month?: string;
+
   range?: UsageRangeWindow;
 }
 
@@ -194,7 +197,7 @@ export function StoryRouter({
   scenario,
   view,
   timezone,
-  month,
+
   range,
   quotaStory = scenario === "empty" ? "empty" : "default",
   quotaRange,
@@ -216,16 +219,16 @@ export function StoryRouter({
         history: createMemoryHistory({
           initialEntries: [
             view === "usage"
-              ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE, range })
+              ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE }, range)
               : view === "quotas"
-                ? `/quotas?${new URLSearchParams({ ...validateQuotasSearch({ tz: timezone ?? FIXTURE_TIMEZONE, range: quotaRange }) })}`
-                : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}&month=${month ?? FIXTURE_MONTH}`,
+                ? `/quotas/google${quotaRange ? "/" + quotaRange : ""}?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`
+                : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`,
           ],
         }),
         defaultPreload: "intent",
         defaultPreloadStaleTime: 0,
       }),
-    [month, queryClient, quotaRange, quotaStory, range, scenario, timezone, view],
+    [queryClient, quotaRange, quotaStory, range, scenario, timezone, view],
   );
 
   if (scenario === "loading") {

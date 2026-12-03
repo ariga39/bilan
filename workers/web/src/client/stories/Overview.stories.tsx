@@ -16,11 +16,7 @@ const meta = {
     },
   },
   render: (args: StoryArgs) => (
-    <StoryRouter
-      key={`overview-${args.scenario}-${args.timezone}-${args.month}`}
-      {...args}
-      view="overview"
-    />
+    <StoryRouter key={`overview-${args.scenario}-${args.timezone}`} {...args} view="overview" />
   ),
 } satisfies Meta<StoryArgs>;
 

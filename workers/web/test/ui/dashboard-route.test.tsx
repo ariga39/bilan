@@ -1,6 +1,6 @@
 import type {
   QuotaHistoryInput,
-  QuotaReset,
+  QuotaHistoryResponse,
   QuotaResetsInput,
   WeeklyQuotaInput,
 } from "@bilan/shared";
@@ -20,13 +20,17 @@ import {
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../src/query/dashboard";
 import { routeTree } from "../../src/routeTree.gen";
 
-type FixtureDataSource = Omit<DashboardDataSource, "quotaHistory" | "weeklyQuota" | "quotaResets"> &
-  Partial<Pick<DashboardDataSource, "quotaHistory" | "weeklyQuota" | "quotaResets">>;
+type FixtureDataSource = Omit<DashboardDataSource, "quotaHistory" | "quotaResets" | "weeklyQuota"> &
+  Partial<Pick<DashboardDataSource, "quotaHistory" | "quotaResets" | "weeklyQuota">>;
+
+interface PendingUsageRange {
+  resolve?: (value: ReturnType<typeof buildPopulatedRange>) => void;
+}
 
 function createRouterFor(
   dataSource: FixtureDataSource,
-  view: "overview" | "usage",
-  initialSearch = `tz=UTC&month=${FIXTURE_MONTH}`,
+  view: "overview" | "usage" | "/quotas/google/7d" | "/quotas/opencode" | "/quotas/resets",
+  initialSearch = "tz=UTC",
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
@@ -48,7 +52,9 @@ function createRouterFor(
       },
     },
     history: createMemoryHistory({
-      initialEntries: [`${view === "usage" ? "/usage" : "/"}?${initialSearch}`],
+      initialEntries: [
+        `${view === "usage" ? "/usage" : view === "overview" ? "/" : view}?${initialSearch}`,
+      ],
     }),
   });
   return { queryClient, router };
@@ -127,7 +133,7 @@ describe("shipped dashboard route", () => {
     expect(screen.getByRole("link", { name: "Overview" })).toBeTruthy();
   });
 
-  it("switches rolling intervals through route search and updates the breakdown", async () => {
+  it("switches rolling intervals through path navigation and updates the breakdown", async () => {
     const rangeCalls: Array<UsageRangeInput> = [];
     const dataSource: FixtureDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
@@ -150,10 +156,8 @@ describe("shipped dashboard route", () => {
     await waitFor(() => {
       expect(rangeCalls.map((call) => call.window)).toContain("7d");
     });
-    expect(router.state.location.search).toMatchObject({
-      tz: "UTC",
-      range: "7d",
-    });
+    expect(router.state.location.pathname).toBe("/usage/7d");
+    expect(router.state.location.search).toEqual({ tz: "UTC" });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "7d" }).getAttribute("aria-pressed")).toBe("true");
     });
@@ -161,19 +165,17 @@ describe("shipped dashboard route", () => {
   });
 
   it("keeps the usage page mounted without flashing a loader while switching timezone", async () => {
-    let resolveNextOverview: ((value: ReturnType<typeof buildPopulatedOverview>) => void) | null =
-      null;
+    const nextRange: PendingUsageRange = {};
     const dataSource: FixtureDataSource = {
-      overview: (input) => {
+      overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
+      range: (input) => {
         if (input.timezone === "Asia/Shanghai") {
           return new Promise((resolve) => {
-            resolveNextOverview = resolve;
+            nextRange.resolve = resolve;
           });
         }
-        return Promise.resolve(buildPopulatedOverview(input.timezone, input.month));
+        return Promise.resolve(buildPopulatedRange(input.timezone, input.window));
       },
-
-      range: async (input) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildPopulatedHistory(provider),
     };
     const { router, queryClient } = createRouterFor(dataSource, "usage");
@@ -183,13 +185,13 @@ describe("shipped dashboard route", () => {
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "Asia/Shanghai" } });
 
     await waitFor(() => {
-      expect(resolveNextOverview).not.toBeNull();
+      expect(nextRange.resolve).toBeDefined();
     });
     expect(screen.queryByText("Loading usage…")).toBeNull();
     expect(screen.getByText("Rolling usage")).toBeTruthy();
     expect(screen.getByText("Rolling breakdown · 24h")).toBeTruthy();
 
-    resolveNextOverview!(buildPopulatedOverview("Asia/Shanghai", FIXTURE_MONTH));
+    nextRange.resolve?.(buildPopulatedRange("Asia/Shanghai", "24h"));
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLSelectElement>("Timezone").value).toBe("Asia/Shanghai");
     });
@@ -228,8 +230,8 @@ describe("shipped dashboard route", () => {
     rendered(router, queryClient);
 
     expect(await screen.findByText("Rolling breakdown · 24h")).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/usage");
-    expect(router.state.location.search).toEqual({ tz: "UTC", range: "24h" });
+    expect(router.state.location.pathname).toBe("/usage/24h");
+    expect(router.state.location.search).toEqual({ tz: "UTC" });
     expect(screen.queryByLabelText("Month")).toBeNull();
   });
 
@@ -264,24 +266,6 @@ describe("shipped dashboard route", () => {
     expect(rangeCalls).toBeGreaterThan(0);
 
     expect(historyCalls).toBe(historyAfterOverview);
-  });
-
-  it("keeps shared navigation visible when the usage route fails", async () => {
-    const dataSource: FixtureDataSource = {
-      overview: async () => {
-        throw new Error("usage load failed");
-      },
-
-      range: async (input: UsageRangeInput) => buildPopulatedRange(input.timezone, input.window),
-      history: async (provider) => buildPopulatedHistory(provider),
-    };
-    const { router, queryClient } = createRouterFor(dataSource, "usage");
-    rendered(router, queryClient);
-
-    expect(await screen.findByText("Dashboard data could not be loaded.")).toBeTruthy();
-    expect(screen.getByText("usage load failed")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Overview" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Usage" })).toBeTruthy();
   });
 
   it("keeps Refresh disabled while balance history loads on the overview", async () => {
@@ -379,7 +363,7 @@ describe("shipped dashboard route", () => {
   });
 });
 
-it("opens Google quotas and independently scopes the reset log to the selected range and filter", async () => {
+it("opens Quotas from the dashboard and updates quota history with the selected range", async () => {
   const generated_at = FIXED_NOW;
   const subject = {
     source: "agy",
@@ -389,25 +373,6 @@ it("opens Google quotas and independently scopes the reset log to the selected r
   } as const;
   const historyCalls: Array<QuotaHistoryInput> = [];
   const weeklyCalls: Array<WeeklyQuotaInput> = [];
-  const resetCalls: Array<QuotaResetsInput> = [];
-  const scheduled: QuotaReset = {
-    ...subject,
-    kind: "scheduled_reset",
-    reset_scope: null,
-    window_start: FIXED_NOW,
-    detected_at: FIXED_NOW,
-    before_remaining_percent: 14,
-    after_remaining_percent: 90,
-    before_resets_at: null,
-    after_resets_at: null,
-  };
-  const shortRefill: QuotaReset = {
-    ...scheduled,
-    bucket_id: "Claude pool",
-    slot: "five-hour",
-    kind: "mid_cycle_reset",
-    reset_scope: "partial",
-  };
   const dataSource = {
     overview: async (input: UsageInput) => buildPopulatedOverview(input.timezone, input.month),
 
@@ -437,14 +402,33 @@ it("opens Google quotas and independently scopes the reset log to the selected r
             ],
           },
         ],
-        resets: input.window === "5h" ? [] : [scheduled],
-      };
-    },
-    quotaResets: async (input: QuotaResetsInput) => {
-      resetCalls.push(input);
-      return {
-        generated_at,
-        resets: input.midCycleOnly ? [shortRefill] : [shortRefill, scheduled],
+        resets:
+          input.window === "5h"
+            ? []
+            : [
+                {
+                  ...subject,
+                  kind: "scheduled_reset" as const,
+                  reset_scope: null,
+                  window_start: FIXED_NOW,
+                  detected_at: FIXED_NOW,
+                  before_remaining_percent: 14,
+                  after_remaining_percent: 90,
+                  before_resets_at: null,
+                  after_resets_at: null,
+                },
+                {
+                  ...subject,
+                  kind: "mid_cycle_reset" as const,
+                  reset_scope: "partial" as const,
+                  window_start: FIXED_NOW,
+                  detected_at: FIXED_NOW,
+                  before_remaining_percent: 70,
+                  after_remaining_percent: 98,
+                  before_resets_at: null,
+                  after_resets_at: null,
+                },
+              ],
       };
     },
     weeklyQuota: async (input: WeeklyQuotaInput) => {
@@ -486,10 +470,6 @@ it("opens Google quotas and independently scopes the reset log to the selected r
   expect(screen.getByRole("link", { name: "Quotas" }).getAttribute("aria-current")).toBe("page");
   expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
   expect(weeklyCalls).toEqual([{ source: "agy", weeks: 12 }]);
-  expect(screen.getByRole("heading", { name: "Google quotas" })).toBeTruthy();
-  expect(await screen.findByText("Google#1 · Claude pool · 5h")).toBeTruthy();
-  expect(resetCalls).toEqual([{ source: "agy", range: "30d", limit: 50 }]);
-  expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
   fireEvent.click(screen.getByRole("button", { name: "5h" }));
   expect(
     await screen.findByRole("group", {
@@ -505,30 +485,194 @@ it("opens Google quotas and independently scopes the reset log to the selected r
   expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(
     ["NA", "$0", "<$1", "$17"],
   );
-  expect(screen.getByText("Scheduled", { selector: "td span" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Mid-cycle only" }));
-  await waitFor(() => {
-    expect(resetCalls).toContainEqual({
-      source: "agy",
-      range: "30d",
-      limit: 50,
-      midCycleOnly: true,
-    });
-    expect(screen.queryByText("Scheduled", { selector: "td span" })).toBeNull();
-  });
-  expect(await screen.findByText("Mid-cycle refill", { selector: "td span" })).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Quota window" })).getByRole("button", { name: "7d" }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "90d" }));
   await waitFor(() =>
     expect(historyCalls).toContainEqual({ source: "agy", range: "90d", window: "7d" }),
   );
+  expect(historyCalls).not.toContainEqual({ source: "agy", range: "90d", window: "5h" });
+  expect(router.state.location.pathname).toBe("/quotas/google/90d");
+  expect(router.state.location.search).toEqual({ tz: "UTC" });
+});
+
+function scopedHistory(input: QuotaHistoryInput): QuotaHistoryResponse {
+  const account = { agy: "Google#1", codex: "ChatGPT#1", opencode: "Go#2" }[input.source];
+  const identity = {
+    source: input.source,
+    account,
+    bucket_id: `${account} ${input.range}`,
+    slot: "weekly",
+  };
+  return {
+    generated_at: FIXED_NOW,
+    available_windows: [
+      {
+        source: input.source,
+        account,
+        windows: input.source === "opencode" ? ["7d", "rolling", "monthly"] : ["7d", "5h"],
+      },
+    ],
+    series: [
+      {
+        ...identity,
+        window_duration_mins: 10_080,
+        points: [
+          {
+            sampled_at: FIXED_NOW,
+            used_percent: 18,
+            remaining_percent: 82,
+            resets_at: null,
+            status: "ok",
+            reset_before: false,
+          },
+        ],
+      },
+    ],
+    resets: [],
+  };
+}
+
+function scopedSource() {
+  return {
+    overview: vi.fn(async () => buildPopulatedOverview("UTC", FIXTURE_MONTH)),
+    range: vi.fn(async (input: UsageRangeInput) =>
+      buildPopulatedRange(input.timezone, input.window),
+    ),
+    history: vi.fn(async () => buildEmptyHistory("openrouter")),
+    quotaHistory: vi.fn(async (input: QuotaHistoryInput) => scopedHistory(input)),
+    weeklyQuota: vi.fn(async (_input: WeeklyQuotaInput) => ({
+      generated_at: FIXED_NOW,
+      series: [],
+    })),
+    quotaResets: vi.fn(async (_input: QuotaResetsInput) => ({
+      generated_at: FIXED_NOW,
+      resets: [],
+    })),
+  };
+}
+
+it("opens OpenCode Go without loading monthly overview, weekly valuation, or other quota platforms", async () => {
+  const source = scopedSource();
+  const { router, queryClient } = createRouterFor(source, "/quotas/opencode", "tz=UTC");
+  rendered(router, queryClient);
+
+  expect(await screen.findByRole("heading", { name: "Go#2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Implied weekly value" })).toBeNull();
+  expect(source.quotaHistory.mock.calls).toEqual([
+    [{ source: "opencode", range: "30d", window: "7d" }],
+  ]);
+  expect(source.weeklyQuota).not.toHaveBeenCalled();
+  expect(source.overview).not.toHaveBeenCalled();
+  expect(source.quotaResets).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "rolling" }));
   await waitFor(() =>
-    expect(resetCalls).toContainEqual({
-      source: "agy",
-      range: "90d",
-      limit: 50,
-      midCycleOnly: true,
+    expect(source.quotaHistory).toHaveBeenCalledWith({
+      source: "opencode",
+      range: "30d",
+      window: "rolling",
     }),
   );
-  expect(resetCalls).not.toContainEqual({ source: "agy", range: "90d", limit: 50 });
-  expect(router.state.location.search).toMatchObject({ range: "90d", tz: "UTC" });
+  expect(source.weeklyQuota).not.toHaveBeenCalled();
+});
+
+it("opens the standalone reset log with only the bounded 7d reset query", async () => {
+  const source = scopedSource();
+  const { router, queryClient } = createRouterFor(source, "/quotas/resets", "tz=UTC");
+  rendered(router, queryClient);
+
+  expect(await screen.findByRole("heading", { name: "Reset history" })).toBeTruthy();
+  expect(source.quotaResets.mock.calls).toEqual([[{ range: "7d", limit: 50 }]]);
+  expect(source.quotaHistory).not.toHaveBeenCalled();
+  expect(source.weeklyQuota).not.toHaveBeenCalled();
+  expect(source.overview).not.toHaveBeenCalled();
+  expect(source.range).not.toHaveBeenCalled();
+  expect(source.history).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Mid-cycle only" }));
+  await waitFor(() =>
+    expect(source.quotaResets).toHaveBeenCalledWith({ range: "7d", limit: 50, midCycleOnly: true }),
+  );
+});
+
+it("keeps the same Google history view while the selected longer range loads", async () => {
+  let resolveRange: (() => void) | undefined;
+  const source = scopedSource();
+  source.quotaHistory.mockImplementation(async (input) => {
+    if (input.range === "30d") {
+      await new Promise<void>((resolve) => {
+        resolveRange = resolve;
+      });
+    }
+    return scopedHistory(input);
+  });
+  const { router, queryClient } = createRouterFor(source, "/quotas/google/7d", "tz=UTC");
+  rendered(router, queryClient);
+
+  const initialView = await screen.findByRole("heading", { name: "Quota remaining history" });
+  expect(await screen.findByRole("heading", { name: "Google#1 7d" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "30d" }));
+  await waitFor(() => {
+    expect(resolveRange).toBeDefined();
+    expect(screen.getByRole("button", { name: "30d" }).getAttribute("aria-pressed")).toBe("true");
+  });
+  expect(router.state.location.pathname).toBe("/quotas/google/30d");
+  expect(screen.getByRole("heading", { name: "Quota remaining history" })).toBe(initialView);
+  expect(screen.getByRole("heading", { name: "Google#1 7d" })).toBeTruthy();
+  expect(screen.queryByText("Loading quotas…")).toBeNull();
+
+  resolveRange?.();
+  expect(await screen.findByRole("heading", { name: "Google#1 30d" })).toBeTruthy();
+  expect(source.weeklyQuota.mock.calls).toEqual([[{ source: "agy", weeks: 12 }]]);
+  expect(source.quotaHistory.mock.calls).toEqual([
+    [{ source: "agy", range: "7d", window: "7d" }],
+    [{ source: "agy", range: "30d", window: "7d" }],
+  ]);
+});
+
+it("clears Google data as soon as ChatGPT is selected and loads only the destination platform", async () => {
+  let resolveChatGPT: (() => void) | undefined;
+  const source = scopedSource();
+  source.quotaHistory.mockImplementation(async (input) => {
+    if (input.source === "codex") {
+      await new Promise<void>((resolve) => {
+        resolveChatGPT = resolve;
+      });
+    }
+    return scopedHistory(input);
+  });
+  const { router, queryClient } = createRouterFor(source, "/quotas/google/7d", "tz=UTC");
+  rendered(router, queryClient);
+
+  expect(await screen.findByRole("heading", { name: "Google#1" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "ChatGPT" }));
+  await waitFor(() => {
+    expect(resolveChatGPT).toBeDefined();
+    expect(screen.getByRole("link", { name: "ChatGPT" }).getAttribute("aria-current")).toBe("page");
+  });
+  expect(screen.queryByRole("heading", { name: "Google#1" })).toBeNull();
+
+  resolveChatGPT?.();
+  expect(await screen.findByRole("heading", { name: "ChatGPT#1" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Google#1" })).toBeNull();
+  expect(source.weeklyQuota.mock.calls).toEqual([
+    [{ source: "agy", weeks: 12 }],
+    [{ source: "codex", weeks: 12 }],
+  ]);
+  expect(source.quotaHistory.mock.calls).toEqual([
+    [{ source: "agy", range: "7d", window: "7d" }],
+    [{ source: "codex", range: "30d", window: "7d" }],
+  ]);
+});
+
+it("redirects a legacy usage range URL to the window path and loads only that window", async () => {
+  const source = scopedSource();
+  const { router, queryClient } = createRouterFor(source, "usage", "tz=UTC&range=7d");
+  rendered(router, queryClient);
+
+  expect(await screen.findByText("Rolling breakdown · 7d")).toBeTruthy();
+  expect(router.state.location.pathname).toBe("/usage/7d");
+  expect(router.state.location.search).toEqual({ tz: "UTC" });
+  expect(source.range.mock.calls).toEqual([[{ timezone: "UTC", window: "7d" }]]);
+  expect(source.overview).not.toHaveBeenCalled();
 });

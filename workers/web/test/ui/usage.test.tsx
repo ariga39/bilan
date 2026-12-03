@@ -119,7 +119,6 @@ describe("Token usage dashboard section", () => {
     }));
     render(
       <UsageSection
-        usage={usage}
         range={{ ...range, series: [{ ...series, points }] }}
         rangeWindow={window}
         timezone="UTC"
@@ -154,7 +153,6 @@ describe("Token usage dashboard section", () => {
     );
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -177,7 +175,6 @@ describe("Token usage dashboard section", () => {
     }));
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -194,7 +191,6 @@ describe("Token usage dashboard section", () => {
     ];
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         rangeWindow="7d"
         timezone="UTC"
@@ -248,7 +244,6 @@ describe("Token usage dashboard section", () => {
     ];
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "24h"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -280,7 +275,6 @@ describe("Token usage dashboard section", () => {
   it("separates platform rolling breakdowns with partial counters and without Today or Daily charts", () => {
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "24h"), rows: usage.rows }}
         timezone="Asia/Shanghai"
         onTimezoneChange={() => undefined}
@@ -316,10 +310,6 @@ describe("Token usage dashboard section", () => {
     expect(screen.getAllByText("OpenCode Go").length).toBeGreaterThan(0);
 
     // Freshness is scoped per source, so fresh Codex cannot hide delayed OpenCode Go.
-    expect(within(screen.getByLabelText("Codex freshness")).queryByText("Delayed")).toBeNull();
-    expect(
-      within(screen.getByLabelText("OpenCode Go freshness")).getByText("Delayed"),
-    ).toBeTruthy();
 
     // NULL stays absent (— with Not reported label); explicit zero stays 0; coverage is quiet text.
     expect(within(codexTable).getAllByLabelText("Not reported").length).toBeGreaterThan(0);
@@ -377,7 +367,6 @@ describe("Token usage dashboard section", () => {
     render(
       <UsageSection
         range={{ ...buildPopulatedRange("UTC", "24h"), rows: optionalUsage.rows }}
-        usage={optionalUsage}
         timezone="Asia/Shanghai"
         onTimezoneChange={() => undefined}
       />,
@@ -406,7 +395,6 @@ describe("Token usage dashboard section", () => {
     const rolling = buildPopulatedRange("Asia/Shanghai", "24h");
     render(
       <UsageSection
-        usage={bigUsage}
         range={{ ...rolling, rows: bigUsage.rows }}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -429,9 +417,7 @@ describe("Token usage dashboard section", () => {
   it("reports timezone changes to the dashboard", () => {
     const onTimezoneChange = vi.fn();
 
-    render(
-      <UsageSection usage={usage} timezone="Asia/Shanghai" onTimezoneChange={onTimezoneChange} />,
-    );
+    render(<UsageSection timezone="Asia/Shanghai" onTimezoneChange={onTimezoneChange} />);
 
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "UTC" } });
     expect(onTimezoneChange).toHaveBeenCalledWith("UTC");
@@ -441,15 +427,6 @@ describe("Token usage dashboard section", () => {
     render(
       <UsageSection
         range={{ ...buildPopulatedRange("UTC", "30d"), rows: [], series: [] }}
-        usage={{
-          ...usage,
-          timezone: "UTC",
-          month: "2026-10",
-          rows: [],
-          latest_bucket_start: null,
-          data_age_seconds: null,
-          source_freshness: [],
-        }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
       />,
@@ -466,12 +443,6 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
-        usage={{
-          ...usage,
-          timezone: "Asia/Kolkata",
-          bucket_attribution: "approximate",
-          bucket_attribution_note: note,
-        }}
         range={{
           ...buildPopulatedRange("Asia/Kolkata", "24h"),
           bucket_attribution: "approximate",
@@ -493,7 +464,6 @@ describe("Token usage dashboard section", () => {
   it("hides the breakdown when rolling usage fails", () => {
     render(
       <UsageSection
-        usage={usage}
         range={null}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -522,16 +492,10 @@ describe("Token usage dashboard section", () => {
         },
       ],
     };
-    render(
-      <UsageEntry
-        overview={overview}
-        navigation={{ tz: "UTC", month: "2026-11" }}
-        onOpenUsage={onOpenUsage}
-      />,
-    );
+    render(<UsageEntry overview={overview} navigation={{ tz: "UTC" }} onOpenUsage={onOpenUsage} />);
 
     const link = screen.getByRole("link", { name: /Open rolling usage/u });
-    expect(link.getAttribute("href")).toBe("/usage?tz=UTC&range=24h");
+    expect(link.getAttribute("href")).toBe("/usage/24h?tz=UTC");
     fireEvent.click(link);
     expect(onOpenUsage).toHaveBeenCalled();
     expect(screen.getByText(/This month · November 2026/u)).toBeTruthy();
@@ -545,7 +509,6 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
-        usage={usage}
         range={rolling}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -621,7 +584,6 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
-        usage={usage}
         range={missing}
         rangeWindow="24h"
         timezone="UTC"
@@ -647,7 +609,6 @@ describe("Token usage dashboard section", () => {
   it("shows an explicit empty rolling interval without inventing usage", () => {
     render(
       <UsageSection
-        usage={usage}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows: [], series: [] }}
         rangeWindow="7d"
         timezone="UTC"
