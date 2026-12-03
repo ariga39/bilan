@@ -1,8 +1,9 @@
 import type { BalanceSnapshotInput } from "@bilan/shared";
 
 import { commitBalancePull, recordPullError } from "./db";
-import { PullError, pullAdapters } from "./pull/adapters";
-import type { PullAdapter } from "./pull/adapters";
+import { PullError } from "./pull/http";
+import { pullAdapters } from "./pull/registry";
+import type { PullAdapter } from "./pull/registry";
 import { MODEL_RATES_CRON, syncModelRates } from "./pull/model-rates";
 import type { Env } from "./types";
 

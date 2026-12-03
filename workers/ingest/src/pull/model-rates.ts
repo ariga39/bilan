@@ -4,7 +4,7 @@ import { SUPPORTED_RATE_PROVIDERS } from "@bilan/shared";
 
 import { pullSuccessStatement, recordPullError } from "../db";
 import type { Env } from "../types";
-import { PullError } from "./adapters";
+import { PullError } from "./http";
 
 export const MODEL_RATES_CRON = "0 0 * * *";
 const producer = {
