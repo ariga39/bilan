@@ -154,6 +154,10 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 
 The platform views live under `/quotas/google`, `/quotas/chatgpt`, and `/quotas/opencode`. The default range is 30 days and the range selector changes the path. `/quotas/resets` serves the separate seven-day reset log. The timezone is shared through `?tz=`.
 
+Quota history, weekly value and the reset log load on demand. Their five-minute
+cache avoids repeatedly querying historical data as you move between views.
+An open quota page does not poll. Use the header Refresh button to update it.
+
 1. **Unified top toolbar**:
    - The quota sub-navigation selects the platform or the reset log. Within a platform, account filters select `All` or an anonymous account.
    - Right: `7d / 30d / 90d` range selector + timezone selector.
