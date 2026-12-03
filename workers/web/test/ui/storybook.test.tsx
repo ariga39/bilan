@@ -3,6 +3,19 @@ import { subscriptionPlugin } from "../../src/plugins";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { OpenCodeOverview } from "@bilan/opencode/ui";
+import type { QuotaSubject } from "@bilan/shared";
+
+import { AgyStates } from "@/stories/providers/agy.stories";
+import { CodexStates } from "@/stories/providers/codex.stories";
+import { DeepSeekStates } from "@/stories/providers/deepseek.stories";
+import { Mobile as AgyMobile } from "@/stories/providers/agy.stories";
+import { Mobile as CodexMobile } from "@/stories/providers/codex.stories";
+import { Mobile as DeepSeekMobile } from "@/stories/providers/deepseek.stories";
+import { Mobile as OpenCodeMobile } from "@/stories/providers/opencode.stories";
+import { Mobile as OpenRouterMobile } from "@/stories/providers/openrouter.stories";
+import { OpenCodeStates } from "@/stories/providers/opencode.stories";
+import { OpenRouterStates } from "@/stories/providers/openrouter.stories";
 import { QuotaCardShellStates } from "@/stories/ui/card-shell.stories";
 import { QuotaTableRows } from "@/stories/ui/quota-table.stories";
 import { WeeklyValueCharts } from "@/stories/ui/quota-charts.stories";
@@ -61,6 +74,106 @@ it("renders the empty quota story without account or window controls", async () 
   expect(screen.getByText("No weekly values")).toBeTruthy();
   expect(screen.queryByRole("group", { name: "Quota accounts" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+});
+
+describe("Provider stories", () => {
+  it("renders Codex 5h and 7d windows with multi-account and warning states", () => {
+    render(<CodexStates />);
+
+    expect(screen.getAllByText("5h").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("7d").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ChatGPT#1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ChatGPT#2").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Latest attempt failed/u)).toBeTruthy();
+    expect(screen.getByText(/Clock anomaly/u)).toBeTruthy();
+  });
+
+  it("opens the AGY secondary pool disclosure when it contains an alert", () => {
+    render(<AgyStates />);
+
+    expect(screen.getAllByText("Google#1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Google#2").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Claude and GPT models").length).toBeGreaterThan(0);
+
+    const disclosures = screen
+      .getAllByText("Other models (1)")
+      .map((label) => label.closest("details"));
+    expect(disclosures.some((details) => details?.open)).toBe(true);
+  });
+
+  it("marks only the tightest OpenCode subject and respects the 35% boundary", () => {
+    render(<OpenCodeStates />);
+    expect(screen.getAllByText("Tightest")).toHaveLength(1);
+    expect(screen.getAllByText("Go#1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Go#2").length).toBeGreaterThan(0);
+
+    const overview = buildPopulatedOverview("UTC", FIXTURE_MONTH);
+    const projected = dashboardQuotaSubjects(
+      overview.quotas.subjects,
+      new Date(FIXED_NOW),
+      subscriptionPlugin,
+    );
+    const base = projected.find((subject) => subject.source === "opencode");
+    if (!base) {
+      throw new Error("Missing OpenCode fixture");
+    }
+    const withRemaining = (account: string, remaining: number): QuotaSubject => ({
+      ...base,
+      account,
+      latest_valid: base.latest_valid
+        ? {
+            ...base.latest_valid,
+            windows: base.latest_valid.windows.map((window) => ({
+              ...window,
+              remaining_percent: remaining,
+              used_percent: 100 - remaining,
+              status: "ok",
+            })),
+          }
+        : null,
+    });
+
+    cleanup();
+    render(<OpenCodeOverview subjects={[withRemaining("Go#1", 35), withRemaining("Go#2", 80)]} />);
+    expect(screen.getByText("Tightest")).toBeTruthy();
+
+    cleanup();
+    render(<OpenCodeOverview subjects={[withRemaining("Go#1", 36), withRemaining("Go#2", 80)]} />);
+    expect(screen.queryByText("Tightest")).toBeNull();
+  });
+
+  it("renders OpenRouter source currency and cumulative delta states", () => {
+    render(<OpenRouterStates />);
+
+    expect(screen.getAllByText("OpenRouter").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/USD\s*137\.42/u).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Reported usage delta (7d)").length).toBeGreaterThan(0);
+    expect(screen.getByText("Discontinuity")).toBeTruthy();
+    expect(screen.getByText("Delayed")).toBeTruthy();
+  });
+
+  it("renders DeepSeek source currencies without treating net change as spend or burn", () => {
+    render(<DeepSeekStates />);
+
+    expect(screen.getAllByText(/CNY\s*83\.50/u).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/USD\s*11\.25/u).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Topped up").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Granted").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Incomplete history").length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/spend|burn/iu);
+  });
+
+  it("pins every provider Mobile story to the 390px viewport", () => {
+    for (const story of [
+      CodexMobile,
+      AgyMobile,
+      OpenCodeMobile,
+      OpenRouterMobile,
+      DeepSeekMobile,
+    ]) {
+      expect(JSON.stringify(story.globals)).toContain('"mobile"');
+    }
+  });
 });
 
 describe("UI component stories", () => {
