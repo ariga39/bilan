@@ -1,4 +1,4 @@
-import { isQuotaRange, isWeeklyQuotaSource } from "@bilan/shared";
+import { isQuotaRange, isWeeklyQuotaSource, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
 import type { QuotaHistoryWindow, QuotaRange, QuotaSource } from "@bilan/shared";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useMatches } from "@tanstack/react-router";
@@ -58,12 +58,33 @@ function QuotaPlatform({
   const search = Route.useSearch();
   const { dataSource, platform } = Route.useRouteContext();
   const navigate = Route.useNavigate();
-  const [activeWindow, setActiveWindow] = useState<QuotaHistoryWindow>("7d");
-  const extraWindow = activeWindow === "monthly" ? "monthly" : "rolling";
+  const [selectedAccount, setSelectedAccount] = useState("All");
+  const [requestedWindow, setRequestedWindow] = useState<QuotaHistoryWindow>();
   const primary = useQuery({
     ...quotaHistoryQueryOptions(dataSource, { source, range, window: "7d" }),
     placeholderData: keepPreviousData,
   });
+  const weeklyQueries: Array<ReturnType<typeof weeklyQuotaQueryOptions>> = isWeeklyQuotaSource(
+    source,
+  )
+    ? [weeklyQuotaQueryOptions(dataSource, { source, weeks: 12 })]
+    : [];
+  const [weekly] = useQueries({ queries: weeklyQueries });
+  const availableWindows = primary.data?.available_windows ?? [];
+  const accounts = [
+    ...new Set([...(weekly?.data?.series ?? []), ...availableWindows].map((item) => item.account)),
+  ].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const account = accounts.includes(selectedAccount) ? selectedAccount : "All";
+  const windowOptions = QUOTA_HISTORY_WINDOWS.filter((window) =>
+    availableWindows.some(
+      (item) => (account === "All" || item.account === account) && item.windows.includes(window),
+    ),
+  );
+  const activeWindow =
+    requestedWindow !== undefined && windowOptions.includes(requestedWindow)
+      ? requestedWindow
+      : windowOptions.find((window) => window !== "5h");
+  const extraWindow = activeWindow === "monthly" ? "monthly" : "rolling";
   const short = useQuery({
     ...quotaHistoryQueryOptions(dataSource, { source, range, window: "5h" }),
     enabled: activeWindow === "5h",
@@ -75,13 +96,14 @@ function QuotaPlatform({
     placeholderData: (previous, query) =>
       query?.queryKey[3] === extraWindow ? keepPreviousData(previous) : undefined,
   });
-  const weeklyQueries: Array<ReturnType<typeof weeklyQuotaQueryOptions>> = isWeeklyQuotaSource(
-    source,
-  )
-    ? [weeklyQuotaQueryOptions(dataSource, { source, weeks: 12 })]
-    : [];
-  const [weekly] = useQueries({ queries: weeklyQueries });
-  const history = activeWindow === "7d" ? primary : activeWindow === "5h" ? short : extra;
+  const history =
+    activeWindow === "7d"
+      ? primary
+      : activeWindow === "5h"
+        ? short
+        : activeWindow
+          ? extra
+          : undefined;
 
   if (primary.data === undefined) {
     if (primary.isError) {
@@ -95,11 +117,14 @@ function QuotaPlatform({
       range={range}
       timezone={displayTimezone(search)}
       activeWindow={activeWindow}
-      onWindowChange={setActiveWindow}
-      history={history.data}
-      availableWindows={primary.data.available_windows}
-      historyPending={history.isPending}
-      historyError={history.isError}
+      onWindowChange={setRequestedWindow}
+      windowOptions={windowOptions}
+      account={account}
+      accounts={accounts}
+      onAccountChange={setSelectedAccount}
+      history={history?.data}
+      historyPending={history?.isPending ?? false}
+      historyError={history?.isError ?? false}
       weekly={weekly?.data}
       showWeekly={isWeeklyQuotaSource(source)}
       weeklyPending={weekly?.isPending ?? false}

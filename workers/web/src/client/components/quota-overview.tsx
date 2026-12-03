@@ -1,16 +1,11 @@
+import { isFiveHourWindow, isWeeklyWindow } from "@bilan/shared";
 import type { QuotaAttempt, QuotaResponse, QuotaSubject, QuotaWindow } from "@bilan/shared";
 import { Sparkles, TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatAge, formatDateTime } from "@/lib/format";
-import {
-  isFiveHourWindow,
-  isWeeklyWindow,
-  sourceMeta,
-  subjectLowestRemaining,
-  windowGroups,
-} from "@/lib/quota";
+import { sourceMeta, subjectLowestRemaining, windowGroups } from "@/lib/quota";
 import { cn } from "@/lib/utils";
 
 import { CharacterCutout, DiamondManaRow, SoulGemRing } from "./quota-gauges";

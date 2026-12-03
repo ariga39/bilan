@@ -1,6 +1,15 @@
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_DAY = 86_400;
+const wholeDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+
+export function formatWholeUsd(value: number | null): string {
+  return value === null ? "NA" : value > 0 && value < 1 ? "<$1" : wholeDollars.format(value);
+}
 
 export function formatCurrency(value: number | null, currency: string): string {
   if (value === null) {

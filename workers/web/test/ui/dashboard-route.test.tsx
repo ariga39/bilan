@@ -1,7 +1,9 @@
 import type {
   QuotaHistoryInput,
   QuotaHistoryResponse,
+  QuotaHistoryWindow,
   QuotaResetsInput,
+  WeeklyQuotaCycle,
   WeeklyQuotaInput,
 } from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -438,7 +440,7 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
         series: [
           {
             ...subject,
-            cycles: [16.72, 0.75, 0, null].map((observed_usd, index) => ({
+            cycles: [16.72, 0.75, 0, null].map((observed_usd, index): WeeklyQuotaCycle => ({
               started_at: new Date(
                 Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
               ).toISOString(),
@@ -451,11 +453,12 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
               segment_count: 1,
               mid_cycle_resets: 0,
               observed_usd,
-              implied_weekly_usd: null,
+              implied_weekly_usd: observed_usd,
               priced_ratio: null,
               top_models: [],
               unpriced_models: [],
-              status: "insufficient_sample" as const,
+              status:
+                index === 0 ? "partial" : observed_usd === null ? "insufficient_sample" : "ok",
             })),
           },
         ],
@@ -484,6 +487,9 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   ).getAllByRole("row");
   expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(
     ["NA", "$0", "<$1", "$17"],
+  );
+  expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[3]?.textContent)).toEqual(
+    ["NA", "$0", "<$1", "≥$16 (partial)"],
   );
   fireEvent.click(
     within(screen.getByRole("group", { name: "Quota window" })).getByRole("button", { name: "7d" }),
@@ -575,6 +581,108 @@ it("opens OpenCode Go without loading monthly overview, weekly valuation, or oth
     }),
   );
   expect(source.weeklyQuota).not.toHaveBeenCalled();
+});
+
+it.each([
+  { windows: ["rolling"], showSelector: false },
+  { windows: ["5h", "rolling", "monthly"], showSelector: true },
+] satisfies Array<{ windows: Array<QuotaHistoryWindow>; showSelector: boolean }>)(
+  "opens rolling history for All accounts with windows $windows",
+  async ({ windows, showSelector }) => {
+    const source = scopedSource();
+    source.quotaHistory.mockImplementation(async (input) => {
+      const history = scopedHistory(input);
+      return {
+        ...history,
+        available_windows: [{ source: "opencode", account: "Go#2", windows }],
+        series: input.window === "rolling" ? history.series : [],
+      };
+    });
+    const { router, queryClient } = createRouterFor(source, "/quotas/opencode");
+    rendered(router, queryClient);
+
+    expect(
+      await screen.findByRole("group", { name: /Go#2 .* rolling remaining quota chart/u }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText("No quota history")).toBeNull();
+    const selector = screen.queryByRole("group", { name: "Quota window" });
+    expect(Boolean(selector)).toBe(showSelector);
+    expect(source.quotaHistory.mock.calls).toEqual([
+      [{ source: "opencode", range: "30d", window: "7d" }],
+      [{ source: "opencode", range: "30d", window: "rolling" }],
+    ]);
+  },
+);
+
+it("opens short-only history for All accounts only after the user requests it", async () => {
+  const source = scopedSource();
+  source.quotaHistory.mockImplementation(async (input) => {
+    const history = scopedHistory(input);
+    return {
+      ...history,
+      available_windows: [{ source: "agy", account: "Google#1", windows: ["5h"] }],
+      series: input.window === "5h" ? history.series : [],
+    };
+  });
+  const { router, queryClient } = createRouterFor(source, "/quotas/google/7d");
+  rendered(router, queryClient);
+
+  const load = await screen.findByRole("button", { name: "Load 5h history" });
+  expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+  expect(screen.queryByText("No quota history")).toBeNull();
+  expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
+
+  fireEvent.click(load);
+  expect(
+    await screen.findByRole("group", { name: /Google#1 .* 5h remaining quota chart/u }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load 5h history" })).toBeNull();
+  expect(source.quotaHistory.mock.calls.at(-1)).toEqual([
+    { source: "agy", range: "7d", window: "5h" },
+  ]);
+});
+
+it("uses the selected account's available windows and hides the single-window selector", async () => {
+  const source = scopedSource();
+  source.quotaHistory.mockImplementation(async (input) => {
+    const history = scopedHistory(input);
+    return {
+      ...history,
+      available_windows: [
+        { source: "agy", account: "Google#1", windows: ["7d", "5h"] },
+        { source: "agy", account: "Google#2", windows: ["7d"] },
+        { source: "agy", account: "Google#3", windows: ["5h"] },
+      ],
+      series:
+        input.window === "5h"
+          ? history.series.map((series) => ({ ...series, account: "Google#3", slot: "short" }))
+          : history.series.flatMap((series) => [series, { ...series, account: "Google#2" }]),
+    };
+  });
+  const { router, queryClient } = createRouterFor(source, "/quotas/google/7d");
+  rendered(router, queryClient);
+
+  const accounts = await screen.findByRole("group", { name: "Quota accounts" });
+  expect(screen.getByRole("group", { name: "Quota window" })).toBeTruthy();
+  expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
+
+  fireEvent.click(within(accounts).getByRole("button", { name: "Google#3" }));
+  const load = await screen.findByRole("button", { name: "Load 5h history" });
+  expect(source.quotaHistory.mock.calls).toEqual([[{ source: "agy", range: "7d", window: "7d" }]]);
+  fireEvent.click(load);
+  expect(await screen.findByRole("heading", { name: "Google#3" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Google#1" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+  expect(source.quotaHistory.mock.calls.at(-1)).toEqual([
+    { source: "agy", range: "7d", window: "5h" },
+  ]);
+
+  fireEvent.click(within(accounts).getByRole("button", { name: "Google#2" }));
+  expect(await screen.findByRole("heading", { name: "Google#2" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Google#3" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
 });
 
 it("opens the standalone reset log with only the bounded 7d reset query", async () => {

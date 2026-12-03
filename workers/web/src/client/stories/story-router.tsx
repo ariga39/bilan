@@ -4,7 +4,6 @@ import type {
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaResetsResponse,
-  QuotaRange,
   WeeklyQuotaResponse,
   UsageRangeResponse,
   UsageRangeWindow,
@@ -187,7 +186,7 @@ export interface StoryArgs {
   scenario: StorybookScenario;
   view?: "overview" | "usage" | "quotas";
   quotaStory?: QuotaStory;
-  quotaRange?: QuotaRange;
+  quotaView?: (typeof QUOTA_PLATFORMS)[number]["slug"] | "resets";
   timezone?: string;
 
   range?: UsageRangeWindow;
@@ -200,36 +199,29 @@ export function StoryRouter({
 
   range,
   quotaStory = scenario === "empty" ? "empty" : "default",
-  quotaRange,
+  quotaView = "google",
 }: StoryArgs) {
-  const queryClient = useMemo(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: { retry: false, staleTime: 60_000 },
-        },
+  const { queryClient, router } = useMemo(() => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const router = createRouter({
+      routeTree,
+      context: { queryClient, dataSource: createDataSource(scenario, quotaStory) },
+      history: createMemoryHistory({
+        initialEntries: [
+          view === "usage"
+            ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE }, range)
+            : view === "quotas"
+              ? `/quotas/${quotaView}?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`
+              : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`,
+        ],
       }),
-    [],
-  );
-  const router = useMemo(
-    () =>
-      createRouter({
-        routeTree,
-        context: { queryClient, dataSource: createDataSource(scenario, quotaStory) },
-        history: createMemoryHistory({
-          initialEntries: [
-            view === "usage"
-              ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE }, range)
-              : view === "quotas"
-                ? `/quotas/google${quotaRange ? "/" + quotaRange : ""}?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`
-                : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`,
-          ],
-        }),
-        defaultPreload: "intent",
-        defaultPreloadStaleTime: 0,
-      }),
-    [queryClient, quotaRange, quotaStory, range, scenario, timezone, view],
-  );
+      defaultPreload: "intent",
+      defaultPreloadStaleTime: 0,
+    });
+    return { queryClient, router };
+  }, [quotaStory, quotaView, range, scenario, timezone, view]);
 
   if (scenario === "loading") {
     return <DashboardPending label={view === "usage" ? "Loading usage…" : "Loading overview…"} />;
