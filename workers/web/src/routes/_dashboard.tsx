@@ -1,4 +1,9 @@
-import { isQuotaRange, isUsageRangeWindow } from "@bilan/shared";
+import {
+  isQuotaRange,
+  isQuotaSource,
+  isUsageRangeWindow,
+  subscriptionPluginBySlug,
+} from "@bilan/shared";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
 
@@ -11,7 +16,7 @@ import {
   quotaResetsQueryOptions,
   usageRangeQueryOptions,
 } from "../query/dashboard";
-import { displayTimezone, overviewInput, quotaPlatform, validateTimezoneSearch } from "../search";
+import { displayTimezone, overviewInput, validateTimezoneSearch } from "../search";
 
 export const Route = createFileRoute("/_dashboard")({
   validateSearch: validateTimezoneSearch,
@@ -44,7 +49,8 @@ function DashboardLayout() {
   const [section, segment, range] = pathname.split("/").slice(1);
   const view = section === "usage" ? "usage" : section === "quotas" ? "quotas" : "overview";
   const window = isUsageRangeWindow(segment) ? segment : "24h";
-  const platform = quotaPlatform(section === "quotas" ? segment : undefined);
+  const platform = section === "quotas" && segment ? subscriptionPluginBySlug(segment) : undefined;
+  const quotaSource = platform && isQuotaSource(platform.id) ? platform.id : undefined;
   const onResets = view === "quotas" && segment === "resets";
   const queryClient = useQueryClient();
   // The header reflects the active route's cached timestamp without starting reads.
@@ -58,7 +64,7 @@ function DashboardLayout() {
   });
   const quotas = useQuery({
     ...quotaHistoryQueryOptions(dataSource, {
-      source: platform?.source ?? "agy",
+      source: quotaSource ?? "agy",
       range: isQuotaRange(range) ? range : DEFAULT_QUOTA_RANGE,
       window: "7d",
     }),
@@ -68,8 +74,8 @@ function DashboardLayout() {
     ...quotaResetsQueryOptions(dataSource, QUOTA_RESET_SCOPE),
     enabled: false,
   });
-  const quotaHistoryKey = ["quota-history", platform?.source];
-  const weeklyQuotaKey = ["quota-weekly-value", platform?.source];
+  const quotaHistoryKey = ["quota-history", quotaSource];
+  const weeklyQuotaKey = ["quota-weekly-value", quotaSource];
   const platformFetching =
     useIsFetching({ queryKey: quotaHistoryKey }) + useIsFetching({ queryKey: weeklyQuotaKey });
   const resetsFetching = useIsFetching({ queryKey: ["quota-resets"] });

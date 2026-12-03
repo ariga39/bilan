@@ -4,6 +4,7 @@ import type {
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaResetsResponse,
+  QuotaSourceSlug,
   WeeklyQuotaResponse,
   UsageRangeResponse,
   UsageRangeWindow,
@@ -37,7 +38,8 @@ import type { QuotaStory } from "./quota-fixtures";
 import type { StorybookScenario } from "./scenarios";
 import { buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
-import { QUOTA_PLATFORMS, usageHref } from "../../search";
+import { quotaTabDescriptors } from "@/plugins/subscriptions-meta";
+import { usageHref } from "../../search";
 import { routeTree } from "../../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
@@ -149,13 +151,12 @@ function createDataSource(
       };
     },
     quotaResets: async ({ source, range, window, limit = 50, midCycleOnly }) => {
-      const resets = QUOTA_PLATFORMS.filter(
-        (platform) => source === undefined || platform.source === source,
-      )
+      const resets = quotaTabDescriptors()
+        .filter((descriptor) => source === undefined || descriptor.plugin.id === source)
         .flatMap(
-          (platform) =>
+          (descriptor) =>
             quotaHistoryFixture(
-              { source: platform.source, range, window: window ?? "7d" },
+              { source: descriptor.plugin.id, range, window: window ?? "7d" },
               quotaStory,
             ).resets,
         )
@@ -186,7 +187,7 @@ export interface StoryArgs {
   scenario: StorybookScenario;
   view?: "overview" | "usage" | "quotas";
   quotaStory?: QuotaStory;
-  quotaView?: (typeof QUOTA_PLATFORMS)[number]["slug"] | "resets";
+  quotaView?: QuotaSourceSlug | "resets";
   timezone?: string;
 
   range?: UsageRangeWindow;
