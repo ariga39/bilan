@@ -2,15 +2,14 @@ import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
 import { BarChart3, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
-import { RANGE_WINDOW_OPTIONS, rangeBoundaryLabel } from "@/lib/usage";
-import type { NumberMode } from "@/lib/usage-summary";
-import { groupBreakdownRows } from "@/lib/usage-summary";
-
-import { PageHeading } from "./dashboard-shell";
-import { TimezoneSelect } from "./timezone-select";
-import { SelectPills } from "./ui/select-pills";
-import { RollingUsageSection } from "./usage-range";
-import { RollingBreakdown } from "./usage-tables";
+import { PageHeading } from "../common/section-heading";
+import { TimezoneSelect } from "../common/timezone-select";
+import type { UsagePresentationResolver } from "../plugin-types";
+import { SelectPills } from "../primitives/select-pills";
+import { RANGE_WINDOW_OPTIONS, groupBreakdownRows, rangeBoundaryLabel } from "./helpers";
+import type { NumberMode } from "./helpers";
+import { RollingUsageSection } from "./range";
+import { RollingBreakdown } from "./tables";
 
 export function UsageSection({
   range = null,
@@ -21,6 +20,7 @@ export function UsageSection({
   rangeError = null,
   onTimezoneChange,
   onWindowChange,
+  presentations,
 }: {
   range?: UsageRangeResponse | null;
   rangeWindow?: UsageRangeWindow;
@@ -30,6 +30,7 @@ export function UsageSection({
   rangeError?: string | null;
   onTimezoneChange: (timezone: string) => void;
   onWindowChange?: (window: UsageRangeWindow) => void;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const [numberMode, setNumberMode] = useState<NumberMode>("compact");
   const attributionApproximate = range?.bucket_attribution === "approximate";
@@ -100,14 +101,16 @@ export function UsageSection({
           loading={rangeLoading}
           updating={rangeUpdating}
           error={rangeError}
+          presentations={presentations}
         />
       ) : null}
 
       {range && (
         <RollingBreakdown
-          groups={groupBreakdownRows(range.rows)}
+          groups={groupBreakdownRows(range.rows, presentations)}
           window={range.window}
           mode={numberMode}
+          presentations={presentations}
         />
       )}
     </div>

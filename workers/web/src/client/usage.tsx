@@ -1,6 +1,7 @@
 import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
+import { UsageSection } from "@bilan/ui";
 
-import { UsageSection } from "@/components/usage-section";
+import { usagePresentation } from "@/plugins/subscriptions-meta";
 
 export function UsageDashboard({
   window,
@@ -42,6 +43,7 @@ export function UsageDashboard({
         rangeError={rangeError}
         onTimezoneChange={onTimezoneChange}
         onWindowChange={onWindowChange}
+        presentations={usagePresentation}
       />
     </>
   );

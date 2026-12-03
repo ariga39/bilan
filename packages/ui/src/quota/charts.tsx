@@ -14,7 +14,7 @@ import {
   YAxis,
 } from "recharts";
 
-import { formatWholeUsd } from "@/lib/format";
+import { formatWholeUsd } from "../lib/format";
 
 const TICKS = { fontSize: 11, fill: "var(--muted-foreground)" };
 const TOOLTIP =

@@ -3,8 +3,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { History } from "lucide-react";
 import { useState } from "react";
 
-import { DashboardErrorNotice, PageHeading } from "@/components/dashboard-shell";
-import { TimezoneSelect } from "@/components/timezone-select";
+import { PageHeading, TimezoneSelect } from "@bilan/ui";
+
+import { DashboardErrorNotice } from "@/components/dashboard-shell";
 import { ResetHistory } from "@/quotas";
 import { QUOTA_RESET_SCOPE, quotaResetsQueryOptions } from "../../query/dashboard";
 import { displayTimezone } from "../../search";

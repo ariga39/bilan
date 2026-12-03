@@ -1,6 +1,6 @@
 import { Link, Outlet, createFileRoute, useMatches } from "@tanstack/react-router";
 
-import { SelectPill, SelectPillGroup } from "@/components/ui/select-pills";
+import { SelectPill, SelectPillGroup } from "@bilan/ui";
 
 import { QUOTA_PLATFORMS } from "../../search";
 

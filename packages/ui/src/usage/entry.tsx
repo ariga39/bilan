@@ -1,36 +1,40 @@
 import type { OverviewResponse } from "@bilan/shared";
 import { ArrowRight, BarChart3 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatCompactNumber, formatNumber } from "@/lib/format";
-import { monthLabel, sourceLabel, unitLabel, usagePeriod } from "@/lib/usage";
+import { formatCompactNumber, formatNumber } from "../lib/format";
+import { cn } from "../lib/utils";
+import type { UsagePresentationResolver } from "../plugin-types";
+import { Button } from "../primitives/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card";
 import {
+  estimateLabel,
+  estimateValue,
   formatCoverageTag,
   isAggregatePartial,
   meteredCaption,
+  monthLabel,
   overallCoverageBasis,
+  sourceAccent,
+  sourceLabel,
   summarizeUsageRows,
-} from "@/lib/usage-summary";
-import { estimateLabel, estimateValue } from "@/lib/usage-value";
-import { cn } from "@/lib/utils";
-import type { TimezoneSearch } from "../../search";
-import { usageHref } from "../../search";
-
-import { sourceAccent } from "./usage-tables";
+  unitLabel,
+  usagePeriod,
+} from "./helpers";
 
 export function UsageEntry({
   overview,
-  navigation,
+  href,
   onOpenUsage,
+  presentations,
 }: {
   overview: OverviewResponse;
-  navigation: TimezoneSearch;
+  href: string;
   onOpenUsage: () => void;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const usage = overview.usage;
   const period = usagePeriod(usage.month, usage.timezone, overview.generated_at);
-  const summaries = summarizeUsageRows(usage.rows);
+  const summaries = summarizeUsageRows(usage.rows, presentations);
 
   return (
     <Card className="min-w-0 gap-3 py-4">
@@ -59,7 +63,7 @@ export function UsageEntry({
             className="rounded-full border-starlight-gold/35 bg-[#241c47] text-starlight-parchment hover:bg-[#312661]"
           >
             <a
-              href={usageHref(navigation)}
+              href={href}
               onClick={(event) => {
                 event.preventDefault();
                 onOpenUsage();
@@ -82,10 +86,10 @@ export function UsageEntry({
               const metered = meteredCaption(item.requests, item.gaps, [item.input, item.output], {
                 includeGapsWhenPartial: false,
                 mentionZeroGaps: false,
-                basis: overallCoverageBasis(item.source),
+                basis: overallCoverageBasis(presentations?.(item.source)),
                 unit: unitLabel(item.unitKind).toLowerCase(),
               });
-              const accent = sourceAccent(item.source);
+              const accent = sourceAccent(item.source, presentations);
               const estimate = estimateValue(item.rows);
               const hasTokens = item.input.value !== null || item.output.value !== null;
               const inputPartial = item.input.value !== null && isAggregatePartial(item.input);
@@ -109,7 +113,7 @@ export function UsageEntry({
                         className={cn("size-1.5 shrink-0 rounded-full", accent.dot)}
                       />
                       <span className={cn("truncate text-sm font-medium", accent.title)}>
-                        {sourceLabel(item.source, item.account)}
+                        {sourceLabel(item.source, item.account, presentations?.(item.source))}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -2,12 +2,12 @@ import type { QuotaAttempt, QuotaSubject } from "@bilan/shared";
 import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatAge, formatDateTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { Badge } from "../primitives/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card";
+import { formatAge, formatDateTime } from "../lib/format";
+import { cn } from "../lib/utils";
 
-import { CharacterCutout } from "./quota-gauges";
+import { CharacterCutout } from "./gauges";
 
 export function AttemptWarning({ attempt }: { attempt: QuotaAttempt | null }) {
   if (attempt === null || attempt.status === "ok") {

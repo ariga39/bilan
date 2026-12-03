@@ -1,7 +1,6 @@
 import { agyPlugin, codexPlugin, opencodePlugin } from "@bilan/shared";
 import type { QuotaSource } from "@bilan/shared";
-
-import type { SubscriptionClientDescriptor, SubscriptionUsageAccent } from "./types";
+import type { SubscriptionClientDescriptor, UsageSourcePresentation } from "@bilan/ui";
 
 export interface SubscriptionPresentationDescriptor {
   readonly plugin: SubscriptionClientDescriptor["plugin"];
@@ -62,12 +61,6 @@ export const SUBSCRIPTION_PRESENTATIONS = {
   },
 } satisfies SubscriptionPresentationDescriptorMap;
 
-export const FALLBACK_USAGE_ACCENT: SubscriptionUsageAccent = {
-  dot: "bg-starlight-arcane shadow-[0_0_8px_rgba(192,132,252,0.75)]",
-  title: "text-starlight-lilac",
-  accentLine: "from-starlight-arcane/60 via-starlight-violet/40 to-transparent",
-};
-
 const presentationsById = new Map<string, SubscriptionPresentationDescriptor>(
   Object.values(SUBSCRIPTION_PRESENTATIONS).map((presentation) => [
     presentation.plugin.id,
@@ -79,6 +72,21 @@ export function subscriptionPresentation(
   source: string,
 ): SubscriptionPresentationDescriptor | undefined {
   return presentationsById.get(source);
+}
+
+/** Resolves the narrow display metadata consumed by `@bilan/ui` usage components. */
+export function usagePresentation(source: string): UsageSourcePresentation | undefined {
+  const presentation = subscriptionPresentation(source);
+  if (!presentation) {
+    return undefined;
+  }
+  return {
+    label: presentation.plugin.usageLabel,
+    hasPerAccountUsage: presentation.plugin.usage.hasPerAccountUsage,
+    order: presentation.usage.order,
+    accent: presentation.usage.accent,
+    coverageBasis: presentation.plugin.usage.coverageBasis,
+  };
 }
 
 export function quotaTabDescriptors() {

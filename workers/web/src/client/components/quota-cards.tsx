@@ -1,14 +1,20 @@
 import { isFiveHourWindow, isWeeklyWindow, subscriptionPlugin } from "@bilan/shared";
 import type { QuotaSubject, QuotaWindow } from "@bilan/shared";
+import {
+  AttemptWarning,
+  AnomalyWarning,
+  Badge,
+  DiamondManaRow,
+  QuotaCardShell,
+  SoulGemRing,
+  SubjectMetaRow,
+  cn,
+  formatAge,
+  formatDateTime,
+  subjectLowestRemaining,
+  windowGroups,
+} from "@bilan/ui";
 import { Sparkles } from "lucide-react";
-
-import { Badge } from "@/components/ui/badge";
-import { formatAge, formatDateTime } from "@/lib/format";
-import { subjectLowestRemaining, windowGroups } from "@/lib/quota";
-import { cn } from "@/lib/utils";
-
-import { AttemptWarning, AnomalyWarning, QuotaCardShell, SubjectMetaRow } from "./quota-card-shell";
-import { DiamondManaRow, SoulGemRing } from "./quota-gauges";
 
 function quotaLabel(source: string, fallback: string): string {
   return subscriptionPlugin(source)?.quotaLabel ?? fallback;

@@ -596,6 +596,8 @@ describe("B3 quota read query", () => {
   });
 
   it("includes per-key quotas and both actor kinds in the normal overview", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     await seedUsageBucket({
       bucketStart: "2026-11-26T14:00:00Z",
       source: "codex",

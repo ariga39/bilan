@@ -2,10 +2,10 @@ import { effectiveRemaining, windowLabel } from "@bilan/shared";
 import type { QuotaWindow } from "@bilan/shared";
 import { AlertTriangle, Clock3 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { formatDateTime } from "@/lib/format";
-import { gemColor, primaryPercent, resetDetails, windowTitle } from "@/lib/quota";
-import { cn } from "@/lib/utils";
+import { Badge } from "../primitives/badge";
+import { formatDateTime } from "../lib/format";
+import { gemColor, primaryPercent, resetDetails, windowTitle } from "./helpers";
+import { cn } from "../lib/utils";
 
 const MANA_GEMS = 10;
 
@@ -220,7 +220,7 @@ export function SoulGemRing({
   );
 }
 
-/** Faceted 10-diamond Mana Crystal Gauge for OpenCode Go key rows. */
+/** Faceted 10-diamond Mana Crystal Gauge for per-key rolling quota rows. */
 export function DiamondManaRow({ window }: { window: QuotaWindow }) {
   const remaining = effectiveRemaining(window);
   const reset = resetDetails(window);

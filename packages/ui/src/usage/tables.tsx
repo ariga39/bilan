@@ -18,34 +18,33 @@ import {
   Layers,
 } from "lucide-react";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatNumber } from "@/lib/format";
-import { sourceLabel, unitLabel } from "@/lib/usage";
+import { formatNumber } from "../lib/format";
+import { cn } from "../lib/utils";
+import type { UsagePresentationResolver } from "../plugin-types";
+import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card";
+import { SelectPills } from "../primitives/select-pills";
 import type {
   BreakdownGroup,
   BreakdownNode,
   NumberMode,
   TokenAggregate,
   UsageGroupFields,
-} from "@/lib/usage-summary";
+} from "./helpers";
 import {
   TOKEN_COLUMNS,
   aggregateTitle,
   buildBreakdownTree,
+  estimateLabel,
+  estimateValue,
   formatCoverageTag,
   formatMetric,
   isAggregatePartial,
   meteredCaption,
   overallCoverageBasis,
-} from "@/lib/usage-summary";
-import { estimateLabel, estimateValue } from "@/lib/usage-value";
-import { SelectPills } from "@/components/ui/select-pills";
-import { FALLBACK_USAGE_ACCENT, subscriptionPresentation } from "@/plugins/subscriptions-meta";
-import { cn } from "@/lib/utils";
-
-export function sourceAccent(source: string) {
-  return subscriptionPresentation(source)?.usage.accent ?? FALLBACK_USAGE_ACCENT;
-}
+  sourceAccent,
+  sourceLabel,
+  unitLabel,
+} from "./helpers";
 
 function actorLabel(actorKind: string): string {
   if (actorKind === "identity") {
@@ -57,12 +56,15 @@ function actorLabel(actorKind: string): string {
   return actorKind || "Actor";
 }
 
-function groupMeteredCaption(group: UsageGroupFields) {
+function groupMeteredCaption(group: UsageGroupFields, presentations?: UsagePresentationResolver) {
   return meteredCaption(
     group.requests,
     group.gaps,
     [group.input, group.cached, group.output, group.reasoning],
-    { unit: unitLabel(group.unitKind).toLowerCase(), basis: overallCoverageBasis(group.source) },
+    {
+      unit: unitLabel(group.unitKind).toLowerCase(),
+      basis: overallCoverageBasis(presentations?.(group.source)),
+    },
   );
 }
 
@@ -162,12 +164,14 @@ function DetailTable({
   view,
   hasEstimate,
   toolbarNote,
+  presentations,
 }: {
   group: BreakdownGroup;
   mode: NumberMode;
   view: View;
   hasEstimate: boolean;
   toolbarNote?: ReactNode;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const tree = useMemo(
     () =>
@@ -177,7 +181,7 @@ function DetailTable({
     [group.rows, view],
   );
   const actor = actorLabel(group.rows[0]?.actor_kind ?? "");
-  const label = `Usage breakdown for ${sourceLabel(group.source, group.account)} · ${group.accountingBasis} · ${group.unitKind}`;
+  const label = `Usage breakdown for ${sourceLabel(group.source, group.account, presentations?.(group.source))} · ${group.accountingBasis} · ${group.unitKind}`;
   const hasTokens = group.rows.some((row) => TOKEN_COLUMNS.some((col) => row[col.value] !== null));
   const tokenCols = hasTokens ? TOKEN_COLUMNS : [];
   const initialSort = hasTokens
@@ -405,10 +409,12 @@ export function RollingBreakdown({
   groups,
   window,
   mode,
+  presentations,
 }: {
   groups: ReadonlyArray<BreakdownGroup>;
   window: UsageRangeWindow;
   mode: NumberMode;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const [view, setView] = useState<View>("By machine");
   return (
@@ -442,8 +448,8 @@ export function RollingBreakdown({
         ) : (
           <div className="space-y-3" role="group" aria-label="Rolling breakdown summary">
             {groups.map((group) => {
-              const metered = groupMeteredCaption(group);
-              const accent = sourceAccent(group.source);
+              const metered = groupMeteredCaption(group, presentations);
+              const accent = sourceAccent(group.source, presentations);
               const estimate = estimateValue(group.rows);
               const hasTokens = group.input.value !== null || group.output.value !== null;
               const unpricedNote =
@@ -482,7 +488,7 @@ export function RollingBreakdown({
                           style={{ fontFamily: "var(--font-display)" }}
                           className={cn("text-sm font-semibold tracking-wide", accent.title)}
                         >
-                          {sourceLabel(group.source, group.account)}
+                          {sourceLabel(group.source, group.account, presentations?.(group.source))}
                         </span>
                         {metered ? (
                           <span
@@ -543,6 +549,7 @@ export function RollingBreakdown({
                         view={view}
                         hasEstimate={estimate.usd !== null}
                         toolbarNote={unpricedNote}
+                        presentations={presentations}
                       />
                     </div>
                   </details>

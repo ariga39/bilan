@@ -1,17 +1,17 @@
 import type { BalanceView, BalanceWindowDelta } from "@bilan/shared";
 import { CircleDollarSign, Clock3, TriangleAlert } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { balanceClientDescriptor } from "@/plugins/balances";
 import {
   formatAge,
   formatCurrency,
   formatDateTime,
   formatSignedCurrency,
   formatSpan,
-} from "@/lib/format";
-import { cn } from "@/lib/utils";
+} from "../lib/format";
+import { cn } from "../lib/utils";
+import type { BalanceAccent } from "../plugin-types";
+import { Badge } from "../primitives/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card";
 
 function deltaFor(balance: BalanceView, days: 7 | 30): BalanceWindowDelta | undefined {
   return balance.deltas.find((delta) => delta.window_days === days);
@@ -70,11 +70,17 @@ function DeltaMetric({
   );
 }
 
-export function BalanceCard({ balance }: { balance: BalanceView }) {
-  const descriptor = balanceClientDescriptor(balance.provider);
-  const label = descriptor?.plugin.label ?? balance.provider;
-  const reportsCumulativeUsage = descriptor?.plugin.reportsCumulativeUsage ?? false;
-  const accent = descriptor?.accent;
+export function BalanceCard({
+  balance,
+  label,
+  accent,
+  reportsCumulativeUsage = false,
+}: {
+  balance: BalanceView;
+  label: string;
+  accent?: BalanceAccent | undefined;
+  reportsCumulativeUsage?: boolean;
+}) {
   const Icon = accent?.Icon ?? CircleDollarSign;
   const delta7 = deltaFor(balance, 7);
   const delta30 = deltaFor(balance, 30);

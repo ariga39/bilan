@@ -1,10 +1,23 @@
 import type { BalanceView } from "@bilan/shared";
+import { BalanceCard } from "@bilan/ui";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BalanceCard } from "@/components/balance-card";
+import { balancePresentation } from "@/plugins/balances";
 
 afterEach(cleanup);
+
+function renderBalanceCard(balance: BalanceView) {
+  const presentation = balancePresentation(balance.provider);
+  return (
+    <BalanceCard
+      balance={balance}
+      label={presentation?.label ?? balance.provider}
+      accent={presentation?.accent}
+      reportsCumulativeUsage={presentation?.reportsCumulativeUsage ?? false}
+    />
+  );
+}
 
 const NOW = "2026-11-27T12:00:00Z";
 
@@ -94,8 +107,8 @@ describe("balance presentation", () => {
   it("labels balance and reported-usage changes per currency and marks partial history", () => {
     render(
       <div>
-        <BalanceCard balance={openRouter} />
-        <BalanceCard balance={deepSeek} />
+        {renderBalanceCard(openRouter)}
+        {renderBalanceCard(deepSeek)}
       </div>,
     );
 
@@ -110,7 +123,7 @@ describe("balance presentation", () => {
   });
 
   it("marks a delayed balance sample without treating it as zero", () => {
-    render(<BalanceCard balance={{ ...openRouter, is_stale: true, data_age_seconds: 7200 }} />);
+    render(renderBalanceCard({ ...openRouter, is_stale: true, data_age_seconds: 7200 }));
 
     expect(screen.getByText("Delayed")).toBeTruthy();
     expect(screen.getByText(/USD\s37\.50/u)).toBeTruthy();
@@ -118,35 +131,33 @@ describe("balance presentation", () => {
 
   it("labels a partial delta window with its actual coverage", () => {
     render(
-      <BalanceCard
-        balance={{
-          ...openRouter,
-          deltas: [
-            {
-              window_days: 7,
-              net_delta: -2.5,
-              reported_usage_delta: 10.5,
-              reported_usage_delta_discontinuity: false,
-              baseline_sampled_at: "2026-11-18T12:00:00Z",
-              actual_interval_seconds: 9 * 86_400,
-              coverage: "partial",
-              coverage_reason: "boundary_mismatch",
-              history_complete: false,
-            },
-            {
-              window_days: 30,
-              net_delta: null,
-              reported_usage_delta: null,
-              reported_usage_delta_discontinuity: false,
-              baseline_sampled_at: null,
-              actual_interval_seconds: null,
-              coverage: "unavailable",
-              coverage_reason: "missing_baseline",
-              history_complete: false,
-            },
-          ],
-        }}
-      />,
+      renderBalanceCard({
+        ...openRouter,
+        deltas: [
+          {
+            window_days: 7,
+            net_delta: -2.5,
+            reported_usage_delta: 10.5,
+            reported_usage_delta_discontinuity: false,
+            baseline_sampled_at: "2026-11-18T12:00:00Z",
+            actual_interval_seconds: 9 * 86_400,
+            coverage: "partial",
+            coverage_reason: "boundary_mismatch",
+            history_complete: false,
+          },
+          {
+            window_days: 30,
+            net_delta: null,
+            reported_usage_delta: null,
+            reported_usage_delta_discontinuity: false,
+            baseline_sampled_at: null,
+            actual_interval_seconds: null,
+            coverage: "unavailable",
+            coverage_reason: "missing_baseline",
+            history_complete: false,
+          },
+        ],
+      }),
     );
 
     expect(screen.getAllByText("Partial coverage · actual 9 d")).toHaveLength(2);
@@ -159,19 +170,17 @@ describe("balance presentation", () => {
     }
 
     render(
-      <BalanceCard
-        balance={{
-          ...openRouter,
-          deltas: [
-            {
-              ...current7d,
-              reported_usage_delta: 20,
-              reported_usage_delta_discontinuity: true,
-            },
-            ...openRouter.deltas.filter((delta) => delta.window_days === 30),
-          ],
-        }}
-      />,
+      renderBalanceCard({
+        ...openRouter,
+        deltas: [
+          {
+            ...current7d,
+            reported_usage_delta: 20,
+            reported_usage_delta_discontinuity: true,
+          },
+          ...openRouter.deltas.filter((delta) => delta.window_days === 30),
+        ],
+      }),
     );
 
     expect(screen.getByText("Discontinuity")).toBeTruthy();

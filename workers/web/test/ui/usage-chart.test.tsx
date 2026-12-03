@@ -3,7 +3,9 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RollingUsageSection } from "@/components/usage-range";
+import { RollingUsageSection } from "@bilan/ui";
+
+import { usagePresentation } from "@/plugins/subscriptions-meta";
 import { buildPopulatedRange } from "@/stories/fixtures";
 
 interface CapturedBar {
@@ -81,7 +83,7 @@ describe("rolling usage charts", () => {
       ],
     };
 
-    render(<RollingUsageSection range={sparse} mode="compact" />);
+    render(<RollingUsageSection range={sparse} mode="compact" presentations={usagePresentation} />);
 
     expect(captured.bars.map((bar) => bar.dataKey)).toEqual([
       "value",
@@ -153,7 +155,9 @@ describe("rolling usage charts", () => {
       ],
     };
 
-    render(<RollingUsageSection range={stepOnly} mode="compact" />);
+    render(
+      <RollingUsageSection range={stepOnly} mode="compact" presentations={usagePresentation} />,
+    );
 
     expect(captured.bars.map((bar) => bar.dataKey)).toEqual(["requests"]);
     expect(captured.areas).toHaveLength(0);
