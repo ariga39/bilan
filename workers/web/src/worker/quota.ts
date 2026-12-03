@@ -1,5 +1,9 @@
-import type { D1Database } from "@cloudflare/workers-types";
-import { createDb } from "@bilan/shared/db";
+import {
+  quotaObservations as observations,
+  quotaWindows as windows,
+  createDb,
+} from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
 import type {
   QuotaAnomaly,
   QuotaAttempt,
@@ -9,56 +13,11 @@ import type {
   QuotaWindow,
   QuotaWindowStatus,
 } from "@bilan/shared";
+import { and, asc, desc, eq, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { dashboardAccountLabels, projectQuotaOverview } from "./dashboard-accounts";
 import type { Env } from "./types";
-
-interface LatestValidRow {
-  producer_id: string;
-  sample_id: string;
-  source: string;
-  account: string;
-  observer_machine: string;
-  sampled_at: string;
-  interval_seconds: number | null;
-  status: string;
-  time_anomaly: string | null;
-  error_summary: string | null;
-  ingested_at: string;
-  bucket_id: string | null;
-  slot: string | null;
-  label: string | null;
-  used_percent: number | null;
-  remaining_percent: number | null;
-  window_status: string | null;
-  resets_at: string | null;
-  window_duration_mins: number | null;
-}
-
-interface AttemptRow {
-  producer_id: string;
-  sample_id: string;
-  source: string;
-  account: string;
-  observer_machine: string;
-  sampled_at: string;
-  interval_seconds: number | null;
-  status: string;
-  time_anomaly: string | null;
-  error_summary: string | null;
-  ingested_at: string;
-  is_anomaly: number;
-  rank_number: number;
-}
-
-interface MutableSubject {
-  source: string;
-  account: string;
-  latest_valid: QuotaObservation | null;
-  latest_attempt: QuotaAttempt | null;
-  anomalies: Array<QuotaAnomaly>;
-}
 
 const PASSIVE_STALE_AFTER_SECONDS = 24 * 60 * 60;
 const MAX_ANOMALIES_PER_SUBJECT = 5;
@@ -69,74 +28,13 @@ const CLOCK_SKEW_TOLERANCE_SECONDS = 5 * 60;
 
 const FUTURE_CLOCK_ANOMALY = "future_clock_skew";
 
-const LATEST_VALID_WITH_WINDOWS = `WITH assessed AS (
-  SELECT rowid AS insertion_order,
-         producer_id, sample_id, source, account, observer_machine, sampled_at,
-         interval_seconds, status, time_anomaly, error_summary, ingested_at,
-         CASE
-           WHEN time_anomaly IS NOT NULL
-             OR julianday(sampled_at) > julianday(ingested_at) + (? / 86400.0)
-           THEN 1 ELSE 0
-         END AS is_anomaly
-  FROM quota_observations
-  WHERE status = 'ok'
-), latest_valid AS (
-  SELECT producer_id, sample_id, source, account, observer_machine, sampled_at,
-         interval_seconds, status, time_anomaly, error_summary, ingested_at,
-         ROW_NUMBER() OVER (
-           PARTITION BY source, account
-           ORDER BY sampled_at DESC, ingested_at DESC, insertion_order DESC
-         ) AS rank_number
-  FROM assessed
-  WHERE is_anomaly = 0
-)
-SELECT l.producer_id, l.sample_id, l.source, l.account, l.observer_machine,
-       l.sampled_at, l.interval_seconds, l.status, l.time_anomaly, l.error_summary,
-       l.ingested_at,
-       w.bucket_id, w.slot, w.label, w.used_percent, w.remaining_percent,
-       w.status AS window_status, w.resets_at, w.window_duration_mins
-FROM latest_valid l
-LEFT JOIN quota_windows w
-  ON w.producer_id = l.producer_id AND w.sample_id = l.sample_id
-WHERE l.rank_number = 1
-ORDER BY l.source, l.account, w.bucket_id,
-         CASE w.slot
-           WHEN 'rolling' THEN 0
-           WHEN '5h' THEN 1
-           WHEN 'weekly' THEN 2
-           WHEN 'monthly' THEN 3
-           ELSE 4
-         END,
-         w.slot`;
-
-// The latest non-anomalous attempt and the newest anomalous attempts are
-// selected separately so a failed/empty sample cannot hide the latest valid
-// windows, and an anomaly cannot silently replace them. The anomaly test
-// includes future-clock skew even when the upstream flag is absent.
-const LATEST_ATTEMPTS_WITH_ANOMALIES = `WITH assessed AS (
-  SELECT rowid AS insertion_order,
-         producer_id, sample_id, source, account, observer_machine, sampled_at,
-         interval_seconds, status, time_anomaly, error_summary, ingested_at,
-         CASE
-           WHEN time_anomaly IS NOT NULL
-             OR julianday(sampled_at) > julianday(ingested_at) + (? / 86400.0)
-           THEN 1 ELSE 0
-         END AS is_anomaly
-  FROM quota_observations
-), ranked AS (
-  SELECT producer_id, sample_id, source, account, observer_machine, sampled_at,
-         interval_seconds, status, time_anomaly, error_summary, ingested_at,
-         is_anomaly,
-         ROW_NUMBER() OVER (
-           PARTITION BY source, account, is_anomaly
-           ORDER BY sampled_at DESC, ingested_at DESC, insertion_order DESC
-         ) AS rank_number
-  FROM assessed
-)
-SELECT * FROM ranked
-WHERE (is_anomaly = 0 AND rank_number = 1)
-   OR (is_anomaly = 1 AND rank_number <= ?)
-ORDER BY source, account, is_anomaly, sampled_at DESC, ingested_at DESC`;
+function anomalyExpression() {
+  return sql<number>`CASE
+    WHEN ${observations.timeAnomaly} IS NOT NULL
+      OR julianday(${observations.sampledAt}) > julianday(${observations.ingestedAt}) + (${CLOCK_SKEW_TOLERANCE_SECONDS} / 86400.0)
+    THEN 1 ELSE 0
+  END`;
+}
 
 function parseTimestamp(value: string | null): number | null {
   if (value === null) {
@@ -221,6 +119,17 @@ function subjectFor(
   return subject;
 }
 
+interface MutableSubject {
+  source: string;
+  account: string;
+  latest_valid: QuotaObservation | null;
+  latest_attempt: QuotaAttempt | null;
+  anomalies: Array<QuotaAnomaly>;
+}
+
+type LatestValidRow = Awaited<ReturnType<typeof loadLatestValidRows>>[number];
+type AttemptRow = Awaited<ReturnType<typeof loadAttemptRows>>[number];
+
 function validObservation(row: LatestValidRow, nowMs: number): QuotaObservation {
   const age = ageSeconds(nowMs, row.sampled_at);
   return {
@@ -266,6 +175,175 @@ function attemptView(row: AttemptRow, nowMs: number): QuotaAttempt {
   };
 }
 
+async function loadLatestValidRows(database: BilanDb) {
+  const assessed = database.$with("assessed").as(
+    database
+      .select({
+        insertion_order: sql<number>`${observations}.rowid`.as("insertion_order"),
+        producer_id: observations.producerId,
+        sample_id: observations.sampleId,
+        source: observations.source,
+        account: observations.account,
+        observer_machine: observations.observerMachine,
+        sampled_at: observations.sampledAt,
+        interval_seconds: observations.intervalSeconds,
+        status: observations.status,
+        time_anomaly: observations.timeAnomaly,
+        error_summary: observations.errorSummary,
+        ingested_at: observations.ingestedAt,
+        is_anomaly: anomalyExpression().as("is_anomaly"),
+      })
+      .from(observations)
+      .where(eq(observations.status, "ok")),
+  );
+  const latestValid = database.$with("latest_valid").as(
+    database
+      .select({
+        producer_id: assessed.producer_id,
+        sample_id: assessed.sample_id,
+        source: assessed.source,
+        account: assessed.account,
+        observer_machine: assessed.observer_machine,
+        sampled_at: assessed.sampled_at,
+        interval_seconds: assessed.interval_seconds,
+        status: assessed.status,
+        time_anomaly: assessed.time_anomaly,
+        error_summary: assessed.error_summary,
+        ingested_at: assessed.ingested_at,
+        rank_number: sql<number>`ROW_NUMBER() OVER (
+          PARTITION BY ${assessed.source}, ${assessed.account}
+          ORDER BY ${assessed.sampled_at} DESC, ${assessed.ingested_at} DESC,
+                   ${assessed.insertion_order} DESC
+        )`.as("rank_number"),
+      })
+      .from(assessed)
+      .where(eq(assessed.is_anomaly, 0)),
+  );
+
+  return database
+    .with(assessed, latestValid)
+    .select({
+      producer_id: latestValid.producer_id,
+      sample_id: latestValid.sample_id,
+      source: latestValid.source,
+      account: latestValid.account,
+      observer_machine: latestValid.observer_machine,
+      sampled_at: latestValid.sampled_at,
+      interval_seconds: latestValid.interval_seconds,
+      status: latestValid.status,
+      time_anomaly: latestValid.time_anomaly,
+      error_summary: latestValid.error_summary,
+      ingested_at: latestValid.ingested_at,
+      bucket_id: windows.bucketId,
+      slot: windows.slot,
+      label: windows.label,
+      used_percent: windows.usedPercent,
+      remaining_percent: windows.remainingPercent,
+      window_status: windows.status,
+      resets_at: windows.resetsAt,
+      window_duration_mins: windows.windowDurationMins,
+    })
+    .from(latestValid)
+    .leftJoin(
+      windows,
+      and(
+        eq(windows.producerId, latestValid.producer_id),
+        eq(windows.sampleId, latestValid.sample_id),
+      ),
+    )
+    .where(eq(latestValid.rank_number, 1))
+    .orderBy(
+      asc(latestValid.source),
+      asc(latestValid.account),
+      asc(windows.bucketId),
+      sql`CASE ${windows.slot}
+        WHEN 'rolling' THEN 0
+        WHEN '5h' THEN 1
+        WHEN 'weekly' THEN 2
+        WHEN 'monthly' THEN 3
+        ELSE 4
+      END`,
+      asc(windows.slot),
+    );
+}
+
+async function loadAttemptRows(database: BilanDb) {
+  const assessed = database.$with("assessed").as(
+    database
+      .select({
+        insertion_order: sql<number>`${observations}.rowid`.as("insertion_order"),
+        producer_id: observations.producerId,
+        sample_id: observations.sampleId,
+        source: observations.source,
+        account: observations.account,
+        observer_machine: observations.observerMachine,
+        sampled_at: observations.sampledAt,
+        interval_seconds: observations.intervalSeconds,
+        status: observations.status,
+        time_anomaly: observations.timeAnomaly,
+        error_summary: observations.errorSummary,
+        ingested_at: observations.ingestedAt,
+        is_anomaly: anomalyExpression().as("is_anomaly"),
+      })
+      .from(observations),
+  );
+  const ranked = database.$with("ranked").as(
+    database
+      .select({
+        producer_id: assessed.producer_id,
+        sample_id: assessed.sample_id,
+        source: assessed.source,
+        account: assessed.account,
+        observer_machine: assessed.observer_machine,
+        sampled_at: assessed.sampled_at,
+        interval_seconds: assessed.interval_seconds,
+        status: assessed.status,
+        time_anomaly: assessed.time_anomaly,
+        error_summary: assessed.error_summary,
+        ingested_at: assessed.ingested_at,
+        is_anomaly: assessed.is_anomaly,
+        rank_number: sql<number>`ROW_NUMBER() OVER (
+          PARTITION BY ${assessed.source}, ${assessed.account}, ${assessed.is_anomaly}
+          ORDER BY ${assessed.sampled_at} DESC, ${assessed.ingested_at} DESC,
+                   ${assessed.insertion_order} DESC
+        )`.as("rank_number"),
+      })
+      .from(assessed),
+  );
+
+  return database
+    .with(assessed, ranked)
+    .select({
+      producer_id: ranked.producer_id,
+      sample_id: ranked.sample_id,
+      source: ranked.source,
+      account: ranked.account,
+      observer_machine: ranked.observer_machine,
+      sampled_at: ranked.sampled_at,
+      interval_seconds: ranked.interval_seconds,
+      status: ranked.status,
+      time_anomaly: ranked.time_anomaly,
+      error_summary: ranked.error_summary,
+      ingested_at: ranked.ingested_at,
+      is_anomaly: ranked.is_anomaly,
+      rank_number: ranked.rank_number,
+    })
+    .from(ranked)
+    .where(
+      or(
+        and(eq(ranked.is_anomaly, 0), eq(ranked.rank_number, 1)),
+        and(eq(ranked.is_anomaly, 1), lte(ranked.rank_number, MAX_ANOMALIES_PER_SUBJECT)),
+      ),
+    )
+    .orderBy(
+      asc(ranked.source),
+      asc(ranked.account),
+      asc(ranked.is_anomaly),
+      desc(ranked.sampled_at),
+      desc(ranked.ingested_at),
+    );
+}
+
 /**
  * Latest valid quota per (source, account).
  *
@@ -278,21 +356,18 @@ function attemptView(row: AttemptRow, nowMs: number): QuotaAttempt {
  * clock.
  */
 export async function getQuotaOverview(
-  db: D1Database,
+  database: BilanDb,
   now: Date = new Date(),
 ): Promise<QuotaResponse> {
   const nowMs = now.getTime();
-  const [validResult, attemptResult] = await Promise.all([
-    db.prepare(LATEST_VALID_WITH_WINDOWS).bind(CLOCK_SKEW_TOLERANCE_SECONDS).all<LatestValidRow>(),
-    db
-      .prepare(LATEST_ATTEMPTS_WITH_ANOMALIES)
-      .bind(CLOCK_SKEW_TOLERANCE_SECONDS, MAX_ANOMALIES_PER_SUBJECT)
-      .all<AttemptRow>(),
+  const [validRows, attemptRows] = await Promise.all([
+    loadLatestValidRows(database),
+    loadAttemptRows(database),
   ]);
 
   const subjects = new Map<string, MutableSubject>();
 
-  for (const row of validResult.results) {
+  for (const row of validRows) {
     const subject = subjectFor(subjects, row.source, row.account);
     const latest = subject.latest_valid ?? validObservation(row, nowMs);
     subject.latest_valid = latest;
@@ -314,7 +389,7 @@ export async function getQuotaOverview(
     }
   }
 
-  for (const row of attemptResult.results) {
+  for (const row of attemptRows) {
     const subject = subjectFor(subjects, row.source, row.account);
     if (row.is_anomaly === 0) {
       subject.latest_attempt = attemptView(row, nowMs);
@@ -336,10 +411,10 @@ export const quotaRoutes = new Hono<{ Bindings: Env }>();
 
 quotaRoutes.get("/api/v1/quotas", async (context) => {
   const now = new Date();
-  const db = context.env.DB;
+  const database = createDb(context.env.DB);
   const [quota, labels] = await Promise.all([
-    getQuotaOverview(db, now),
-    dashboardAccountLabels(createDb(db)),
+    getQuotaOverview(database, now),
+    dashboardAccountLabels(database),
   ]);
   context.header("cache-control", "no-store");
   return context.json(projectQuotaOverview(quota, now, labels));

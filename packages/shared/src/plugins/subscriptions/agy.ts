@@ -32,6 +32,14 @@ function agyQuotaPool(model: string): AgyQuotaPool | null {
   return family ? THIRD_PARTY_POOL : null;
 }
 
+function normalizeAgyUsage(usage: { model: string; effort: string }) {
+  const match = /^(?:google\/)?(gemini-.+)-(low|medium|high)$/u.exec(normalizeModel(usage.model));
+  if (!match) {
+    return usage;
+  }
+  return { model: match[1] ?? usage.model, effort: usage.effort || match[2] || "" };
+}
+
 export const agyPlugin = {
   id: "agy",
   slug: "google",
@@ -51,6 +59,7 @@ export const agyPlugin = {
     hasPerAccountUsage: true,
     unattributedAccounts: UNATTRIBUTED_ACCOUNTS,
     rateProviders: ["google", "anthropic", "openai"],
+    normalizeUsage: normalizeAgyUsage,
     isExcludedFromValuation: () => false,
     resolveRateModel: agyRateModel,
   },

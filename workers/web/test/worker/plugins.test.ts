@@ -184,6 +184,23 @@ describe("provider plugin registries", () => {
     expect(subscriptionPlugin("opencode")?.quota.quotaPoolForModel).toBeUndefined();
   });
 
+  it("normalizes legacy Gemini usage through the AGY plugin with explicit effort precedence", () => {
+    const normalize = subscriptionPlugin("agy")?.usage.normalizeUsage;
+    expect(normalize).toBeDefined();
+    expect(normalize?.({ model: "Google/Gemini-4-Neon-High", effort: "" })).toEqual({
+      model: "gemini-4-neon",
+      effort: "high",
+    });
+    expect(normalize?.({ model: "gemini-4-neon-low", effort: "medium" })).toEqual({
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+    expect(normalize?.({ model: "anthropic/claude-test", effort: "" })).toEqual({
+      model: "anthropic/claude-test",
+      effort: "",
+    });
+  });
+
   it("excludes Codex auto-review from both API-equivalent price and coverage", () => {
     const codex = SUBSCRIPTION_PLUGINS.find((plugin) => plugin.id === "codex");
     expect(codex?.usage.isExcludedFromValuation("codex-auto-review")).toBe(true);

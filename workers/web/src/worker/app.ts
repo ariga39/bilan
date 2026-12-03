@@ -1,6 +1,7 @@
 import {
   DEFAULT_TIMEZONE,
   currentMonthInTimeZone,
+  isBalanceProvider,
   isQuotaRange,
   isQuotaHistoryWindow,
   isQuotaResetLimit,
@@ -14,7 +15,6 @@ import {
 import { Hono } from "hono";
 import { createDb } from "@bilan/shared/db";
 
-import { isBalanceProvider } from "./queries";
 import { readBalanceHistory, readOverview, readUsageRange } from "./public-reads";
 import { getQuotaResets } from "./quota-resets";
 import { getQuotaHistory } from "./quota-history";
