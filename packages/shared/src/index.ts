@@ -208,7 +208,7 @@ export interface UsageValuation {
   usd: number | null;
   priced: number;
   /** Logged units explicitly outside the API-equivalent pricing estimate. */
-  excluded?: number;
+  excluded?: number | undefined;
   missing: Array<string>;
 }
 

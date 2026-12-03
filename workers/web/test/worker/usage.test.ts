@@ -1,5 +1,6 @@
 import type { OverviewResponse, UsageRangeResponse } from "@bilan/shared";
 import { currentMonthInTimeZone } from "@bilan/shared";
+import { usageRangeResponseSchema } from "@bilan/shared/schemas";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,7 +53,7 @@ describe("GET /api/v1/overview usage", () => {
       model: "unknown-fixture",
     });
 
-    const hourly = await range("?tz=UTC&window=24h");
+    const hourly = usageRangeResponseSchema.parse(await range("?tz=UTC&window=24h"));
     for (const rows of [(await overview("?tz=UTC&month=2026-12")).usage.rows, hourly.rows]) {
       expect(rows).toEqual(
         expect.arrayContaining([
