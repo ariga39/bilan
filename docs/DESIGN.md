@@ -481,7 +481,7 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - Daily rows group by local date, source, account (AGY), accounting basis and unit kind.
 - `GET /api/v1/usage/range?tz=Asia/Shanghai&window=24h` (`24h` | `7d` | `30d`):
   - A bounded UTC-hour range independent of the selected calendar month. It always includes the current partial hour; `range_start` is the first inclusive hour, `range_end` is exclusive, and `current_hour_start` names the partial hour. `24h` returns hourly points while `7d`/`30d` group the same hourly buckets into local daily points.
-  - Series stay split by `(source, account, accounting_basis, unit_kind)` with account populated for AGY and retain per-column counts, `NULL` counters, and `is_partial`. `cache_hit_rate` is weighted cached input / input tokens only when both counters cover the same units and the input denominator is positive; missing or incompatible coverage and zero denominators stay `null` (unavailable), never a fabricated `0%`.
+  - Series stay split by `(source, account, accounting_basis, unit_kind)` with account populated for AGY and retain per-column counts, `NULL` counters, and `is_partial`. `cache_hit_rate` divides summed cached tokens by summed total input (for AGY, fresh input plus cache reads) only when both counters cover the same units and the input denominator is positive; missing or incompatible coverage and zero denominators stay `null` (unavailable), never a fabricated `0%`.
 - `GET /api/v1/balances/history?provider=openrouter&days=30`:
   - Balance time-series for sparklines/tables.
 

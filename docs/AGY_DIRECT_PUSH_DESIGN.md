@@ -281,8 +281,8 @@ Only `transcript.jsonl` lines with `"type": "PLANNER_RESPONSE"` are counted as m
 | `account` | Mapped account alias from `account_timeline.json` (fallback `"unattributed"`) |
 | `actor_kind` | `"machine"` |
 | `actor_id` | Configured `machine` alias (e.g., `"win-laptop"`) |
-| `model` | Raw `PLANNER_RESPONSE.model` (e.g., `"gemini-4-neon-medium"`, fallback `"unknown"`) |
-| `effort` | `""` (effort is already embedded in `model` string; do not fabricate) |
+| `model` | Stored raw from `PLANNER_RESPONSE.model` (e.g., `"gemini-4-neon-medium"`, fallback `"unknown"`) |
+| `effort` | `""` (stored by the shipper; the read API splits a Gemini low/medium/high suffix into model and effort) |
 | `bucket_start` | UTC hour floor of `PLANNER_RESPONSE.created_at` (`YYYY-MM-DDTHH:00:00Z`) |
 | `unit_kind` | `"step"` |
 | `unit_count` | Count of `PLANNER_RESPONSE` records in that bucket |
@@ -293,6 +293,8 @@ Only `transcript.jsonl` lines with `"type": "PLANNER_RESPONSE"` are counted as m
 | `uncached_tokens` / `cache_write_tokens` / `reasoning_tokens` | `null` (`*_counted = 0`) — never fabricated as `0` |
 | `accounting_basis` | `"agy-transcript-v1"` |
 | `source_version` | `agy_version` from `account_timeline.json` (fallback `"unknown"`) |
+
+AGY input and cache reads are separate. The cache hit rate divides cache reads by fresh input plus cache reads. API value prices fresh input, cached input and output separately using the base model rate.
 
 **Deduplication and hourly replacements**:
 - Within a host, deduplicate steps by `(conversation_id, step_index)`.

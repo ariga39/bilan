@@ -1,3 +1,4 @@
+import { inputIncludingCache } from "@bilan/shared";
 import type { UsageBreakdownRow, UsageCounters } from "@bilan/shared";
 import snapshot from "./api-rates.json";
 
@@ -19,7 +20,13 @@ const flashNames = new Set([
 
 function ratesFor(row: ModelUsage): Rates | undefined {
   const provider =
-    row.source === "codex" ? "openai" : row.source === "opencode" ? "opencode-go" : null;
+    row.source === "agy"
+      ? "google"
+      : row.source === "codex"
+        ? "openai"
+        : row.source === "opencode"
+          ? "opencode-go"
+          : null;
   if (!provider) {
     return undefined;
   }
@@ -39,7 +46,8 @@ export function bucketValue(row: ModelUsage, rate = ratesFor(row)): number | nul
   if (!rate) {
     return null;
   }
-  const { input_tokens: input, output_tokens: output, cached_tokens: cached } = row;
+  const { input_tokens: rawInput, output_tokens: output, cached_tokens: cached } = row;
+  const input = inputIncludingCache(row.source, rawInput, cached);
   if (
     input === null ||
     output === null ||

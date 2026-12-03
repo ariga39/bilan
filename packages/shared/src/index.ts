@@ -318,6 +318,18 @@ export interface UsageRangeResponse {
   series: Array<UsageRangeSeries>;
 }
 
+/** AGY transcripts report fresh input and cache reads as separate counters. */
+export function inputIncludingCache(
+  source: string,
+  input: number | null,
+  cached: number | null,
+): number | null {
+  if (source !== "agy" || input === null) {
+    return input;
+  }
+  return cached === null ? null : input + cached;
+}
+
 /**
  * Cache hit rate is the weighted cached-token share of input tokens. It is
  * unavailable unless both counters were reported over the same requests and
@@ -333,11 +345,13 @@ export function cacheHitRate(
     | "cached_tokens"
     | "cached_counted"
   >,
+  source = "",
 ): number | null {
+  const totalInput = inputIncludingCache(source, counters.input_tokens, counters.cached_tokens);
   if (
-    counters.input_tokens === null ||
+    totalInput === null ||
     counters.cached_tokens === null ||
-    counters.input_tokens <= 0 ||
+    totalInput <= 0 ||
     counters.input_counted <= 0 ||
     counters.input_counted !== counters.cached_counted ||
     // Every complete request has both counters. Equal partial counts alone
@@ -347,5 +361,5 @@ export function cacheHitRate(
   ) {
     return null;
   }
-  return counters.cached_tokens / counters.input_tokens;
+  return counters.cached_tokens / totalInput;
 }
