@@ -26,9 +26,15 @@ Usage values each hourly bucket using versioned D1 rates synced daily from model
 
 ```text
 migrations/                 D1 schema
-packages/shared/            Shared API types, schemas, and timezone helpers
-workers/ingest/             Scoped Push endpoint + scheduled balance pulls
-workers/web/                TanStack Start SSR app + read API
+packages/shared/            Provider-agnostic API types, schemas, registries, and time/valuation helpers
+packages/ui/                Reusable dashboard primitives and domain base components
+packages/codex/             Subscription domain plugin + ChatGPT card/descriptor
+packages/agy/               Subscription domain plugin + Google AI card/descriptor
+packages/opencode/          Subscription domain plugin + OpenCode card/descriptor
+packages/openrouter/        Balance domain plugin + UI descriptor + ingest adapter
+packages/deepseek/          Balance domain plugin + UI descriptor + ingest adapter
+workers/ingest/             Scoped Push endpoint, scheduled balance pulls, and provider assembly
+workers/web/                TanStack Start SSR app (client UI, routes, query) + read API
 shippers/                   Standalone Python 3 stdlib host shippers
 acceptance/                 B5 multi-host acceptance entry points
 ops/                        Synthetic producer, systemd, and cron templates

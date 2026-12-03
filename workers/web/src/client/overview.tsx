@@ -21,7 +21,7 @@ import type { BalanceProvider } from "../plugins";
 import type { TimezoneSearch } from "../search";
 import { usageHref } from "../search";
 
-function QuotaCards({ quota }: { quota: OverviewResponse["quotas"] }) {
+export function QuotaCards({ quota }: { quota: OverviewResponse["quotas"] }) {
   const heroes = overviewQuotaDescriptors("quota-hero");
   const wides = overviewQuotaDescriptors("quota-wide");
   const renderCard = (descriptor: ReturnType<typeof overviewQuotaDescriptors>[number]) => {

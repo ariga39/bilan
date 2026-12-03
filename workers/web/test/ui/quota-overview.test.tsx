@@ -3,33 +3,11 @@ import { dashboardQuotaSubjects } from "@bilan/shared";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { overviewQuotaDescriptors } from "../../src/client-plugins";
+import { QuotaCards as QuotaOverview } from "@/overview";
 import { subscriptionPlugin } from "../../src/plugins";
 import { buildPopulatedOverview, FIXED_NOW, FIXTURE_MONTH } from "@/stories/fixtures";
 
 afterEach(cleanup);
-
-function QuotaOverview({ quota }: { quota: { subjects: Array<QuotaSubject> } }) {
-  const heroes = overviewQuotaDescriptors("quota-hero");
-  const wides = overviewQuotaDescriptors("quota-wide");
-  const renderCard = (descriptor: ReturnType<typeof overviewQuotaDescriptors>[number]) => {
-    const { Component } = descriptor.overviewQuota;
-    return (
-      <Component
-        key={descriptor.plugin.id}
-        subjects={quota.subjects.filter((subject) => subject.source === descriptor.plugin.id)}
-      />
-    );
-  };
-  return (
-    <div className="space-y-3.5">
-      <div className="mt-14 grid gap-x-4 gap-y-16 sm:mt-16 lg:grid-cols-2 lg:gap-y-4">
-        {heroes.map(renderCard)}
-      </div>
-      {wides.map(renderCard)}
-    </div>
-  );
-}
 
 function subject(overrides: Partial<QuotaSubject> = {}): QuotaSubject {
   return {

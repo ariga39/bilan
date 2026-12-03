@@ -411,20 +411,19 @@ Python 3 stdlib scripts (zero external dependencies), single-instance locked (`f
 ```ts
 export interface PullAdapter {
   readonly producerId: string;
-  readonly provider: BalanceProvider;
+  readonly provider: string;
   readonly providerLabel: string;
   readonly displayName: string;
   readonly expectedIntervalSeconds: number;
-  isEnabled(env: Env): boolean;
   pull(
-    env: Env,
+    apiKey: string,
     sampledAt: string,
     fetchImpl?: typeof fetch,
   ): Promise<Array<BalanceSnapshotInput>>;
 }
 ```
 
-- Balance collection runs every 30 minutes (`*/30 * * * *`). Each enabled balance adapter runs independently under `Promise.allSettled`.
+- Balance collection runs every 30 minutes (`*/30 * * * *`). Each configured balance adapter runs independently under `Promise.allSettled`. `workers/ingest/src/plugins.ts` binds `env.OPENROUTER_API_KEY` / `env.DEEPSEEK_API_KEY` to the provider package adapters; provider packages never receive the ingest `Env`.
 - Pull failures update `producers.last_attempt_at`, `last_status = 'error'`, and a sanitized `last_error`. The last successful heartbeat remains available.
 - **v1 Adapters**:
   1. `pull-openrouter`: `GET https://openrouter.ai/api/v1/credits` (secret `OPENROUTER_API_KEY`) → `balance_snapshots` (`USD`, `credit_limit = total_credits`, `cumulative_usage = total_usage`, `total_balance = total_credits - total_usage`).
@@ -433,10 +432,10 @@ export interface PullAdapter {
 
 #### Adding a Provider Plugin
 
-1. Register the provider in `packages/shared/src/plugins/` as a subscription or balance plugin, then export it through the domain registry. Identity, labels, producer metadata, accounting/valuation policy, and visibility rules belong there.
-2. Add the provider's entry to the exhaustive client presentation records under `workers/web/src/client/plugins/`: `SUBSCRIPTION_CLIENT_DESCRIPTORS` is a `Record<QuotaSource, SubscriptionClientDescriptor>` and `BALANCE_CLIENT_DESCRIPTORS` is a `Record<BalanceProvider, BalanceClientDescriptor>`. Every registered domain provider needs an entry even when the shared Usage, Quotas, and Balance views render it. A subscription descriptor carries the domain plugin, Usage order/accent, quota tab label/order, and the Overview quota slot registration (`quota-hero` or `quota-wide`, order, and `Component`); a balance descriptor carries the domain plugin, order, and accent (`line`, `title`, `icon`, `Icon`). Only the Overview card body is conditional: use the shared card shell for a real provider-specific card when the rendering differs, while the common views read descriptor metadata directly. Do not add duplicate provider maps or no-op wrappers elsewhere.
-3. If the provider is pull-based, add an adapter under `workers/ingest/src/pull/` using the shared HTTP request helper and register it in the exhaustive `PULL_ADAPTERS` record. Adapter producer metadata comes from the domain plugin; secrets stay in the ingest Worker environment, and existing timeout, redirect, sanitized-error, and `NULL` semantics must be preserved.
-4. Add focused behavior tests for registry/conformance invariants, provider-specific valuation or pool mapping, and pull adapter metadata/output/error behavior. Push-only sources use scoped producer configuration and do not add a pull adapter.
+1. Create `packages/<provider>/` with its own `package.json` and `tsconfig.json`. Export the domain plugin from `src/index.ts` (`.`), and the provider-specific card/UI descriptor from `src/ui.tsx` (`./ui`). Keep identity, labels, producer metadata, accounting/valuation policy, visibility rules, and the provider card together in that package.
+2. Register the domain plugin in `workers/web/src/plugins.ts` so `QuotaSource` / `BalanceProvider`, the registries, and the closed balance API validator stay exhaustive. Register the UI descriptor in `workers/web/src/client-plugins.ts`; `SUBSCRIPTION_CLIENT_DESCRIPTORS` and `BALANCE_CLIENT_DESCRIPTORS` are exhaustive records. A subscription descriptor carries the domain plugin, Usage order/accent, quota tab label/order, and the Overview quota slot registration (`quota-hero` or `quota-wide`, order, and `Component`); a balance descriptor carries the domain plugin, order, and accent (`line`, `title`, `icon`, `Icon`). Common Usage, Quotas, and Balance views read descriptor metadata directly; only the Overview card body is provider-specific.
+3. If the provider is pull-based, add `src/ingest.ts` (`./ingest`) with a narrow `PullAdapter` that receives only `apiKey`, register it in the exhaustive `PULL_ADAPTERS` record in `workers/ingest/src/plugins.ts`, and bind the secret there. Push-only providers use scoped producer configuration and do not export an empty `./ingest`. Preserve timeout, redirect, sanitized-error, and `NULL` semantics.
+4. Add focused behavior tests for registry/conformance invariants, provider-specific valuation or pool mapping, and pull adapter metadata/output/error behavior.
 
 ---
 
@@ -471,7 +470,10 @@ bilan/
 ├── migrations/
 │   └── 0001_initial.sql
 ├── packages/
-│   └── shared/                 # Shared TypeScript types, schema validation, SQL helpers
+│   ├── shared/                 # Provider-agnostic DTOs, schemas, registries, time/valuation helpers
+│   ├── ui/                     # Reusable dashboard primitives and domain base components
+│   ├── codex/ agy/ opencode/   # Subscription domain plugins + provider UI descriptors
+│   └── openrouter/ deepseek/   # Balance domain plugins + UI + narrow ingest adapters
 ├── workers/
 │   ├── ingest/                 # bilan-ingest (Hono POST /api/v1/ingest + Cron pullers)
 │   └── web/                    # bilan-web (TanStack Start SSR + Hono GET /api/v1/*)
