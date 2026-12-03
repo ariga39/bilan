@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { BALANCE_PROVIDERS } from "./plugins";
+import type { BalanceProvider } from "./plugins";
 import type {
   BalanceHistoryPoint,
   BalanceHistoryResponse,
@@ -19,7 +21,9 @@ import type {
   UsageSourceFreshness,
 } from "./index";
 
-const balanceProviderSchema = z.enum(["openrouter", "deepseek"]);
+const balanceProviderSchema = z.custom<BalanceProvider>((value) =>
+  BALANCE_PROVIDERS.some((provider) => provider === value),
+);
 const deltaWindowDaysSchema = z.union([z.literal(7), z.literal(30)]);
 const usageTokenColumnSchema = z.enum([
   "input_tokens",

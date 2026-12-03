@@ -16,6 +16,7 @@ import type {
   QuotaResetsInput,
   WeeklyQuotaInput,
 } from "@bilan/shared";
+import { createDb } from "@bilan/shared/db";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
@@ -81,7 +82,7 @@ const getQuotaHistoryData = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    return getQuotaHistory(env.DB, data);
+    return getQuotaHistory(createDb(env.DB), data);
   });
 
 const getWeeklyQuotaData = createServerFn({ method: "GET" })
@@ -93,7 +94,7 @@ const getWeeklyQuotaData = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    return getWeeklyQuotaValue(env.DB, data);
+    return getWeeklyQuotaValue(createDb(env.DB), data);
   });
 
 const getQuotaResetsData = createServerFn({ method: "GET" })
@@ -111,7 +112,7 @@ const getQuotaResetsData = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    return getQuotaResets(env.DB, data);
+    return getQuotaResets(createDb(env.DB), data);
   });
 
 export const dashboardServerSource: DashboardDataSource = {

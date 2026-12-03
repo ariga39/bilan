@@ -1,11 +1,7 @@
 import { DEFAULT_QUOTA_RESET_LIMIT, effectiveRemaining } from "@bilan/shared";
 import type { QuotaReset, QuotaResetsInput, QuotaResetsResponse } from "@bilan/shared";
-import {
-  createDb,
-  quotaObservations as observations,
-  quotaWindows as windows,
-} from "@bilan/shared/db";
-import type { D1Database } from "@cloudflare/workers-types";
+import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, isNotNull, not, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 
@@ -23,11 +19,10 @@ import {
 } from "./quota-observations";
 
 export async function getQuotaResets(
-  db: D1Database,
+  database: BilanDb,
   input: QuotaResetsInput,
   now = new Date(),
 ): Promise<QuotaResetsResponse> {
-  const database = createDb(db);
   const start = new Date(now.getTime() - Number.parseInt(input.range, 10) * DAY_MS);
   const used = sql<
     number | null
@@ -131,7 +126,7 @@ export async function getQuotaResets(
         asc(previous.slot),
       )
       .limit(input.limit ?? DEFAULT_QUOTA_RESET_LIMIT),
-    dashboardAccountLabels(db, input.source),
+    dashboardAccountLabels(database, input.source),
   ]);
   const resets = rows.flatMap((row): Array<QuotaReset> =>
     row.beforeSample === null

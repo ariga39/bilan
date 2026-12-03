@@ -1,5 +1,7 @@
 import { inputIncludingCache } from "./index";
 import type { UsageCounters } from "./index";
+import { subscriptionPlugin } from "./plugins";
+import type { RateModelLookup } from "./plugins";
 
 export interface ModelRate {
   input_per_mtok: number;
@@ -26,35 +28,8 @@ export type ValuationCounters = { source: string } & Pick<
   | "output_counted"
 >;
 
-export function modelForRate(source: string, rawModel: string) {
-  const model = rawModel.trim().toLowerCase();
-  if (source === "agy") {
-    const name = model.replace(/^(?:google|anthropic|openai)\//u, "");
-    if (name.startsWith("gemini-")) {
-      return { provider: "google", model: name.replace(/-(low|medium|high)$/u, "") };
-    }
-    if (name.startsWith("claude-")) {
-      return { provider: "anthropic", model: name };
-    }
-    if (/^(?:gpt-|o\d)/u.test(name)) {
-      return { provider: "openai", model: name };
-    }
-    return null;
-  }
-  const provider = source === "codex" ? "openai" : source === "opencode" ? "opencode-go" : null;
-  if (provider === null) {
-    return null;
-  }
-  const prefix = provider + "/";
-  return { provider, model: model.startsWith(prefix) ? model.slice(prefix.length) : model };
-}
-
-export function agyQuotaPool(model: string): "Gemini Models" | "Claude and GPT models" | null {
-  const family = modelForRate("agy", model)?.provider;
-  if (family === "google") {
-    return "Gemini Models";
-  }
-  return family ? "Claude and GPT models" : null;
+export function modelForRate(source: string, rawModel: string): RateModelLookup | null {
+  return subscriptionPlugin(source)?.usage.resolveRateModel(rawModel) ?? null;
 }
 
 export function rateSourcePriority(source: string): number {
@@ -86,6 +61,7 @@ export function resolveRate(
 
 export function bucketValue(row: ValuationCounters, rate: ModelRate): number | null {
   const { input_tokens: rawInput, output_tokens: output, cached_tokens: cached } = row;
+  const plugin = subscriptionPlugin(row.source);
   const input = inputIncludingCache(row.source, rawInput, cached);
   if (
     input === null ||
@@ -98,20 +74,32 @@ export function bucketValue(row: ValuationCounters, rate: ModelRate): number | n
   const readRate = rate.cache_read_per_mtok ?? rate.input_per_mtok;
   const writeRate = rate.cache_write_per_mtok ?? rate.input_per_mtok;
   if (
-    (row.source === "agy" || readRate !== rate.input_per_mtok) &&
+    (plugin?.usage.tokenAccounting === "cache-separate" || readRate !== rate.input_per_mtok) &&
     (cached === null || row.cached_counted !== row.unit_count)
   ) {
     return null;
   }
   const writes = row.cache_write_tokens;
-  if (
-    row.source !== "opencode" &&
-    // AGY reports fresh input, cache reads and output. Estimate those observed fields.
-    (row.source !== "agy" || writes !== null) &&
-    writeRate !== rate.input_per_mtok &&
-    (writes === null || row.cache_write_counted !== row.unit_count)
-  ) {
-    return null;
+  switch (plugin?.usage.cacheWritePolicy ?? "required") {
+    case "required":
+      if (
+        writeRate !== rate.input_per_mtok &&
+        (writes === null || row.cache_write_counted !== row.unit_count)
+      ) {
+        return null;
+      }
+      break;
+    case "optional-null":
+      if (
+        writes !== null &&
+        writeRate !== rate.input_per_mtok &&
+        row.cache_write_counted !== row.unit_count
+      ) {
+        return null;
+      }
+      break;
+    case "use-reported":
+      break;
   }
   const read = readRate === rate.input_per_mtok ? 0 : (cached ?? 0);
   const write = writeRate === rate.input_per_mtok ? 0 : (writes ?? 0);

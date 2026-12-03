@@ -1,4 +1,4 @@
-import { effectiveRemaining, effectiveUsed } from "@bilan/shared";
+import { QUOTA_SOURCES, effectiveRemaining, effectiveUsed } from "@bilan/shared";
 import type {
   QuotaHistoryPoint,
   QuotaHistoryWindow,
@@ -56,7 +56,7 @@ export function sampledBetween(start: Date, end: Date) {
 export function validObservations(start: Date, now: Date, source?: QuotaSource) {
   return and(
     source === undefined
-      ? inArray(observations.source, ["agy", "codex", "opencode"])
+      ? inArray(observations.source, [...QUOTA_SOURCES])
       : eq(observations.source, source),
     eq(observations.status, "ok"),
     sampledBetween(start, now),

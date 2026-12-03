@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { createDb } from "@bilan/shared/db";
 import type {
   QuotaAnomaly,
   QuotaAttempt,
@@ -338,7 +339,7 @@ quotaRoutes.get("/api/v1/quotas", async (context) => {
   const db = context.env.DB;
   const [quota, labels] = await Promise.all([
     getQuotaOverview(db, now),
-    dashboardAccountLabels(db),
+    dashboardAccountLabels(createDb(db)),
   ]);
   context.header("cache-control", "no-store");
   return context.json(projectQuotaOverview(quota, now, labels));

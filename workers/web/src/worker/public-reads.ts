@@ -1,4 +1,5 @@
 import type { BalanceProvider } from "@bilan/shared";
+import { createDb } from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
 
 import {
@@ -16,20 +17,23 @@ export async function readOverview(
   const now = new Date();
   const [overview, labels] = await Promise.all([
     getOverview(db, now, input),
-    dashboardAccountLabels(db),
+    dashboardAccountLabels(createDb(db)),
   ]);
   return projectOverview(overview, now, labels);
 }
 
 export async function readUsageRange(db: D1Database, input: Parameters<typeof getUsageRange>[1]) {
-  const [range, labels] = await Promise.all([getUsageRange(db, input), dashboardAccountLabels(db)]);
+  const [range, labels] = await Promise.all([
+    getUsageRange(db, input),
+    dashboardAccountLabels(createDb(db)),
+  ]);
   return projectUsageRange(range, labels);
 }
 
 export async function readBalanceHistory(db: D1Database, provider: BalanceProvider, days: number) {
   const [history, labels] = await Promise.all([
     getBalanceHistory(db, provider, days),
-    dashboardAccountLabels(db),
+    dashboardAccountLabels(createDb(db)),
   ]);
   return projectBalanceHistory(history, labels);
 }

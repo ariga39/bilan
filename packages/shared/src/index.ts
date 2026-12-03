@@ -1,32 +1,33 @@
+import { BALANCE_PLUGINS, subscriptionPlugin } from "./plugins";
+import type { BalancePlugin, BalanceProvider } from "./plugins";
 import type { BucketAttribution } from "./time";
 
 export * from "./time";
 export * from "./quota-visibility";
-
-export const BALANCE_PROVIDERS = ["openrouter", "deepseek"] as const;
-export type BalanceProvider = (typeof BALANCE_PROVIDERS)[number];
+export * from "./plugins";
 
 export const DELTA_WINDOW_DAYS = [7, 30] as const;
 export type DeltaWindowDays = (typeof DELTA_WINDOW_DAYS)[number];
 
-export const PULL_PRODUCER_CONFIG: Record<
-  BalanceProvider,
-  {
-    producerId: string;
-    displayName: string;
-    expectedIntervalSeconds: number;
-  }
-> = {
-  openrouter: {
-    producerId: "pull-openrouter",
-    displayName: "OpenRouter balance",
-    expectedIntervalSeconds: 1800,
-  },
-  deepseek: {
-    producerId: "pull-deepseek",
-    displayName: "DeepSeek balance",
-    expectedIntervalSeconds: 1800,
-  },
+interface PullProducerConfig {
+  producerId: string;
+  displayName: string;
+  expectedIntervalSeconds: number;
+}
+
+function pullProducerConfig(plugin: BalancePlugin): PullProducerConfig {
+  return {
+    producerId: plugin.producerId,
+    displayName: plugin.displayName,
+    expectedIntervalSeconds: plugin.expectedIntervalSeconds,
+  };
+}
+
+const [openrouterBalance, deepseekBalance] = BALANCE_PLUGINS;
+
+export const PULL_PRODUCER_CONFIG: Record<BalanceProvider, PullProducerConfig> = {
+  [openrouterBalance.id]: pullProducerConfig(openrouterBalance),
+  [deepseekBalance.id]: pullProducerConfig(deepseekBalance),
 };
 
 export interface BalanceSnapshotInput {
@@ -315,7 +316,8 @@ export function inputIncludingCache(
   input: number | null,
   cached: number | null,
 ): number | null {
-  if (source !== "agy" || input === null) {
+  const plugin = subscriptionPlugin(source);
+  if (plugin?.usage.tokenAccounting !== "cache-separate" || input === null) {
     return input;
   }
   return cached === null ? null : input + cached;

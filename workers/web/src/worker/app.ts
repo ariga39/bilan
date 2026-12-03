@@ -12,6 +12,7 @@ import {
   isValidTimeZone,
 } from "@bilan/shared";
 import { Hono } from "hono";
+import { createDb } from "@bilan/shared/db";
 
 import { isBalanceProvider } from "./queries";
 import { readBalanceHistory, readOverview, readUsageRange } from "./public-reads";
@@ -91,7 +92,7 @@ app.get("/api/v1/quotas/history", async (context) => {
     return context.json({ error: "invalid_quota_query" }, 400);
   }
   context.header("cache-control", "no-store");
-  return context.json(await getQuotaHistory(context.env.DB, { source, range, window }));
+  return context.json(await getQuotaHistory(createDb(context.env.DB), { source, range, window }));
 });
 
 app.get("/api/v1/quotas/weekly-value", async (context) => {
@@ -102,7 +103,7 @@ app.get("/api/v1/quotas/weekly-value", async (context) => {
     return context.json({ error: "invalid_quota_query" }, 400);
   }
   context.header("cache-control", "no-store");
-  return context.json(await getWeeklyQuotaValue(context.env.DB, { source, weeks }));
+  return context.json(await getWeeklyQuotaValue(createDb(context.env.DB), { source, weeks }));
 });
 
 app.get("/api/v1/quotas/resets", async (context) => {
@@ -122,7 +123,7 @@ app.get("/api/v1/quotas/resets", async (context) => {
   }
   context.header("cache-control", "no-store");
   return context.json(
-    await getQuotaResets(context.env.DB, {
+    await getQuotaResets(createDb(context.env.DB), {
       range,
       source,
       window,

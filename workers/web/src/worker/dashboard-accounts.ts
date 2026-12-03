@@ -1,7 +1,9 @@
 import {
+  SUBSCRIPTION_PLUGINS,
   anonymizeUsageAccounts,
   buildDashboardAccountLabels,
   dashboardQuotaSubjects,
+  subscriptionPlugin,
 } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
@@ -10,14 +12,33 @@ import type {
   QuotaSource,
   UsageRangeResponse,
 } from "@bilan/shared";
-import { balanceSnapshots, createDb, quotaObservations, usageBuckets } from "@bilan/shared/db";
-import type { D1Database } from "@cloudflare/workers-types";
+import { balanceSnapshots, quotaObservations, usageBuckets } from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
 import { and, eq, gt, notInArray, or } from "drizzle-orm";
 
-const UNATTRIBUTED = ["default", "unattributed"];
+const accountUsageFilter = or(
+  ...SUBSCRIPTION_PLUGINS.filter((plugin) => plugin.usage.hasPerAccountUsage).map((plugin) => {
+    const legacy =
+      "legacyUnattributedAccounts" in plugin.usage
+        ? plugin.usage.legacyUnattributedAccounts
+        : undefined;
+    return and(
+      eq(usageBuckets.source, plugin.id),
+      (legacy?.length ?? 0) === 0
+        ? undefined
+        : notInArray(usageBuckets.account, [...(legacy ?? [])]),
+    );
+  }),
+);
 
-export async function dashboardAccountLabels(db: D1Database, source?: QuotaSource) {
-  const database = createDb(db);
+function isLegacyUnattributedAccount(row: { source: string; account: string }): number {
+  return Number(
+    subscriptionPlugin(row.source)?.usage.legacyUnattributedAccounts?.includes(row.account) ??
+      false,
+  );
+}
+
+export async function dashboardAccountLabels(database: BilanDb, source?: QuotaSource) {
   const quotaAndUsage = database
     .select({ source: quotaObservations.source, account: quotaObservations.account })
     .from(quotaObservations)
@@ -30,10 +51,7 @@ export async function dashboardAccountLabels(db: D1Database, source?: QuotaSourc
           and(
             source === undefined ? undefined : eq(usageBuckets.source, source),
             gt(usageBuckets.unitCount, 0),
-            or(
-              eq(usageBuckets.source, "agy"),
-              and(eq(usageBuckets.source, "codex"), notInArray(usageBuckets.account, UNATTRIBUTED)),
-            ),
+            accountUsageFilter,
           ),
         ),
     );
@@ -44,13 +62,11 @@ export async function dashboardAccountLabels(db: D1Database, source?: QuotaSourc
           .from(balanceSnapshots),
       )
     : quotaAndUsage);
-  // Historical unattributed Codex quota rows follow already numbered accounts.
-  const legacy = (row: { source: string; account: string }) =>
-    Number(row.source === "codex" && UNATTRIBUTED.includes(row.account));
+  // Historical legacy placeholders follow already numbered accounts.
   accounts.sort(
     (a, b) =>
       a.source.localeCompare(b.source) ||
-      legacy(a) - legacy(b) ||
+      isLegacyUnattributedAccount(a) - isLegacyUnattributedAccount(b) ||
       a.account.localeCompare(b.account),
   );
   return buildDashboardAccountLabels(accounts);

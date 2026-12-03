@@ -1,10 +1,14 @@
+import { subscriptionPlugin } from "./plugins";
 import type { QuotaAttempt, QuotaObservation, QuotaSubject } from "./index";
 
 const DAY_MS = 86_400_000;
 const FUTURE_CLOCK_TOLERANCE_MS = 5 * 60_000;
 
+const OPENCODE_VISIBILITY = subscriptionPlugin("opencode")?.quota.visibility;
+
 /** OpenCode Go keys older than this are omitted from the dashboard surface. */
-export const OPENCODE_QUOTA_VISIBILITY_MS = 7 * DAY_MS;
+export const OPENCODE_QUOTA_VISIBILITY_MS =
+  OPENCODE_VISIBILITY?.kind === "active-window" ? OPENCODE_VISIBILITY.maxAgeMs : 7 * DAY_MS;
 
 type ObservationLike = Pick<QuotaObservation, "sampled_at" | "time_anomaly">;
 
@@ -37,14 +41,15 @@ function trustworthyObservationMs(subject: QuotaSubject, nowMs: number): number 
  * timestamp never extends visibility.
  */
 export function isQuotaSubjectVisible(subject: QuotaSubject, now: Date): boolean {
-  if (subject.source !== "opencode") {
+  const visibility = subscriptionPlugin(subject.source)?.quota.visibility;
+  if (visibility?.kind !== "active-window") {
     return true;
   }
   const observedAt = trustworthyObservationMs(subject, now.getTime());
   if (observedAt === null) {
     return false;
   }
-  return now.getTime() - observedAt < OPENCODE_QUOTA_VISIBILITY_MS;
+  return now.getTime() - observedAt < visibility.maxAgeMs;
 }
 
 export function filterVisibleQuotaSubjects(
@@ -76,16 +81,7 @@ function publicAttempt(attempt: QuotaAttempt, fingerprint: string, label: string
 }
 
 function publicAccountPrefix(source: string): string {
-  if (source === "opencode") {
-    return "Go";
-  }
-  if (source === "codex") {
-    return "ChatGPT";
-  }
-  if (source === "agy") {
-    return "Google";
-  }
-  return source;
+  return subscriptionPlugin(source)?.accountPrefix ?? source;
 }
 
 function accountKey(source: string, account: string): string {
@@ -177,7 +173,11 @@ export function dashboardQuotaSubjects(
     labels,
   );
   const projected = accounts.map(({ subject, account }) =>
-    publicQuotaSubject(subject, account, subject.source === "opencode"),
+    publicQuotaSubject(
+      subject,
+      account,
+      subscriptionPlugin(subject.source)?.quota.stripWindowLabel ?? false,
+    ),
   );
   return filterVisibleQuotaSubjects(projected, now);
 }
