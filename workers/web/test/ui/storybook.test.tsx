@@ -1,7 +1,11 @@
 import { dashboardQuotaSubjects } from "@bilan/shared";
 import { subscriptionPlugin } from "../../src/plugins";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { QuotaCardShellStates } from "@/stories/ui/card-shell.stories";
+import { InteractiveSelectPills } from "@/stories/ui/select-pills.stories";
+import { InteractiveTimezone } from "@/stories/ui/timezone-select.stories";
 
 import {
   buildAgyMixedRange,
@@ -52,6 +56,40 @@ it("renders the empty quota story without account or window controls", async () 
   expect(screen.getByText("No weekly values")).toBeTruthy();
   expect(screen.queryByRole("group", { name: "Quota accounts" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+});
+
+describe("UI component stories", () => {
+  it("renders quota card shell caller warnings and same-source account grouping", () => {
+    render(<QuotaCardShellStates />);
+
+    expect(screen.getAllByText("ChatGPT#1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ChatGPT#2").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Latest attempt failed/u)).toBeTruthy();
+    expect(screen.getByText(/Latest attempt was empty/u)).toBeTruthy();
+    expect(screen.getByText(/Clock anomaly/u)).toBeTruthy();
+    expect(screen.getByText(/future_clock_skew/u)).toBeTruthy();
+  });
+
+  it("switches shared SelectPills state and reports the selected values", () => {
+    render(<InteractiveSelectPills />);
+
+    const windows = screen.getByRole("group", { name: "Rolling usage window" });
+    fireEvent.click(within(windows).getByRole("button", { name: "7d" }));
+    expect(within(windows).getByRole("button", { name: "7d" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    const formats = screen.getByRole("group", { name: "Number format" });
+    fireEvent.click(within(formats).getByRole("button", { name: "Exact" }));
+    expect(screen.getByText("7d · exact")).toBeTruthy();
+  });
+
+  it("switches the timezone select value", () => {
+    render(<InteractiveTimezone />);
+
+    fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "UTC" } });
+    expect(screen.getByText("Selected timezone: UTC")).toBeTruthy();
+  });
 });
 
 describe("Storybook fixtures", () => {
