@@ -14,6 +14,46 @@ export function isQuotaWeekCount(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 26;
 }
 
+export const QUOTA_HISTORY_WINDOWS = ["7d", "5h", "rolling", "monthly"] as const;
+export type QuotaHistoryWindow = (typeof QUOTA_HISTORY_WINDOWS)[number];
+export type WeeklyQuotaSource = Exclude<QuotaSource, "opencode">;
+
+export function isQuotaHistoryWindow(value: unknown): value is QuotaHistoryWindow {
+  return QUOTA_HISTORY_WINDOWS.some((window) => window === value);
+}
+
+export function isWeeklyQuotaSource(value: unknown): value is WeeklyQuotaSource {
+  return value === "codex" || value === "agy";
+}
+
+export interface QuotaHistoryInput {
+  source: QuotaSource;
+  range: QuotaRange;
+  window: QuotaHistoryWindow;
+}
+
+export interface WeeklyQuotaInput {
+  source: WeeklyQuotaSource;
+  weeks: number;
+}
+
+export const DEFAULT_QUOTA_RESET_LIMIT = 50;
+export function isQuotaResetLimit(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 200;
+}
+
+export interface QuotaResetsInput {
+  source?: QuotaSource | undefined;
+  range: QuotaRange;
+  window?: QuotaHistoryWindow | undefined;
+  midCycleOnly?: boolean | undefined;
+  limit?: number | undefined;
+}
+
+export interface QuotaResetsResponse {
+  generated_at: string;
+  resets: Array<QuotaReset>;
+}
 export interface QuotaSeriesIdentity {
   source: QuotaSource;
   account: string;
@@ -68,10 +108,13 @@ export interface QuotaReset extends QuotaSeriesIdentity {
   after_resets_at: string | null;
 }
 
-export interface QuotaHistoryResponse {
-  generated_at: string;
+export interface QuotaHistoryResponse extends QuotaResetsResponse {
   series: Array<QuotaHistorySeries>;
-  resets: Array<QuotaReset>;
+  available_windows: Array<{
+    source: QuotaSource;
+    account: string;
+    windows: Array<QuotaHistoryWindow>;
+  }>;
 }
 
 export interface WeeklyQuotaCycle {

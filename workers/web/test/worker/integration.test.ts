@@ -323,7 +323,7 @@ describe("push quota to read API integration", () => {
 
     const body = await overview();
     const subject = body.quotas.subjects.find(
-      (candidate) => candidate.source === "agy" && candidate.account === "agy-same-batch",
+      (candidate) => candidate.source === "agy" && candidate.account === "Google#1",
     );
     expect(subject?.latest_valid).toMatchObject({
       sample_id: "a-second",

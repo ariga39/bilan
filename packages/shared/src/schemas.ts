@@ -6,7 +6,6 @@ import type {
   BalanceHistorySeries,
   BalanceView,
   BalanceWindowDelta,
-  DailyUsageRow,
   MonthlyUsage,
   OverviewResponse,
   ProducerHealth,
@@ -16,7 +15,6 @@ import type {
   QuotaSubject,
   QuotaWindow,
   UsageBreakdownRow,
-  UsageDailyResponse,
   UsageRangeResponse,
   UsageSourceFreshness,
 } from "./index";
@@ -134,26 +132,6 @@ const monthlyUsageSchema: z.ZodType<MonthlyUsage> = z.object({
   is_stale: z.boolean(),
   source_freshness: z.array(usageSourceFreshnessSchema),
   rows: z.array(usageBreakdownRowSchema),
-});
-
-const dailyUsageRowSchema: z.ZodType<DailyUsageRow> = z.object({
-  account: z.string().nullish(),
-  valuation: valuationSchema,
-  source: z.string(),
-  accounting_basis: z.string(),
-  unit_kind: z.string(),
-  date: z.string(),
-  is_partial: z.boolean(),
-  partial_columns: z.array(usageTokenColumnSchema),
-  ...usageCountersShape,
-});
-
-export const usageDailyResponseSchema: z.ZodType<UsageDailyResponse> = z.object({
-  timezone: z.string(),
-  month: z.string(),
-  bucket_attribution: z.enum(["exact", "approximate"]),
-  bucket_attribution_note: z.string().nullable(),
-  rows: z.array(dailyUsageRowSchema),
 });
 
 const quotaWindowSchema: z.ZodType<QuotaWindow> = z.object({

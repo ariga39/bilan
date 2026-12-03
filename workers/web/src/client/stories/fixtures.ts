@@ -12,7 +12,6 @@ import type {
   BalanceProvider,
   BalanceView,
   BalanceWindowDelta,
-  DailyUsageRow,
   MonthlyUsage,
   OverviewResponse,
   ProducerHealth,
@@ -22,7 +21,6 @@ import type {
   QuotaWindow,
   UsageBreakdownRow,
   UsageCounters,
-  UsageDailyResponse,
   UsageRangePoint,
   UsageRangeResponse,
   UsageRangeSeries,
@@ -118,29 +116,6 @@ function usageRow(
   return {
     ...base,
     valuation: fixtureValuation(base, base.model),
-    is_partial: partialColumns.length > 0,
-    partial_columns: partialColumns,
-  };
-}
-
-function dailyRow(
-  date: string,
-  source: string,
-  accountingBasis: string,
-  values: CounterInput,
-  partialColumns: Array<UsageTokenColumn> = [],
-): DailyUsageRow {
-  const totals = counters(values);
-  return {
-    source,
-    accounting_basis: accountingBasis,
-    unit_kind: "request",
-    date,
-    ...totals,
-    valuation: fixtureValuation(
-      { ...totals, source },
-      source === "codex" ? "gpt-5" : "deepseek-v4",
-    ),
     is_partial: partialColumns.length > 0,
     partial_columns: partialColumns,
   };
@@ -684,88 +659,6 @@ const MONTHLY_ROWS: Array<UsageBreakdownRow> = [
   ),
 ];
 
-const DAILY_ROWS: Array<DailyUsageRow> = [
-  dailyRow("2026-11-23", "codex", "debitmetre-audit-v1", {
-    unitCount: 14,
-    input: 184_000,
-    cached: 121_000,
-    uncached: 63_000,
-    cacheWrite: 0,
-    output: 12_600,
-    reasoning: 3100,
-  }),
-  dailyRow("2026-11-24", "codex", "debitmetre-audit-v1", {
-    unitCount: 22,
-    input: 302_000,
-    cached: 201_000,
-    uncached: 101_000,
-    cacheWrite: 0,
-    output: 19_800,
-    reasoning: 5400,
-  }),
-  dailyRow("2026-11-24", "opencode", "orihsus-audit-v1", {
-    unitCount: 38,
-    input: 418_000,
-    cached: 290_000,
-    uncached: 128_000,
-    cacheWrite: 0,
-    output: 31_500,
-    reasoning: 8900,
-  }),
-  dailyRow("2026-11-25", "codex", "debitmetre-audit-v1", {
-    unitCount: 19,
-    input: 271_000,
-    cached: 180_000,
-    uncached: 91_000,
-    cacheWrite: 0,
-    output: 17_200,
-    reasoning: 4700,
-  }),
-  dailyRow(
-    "2026-11-25",
-    "opencode",
-    "orihsus-audit-v1",
-    {
-      unitCount: 44,
-      input: 506_000,
-      cached: null,
-      uncached: 506_000,
-      cacheWrite: null,
-      output: 38_400,
-      reasoning: 10_200,
-      coverageGaps: 1,
-    },
-    ["cached_tokens", "cache_write_tokens"],
-  ),
-  dailyRow("2026-11-26", "codex", "debitmetre-audit-v1", {
-    unitCount: 27,
-    input: 368_000,
-    cached: 249_000,
-    uncached: 119_000,
-    cacheWrite: 0,
-    output: 24_100,
-    reasoning: 6800,
-  }),
-  dailyRow("2026-11-26", "opencode", "orihsus-audit-v1", {
-    unitCount: 56,
-    input: 641_000,
-    cached: 442_000,
-    uncached: 199_000,
-    cacheWrite: 0,
-    output: 47_300,
-    reasoning: 12_500,
-  }),
-  dailyRow("2026-11-27", "codex", "debitmetre-audit-v1", {
-    unitCount: 11,
-    input: 149_000,
-    cached: 98_000,
-    uncached: 51_000,
-    cacheWrite: 0,
-    output: 10_400,
-    reasoning: 2900,
-  }),
-];
-
 const RANGE_HOUR_MS = 3_600_000;
 
 function rangePoint(
@@ -1181,24 +1074,6 @@ export function buildEmptyOverview(timezone: string, month: string): OverviewRes
       rows: [],
     },
     quotas: { generated_at: NOW, subjects: [] },
-  };
-}
-
-export function buildPopulatedDaily(timezone: string, month: string): UsageDailyResponse {
-  return {
-    timezone,
-    month,
-    ...bucketAttributionForMonth(month, timezone),
-    rows: month === FIXTURE_MONTH ? DAILY_ROWS : [],
-  };
-}
-
-export function buildEmptyDaily(timezone: string, month: string): UsageDailyResponse {
-  return {
-    timezone,
-    month,
-    ...bucketAttributionForMonth(month, timezone),
-    rows: [],
   };
 }
 

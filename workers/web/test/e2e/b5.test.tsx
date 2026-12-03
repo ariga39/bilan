@@ -1,5 +1,5 @@
-import type { OverviewResponse, UsageDailyResponse } from "@bilan/shared";
-import { overviewResponseSchema, usageDailyResponseSchema } from "@bilan/shared/schemas";
+import type { OverviewResponse } from "@bilan/shared";
+import { overviewResponseSchema } from "@bilan/shared/schemas";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -421,19 +421,6 @@ async function readRecordedCalls(ingestUrl: string, reset = false): Promise<Arra
   return raw.calls;
 }
 
-async function readDaily(webUrl: string): Promise<UsageDailyResponse> {
-  const response = await httpCall(
-    `${webUrl}/api/v1/usage/daily?tz=${encodeURIComponent(TIMEZONE)}&month=${MONTH}`,
-  );
-  expect(response.status, response.body).toBe(200);
-  const parsed = usageDailyResponseSchema.safeParse(JSON.parse(response.body));
-  expect(parsed.success, response.body).toBe(true);
-  if (!parsed.success) {
-    throw new Error("daily usage response did not match the shared schema");
-  }
-  return parsed.data;
-}
-
 interface DebitmetreState {
   producer_id: string;
   batch_seq: number;
@@ -723,7 +710,6 @@ describe("B5 multi-host acceptance", () => {
     );
 
     const overview = await readOverview(webUrl);
-    const daily = await readDaily(webUrl);
 
     expect(overview.producers.map((producer) => producer.producer_id).sort()).toEqual([
       "debitmetre-main",
@@ -783,10 +769,9 @@ describe("B5 multi-host acceptance", () => {
     // no fabricated zero total.
     expect(overview.usage.rows.some((row) => row.source === "agy")).toBe(false);
     expect(JSON.stringify(overview.usage)).not.toContain("agy");
-    expect(daily.rows.some((row) => row.source === "agy")).toBe(false);
 
     const agyQuota = overview.quotas.subjects.find(
-      (subject) => subject.source === "agy" && subject.account === "personal",
+      (subject) => subject.source === "agy" && subject.account === "Google#1",
     );
     expect(agyQuota?.latest_valid?.windows.map((window) => window.slot).sort()).toEqual([
       "five-hour",
@@ -798,7 +783,7 @@ describe("B5 multi-host acceptance", () => {
     ).toBe(42);
 
     const codexQuota = overview.quotas.subjects.find(
-      (subject) => subject.source === "codex" && subject.account === "work",
+      (subject) => subject.source === "codex" && subject.account === "ChatGPT#1",
     );
     expect(codexQuota?.latest_valid?.windows.map((window) => window.slot).sort()).toEqual([
       "primary",
@@ -809,7 +794,7 @@ describe("B5 multi-host acceptance", () => {
       .filter((subject) => subject.source === "opencode")
       .map((subject) => subject.account)
       .sort();
-    expect(openCodeQuotaAccounts).toEqual(["fp_a", "fp_b"]);
+    expect(openCodeQuotaAccounts).toEqual(["Go#1", "Go#2"]);
 
     // The fixed historical replay stays available through the monthly overview.
     expect(overview.usage.rows.map((row) => row.actor_id)).toEqual(

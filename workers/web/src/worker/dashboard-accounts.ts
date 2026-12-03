@@ -3,60 +3,104 @@ import {
   buildDashboardAccountLabels,
   dashboardQuotaSubjects,
 } from "@bilan/shared";
-import type { QuotaSubject } from "@bilan/shared";
-import { createDb, quotaObservations, usageBuckets } from "@bilan/shared/db";
+import type {
+  BalanceHistoryResponse,
+  OverviewResponse,
+  QuotaResponse,
+  QuotaSource,
+  UsageRangeResponse,
+} from "@bilan/shared";
+import { balanceSnapshots, createDb, quotaObservations, usageBuckets } from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
-import { and, eq, gt, ne, notInArray, or } from "drizzle-orm";
+import { and, eq, gt, notInArray, or } from "drizzle-orm";
 
-export async function dashboardAccountLabels(db: D1Database) {
+const UNATTRIBUTED = ["default", "unattributed"];
+
+export async function dashboardAccountLabels(db: D1Database, source?: QuotaSource) {
   const database = createDb(db);
-  const unattributed = ["default", "unattributed"];
-  const results = await database
+  const quotaAndUsage = database
     .select({ source: quotaObservations.source, account: quotaObservations.account })
     .from(quotaObservations)
-    .where(
-      or(
-        ne(quotaObservations.source, "codex"),
-        notInArray(quotaObservations.account, unattributed),
-      ),
-    )
+    .where(source === undefined ? undefined : eq(quotaObservations.source, source))
     .union(
       database
         .select({ source: usageBuckets.source, account: usageBuckets.account })
         .from(usageBuckets)
         .where(
           and(
+            source === undefined ? undefined : eq(usageBuckets.source, source),
             gt(usageBuckets.unitCount, 0),
             or(
               eq(usageBuckets.source, "agy"),
-              and(eq(usageBuckets.source, "codex"), notInArray(usageBuckets.account, unattributed)),
+              and(eq(usageBuckets.source, "codex"), notInArray(usageBuckets.account, UNATTRIBUTED)),
             ),
           ),
         ),
     );
-  results.sort((a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account));
-  return buildDashboardAccountLabels(results);
+  const accounts = await (source === undefined
+    ? quotaAndUsage.union(
+        database
+          .select({ source: balanceSnapshots.provider, account: balanceSnapshots.account })
+          .from(balanceSnapshots),
+      )
+    : quotaAndUsage);
+  // Historical unattributed Codex quota rows follow already numbered accounts.
+  const legacy = (row: { source: string; account: string }) =>
+    Number(row.source === "codex" && UNATTRIBUTED.includes(row.account));
+  accounts.sort(
+    (a, b) =>
+      a.source.localeCompare(b.source) ||
+      legacy(a) - legacy(b) ||
+      a.account.localeCompare(b.account),
+  );
+  return buildDashboardAccountLabels(accounts);
 }
 
-export function publicCodexQuotaHashes(
-  subjects: Array<QuotaSubject>,
+export function projectQuotaOverview(
+  quota: QuotaResponse,
   now: Date,
   labels: ReadonlyMap<string, string>,
-): Array<QuotaSubject> {
-  return subjects.flatMap((subject) =>
-    subject.source === "codex" && /^[0-9a-f]{64}$/u.test(subject.account)
-      ? dashboardQuotaSubjects([subject], now, labels)
-      : [subject],
-  );
+): QuotaResponse {
+  return { ...quota, subjects: dashboardQuotaSubjects(quota.subjects, now, labels) };
 }
 
-export function publicCodexUsageAccounts<
-  T extends { source: string; account?: string | null | undefined },
->(rows: Array<T>, labels: ReadonlyMap<string, string>): Array<T> {
-  const projected = anonymizeUsageAccounts(rows, labels);
-  return rows.map((row, index) =>
-    row.source === "codex" ? (projected[index] ?? { ...row, account: null }) : row,
+export function projectOverview(
+  overview: OverviewResponse,
+  now: Date,
+  labels: ReadonlyMap<string, string>,
+): OverviewResponse {
+  const balances = anonymizeUsageAccounts(
+    overview.balances.map((balance) => ({ source: balance.provider, ...balance })),
+    labels,
   );
+  return {
+    ...overview,
+    balances: balances.map(({ source: _source, ...balance }) => balance),
+    usage: { ...overview.usage, rows: anonymizeUsageAccounts(overview.usage.rows, labels) },
+    quotas: projectQuotaOverview(overview.quotas, now, labels),
+  };
+}
+
+export function projectUsageRange(
+  range: UsageRangeResponse,
+  labels: ReadonlyMap<string, string>,
+): UsageRangeResponse {
+  return {
+    ...range,
+    rows: anonymizeUsageAccounts(range.rows, labels),
+    series: anonymizeUsageAccounts(range.series, labels),
+  };
+}
+
+export function projectBalanceHistory(
+  history: BalanceHistoryResponse,
+  labels: ReadonlyMap<string, string>,
+): BalanceHistoryResponse {
+  const series = anonymizeUsageAccounts(
+    history.series.map((item) => ({ source: history.provider, ...item })),
+    labels,
+  );
+  return { ...history, series: series.map(({ source: _source, ...item }) => item) };
 }
 
 export function publicQuotaSeries<

@@ -1,193 +1,250 @@
-import { effectiveRemaining, effectiveUsed } from "@bilan/shared";
+import {
+  anonymizeUsageAccounts,
+  effectiveUsed,
+  OPENCODE_QUOTA_VISIBILITY_MS,
+  QUOTA_HISTORY_WINDOWS,
+} from "@bilan/shared";
 import type {
+  QuotaHistoryInput,
   QuotaHistoryPoint,
   QuotaHistoryResponse,
+  QuotaHistorySeries,
   QuotaRange,
   QuotaReset,
-  QuotaSeriesIdentity,
-  QuotaSource,
 } from "@bilan/shared";
+import {
+  createDb,
+  quotaObservations as observations,
+  quotaWindows as windows,
+} from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
+import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
+import {
+  DAY_MS,
+  detectQuotaReset,
+  ingestedEpoch,
+  observationIdentity,
+  observationWindowJoin,
+  quotaSeriesKey,
+  sampledBetween,
+  sampledEpoch,
+  sampleFields,
+  trustworthyClock,
+  validObservations,
+  windowKind,
+  windowMatches,
+} from "./quota-observations";
 
-export const DAY_MS = 86_400_000;
+const PAGE_SIZE = 8000;
+const BUCKET_MS: Record<QuotaRange, number> = { "7d": 3_600_000, "30d": 14_400_000, "90d": DAY_MS };
+const rowId = sql<number>`${observations}.rowid`;
 
-type Sample = Omit<QuotaHistoryPoint, "reset_before"> & { window_duration_mins: number | null };
-type WindowRow = QuotaSeriesIdentity & Sample;
-
-interface ObservedSeries {
-  identity: QuotaSeriesIdentity;
-  samples: Array<Sample>;
+interface Cursor {
+  sampled_at: string;
+  row_id: number;
+  ingested_epoch: number;
+  bucket_id: string;
+  slot: string;
 }
 
-// Keep both endpoints of each equal run, and both neighbors of a scheduled
-// crossing even when the provider keeps reporting the old reset and percentages.
-const COMPRESS_HISTORY = `
-  , distinct_samples AS (
-    SELECT *,
-      ROW_NUMBER() OVER (
-        PARTITION BY source, account, bucket_id, slot, sampled
-        ORDER BY ingested DESC, insertion_order DESC
-      ) AS rank
-    FROM valid
-  ), effective AS (
-    SELECT *, COALESCE(remaining_percent, 100 - used_percent) AS remaining,
-      COALESCE(used_percent, 100 - remaining_percent) AS used
-    FROM distinct_samples
-    WHERE rank = 1
-  ), neighbors AS (
-    SELECT *,
-      LAG(sampled) OVER series AS prev_sampled, LEAD(sampled) OVER series AS next_sampled,
-      LAG(remaining) OVER series AS prev_remaining, LEAD(remaining) OVER series AS next_remaining,
-      LAG(used) OVER series AS prev_used, LEAD(used) OVER series AS next_used,
-      LAG(resets_at) OVER series AS prev_reset, LEAD(resets_at) OVER series AS next_reset
-    FROM effective
-    WINDOW series AS (PARTITION BY source, account, bucket_id, slot ORDER BY sampled)
-  )
-  SELECT source, account, bucket_id, slot, sampled_at,
-         used_percent, remaining_percent, resets_at, status, window_duration_mins
-  FROM neighbors
-  WHERE prev_sampled IS NULL OR next_sampled IS NULL
-    OR remaining IS NOT prev_remaining OR remaining IS NOT next_remaining
-    OR used IS NOT prev_used OR used IS NOT next_used
-    OR resets_at IS NOT prev_reset OR resets_at IS NOT next_reset
-    OR (prev_sampled < julianday(prev_reset) AND julianday(prev_reset) <= sampled)
-    OR (sampled < julianday(resets_at) AND julianday(resets_at) <= next_sampled)
-  ORDER BY sampled
-`;
+function activeAccounts(database: ReturnType<typeof createDb>, now: Date) {
+  // Match Overview: successful, empty, and failed trustworthy attempts count.
+  return database
+    .selectDistinct({ account: observations.account })
+    .from(observations)
+    .where(
+      and(
+        eq(observations.source, "opencode"),
+        trustworthyClock,
+        sampledBetween(
+          new Date(now.getTime() - OPENCODE_QUOTA_VISIBILITY_MS),
+          new Date(now.getTime() + 300_000),
+        ),
+        gt(sampledEpoch, (now.getTime() - OPENCODE_QUOTA_VISIBILITY_MS) / 1000),
+        lte(sampledEpoch, (now.getTime() + 300_000) / 1000),
+      ),
+    );
+}
 
-export async function readObservedSeries(
-  db: D1Database,
-  start: Date,
+function historyScope(
+  database: ReturnType<typeof createDb>,
+  input: QuotaHistoryInput,
   now: Date,
-  sources: ReadonlyArray<QuotaSource>,
-  mode: "history" | "weekly",
-): Promise<Array<ObservedSeries>> {
-  const { results } = await db
-    .prepare(`
-    WITH valid AS (
-      SELECT o.source, o.account, w.bucket_id, w.slot, o.sampled_at,
-             w.used_percent, w.remaining_percent,
-             CASE WHEN julianday(w.resets_at) > julianday('1970-01-01') THEN w.resets_at END AS resets_at,
-             w.status, w.window_duration_mins, julianday(o.sampled_at) AS sampled,
-             julianday(o.ingested_at) AS ingested, o.rowid AS insertion_order
-      FROM quota_observations o JOIN quota_windows w USING (producer_id, sample_id)
-      WHERE o.source IN (${sources.map(() => "?").join(", ")})
-        AND o.status = 'ok' AND o.time_anomaly IS NULL
-        AND julianday(o.sampled_at) <= julianday(o.ingested_at) + 5.0 / 1440
-        AND julianday(o.sampled_at) BETWEEN julianday(?) AND julianday(?)
-    )
-    ${
-      mode === "history"
-        ? COMPRESS_HISTORY
-        : `
-      SELECT source, account, bucket_id, slot, sampled_at,
-             used_percent, remaining_percent, resets_at, status, window_duration_mins
-      FROM valid
-      ORDER BY sampled, ingested DESC, insertion_order DESC
-    `
-    }
-  `)
-    .bind(...sources, start.toISOString(), now.toISOString())
-    .all<WindowRow>();
-  const grouped = new Map<string, ObservedSeries>();
-  for (const { source, account, bucket_id, slot, ...sample } of results) {
-    const key = JSON.stringify([source, account, bucket_id, slot]);
-    let group = grouped.get(key);
-    if (!group) {
-      group = { identity: { source, account, bucket_id, slot }, samples: [] };
-      grouped.set(key, group);
-    }
-    const last = group.samples.at(-1);
-    if (last && Date.parse(last.sampled_at) === Date.parse(sample.sampled_at)) {
-      continue;
-    }
-    group.samples.push(sample);
-  }
-  return [...grouped.values()];
+  active: Array<string> | undefined,
+) {
+  const start = new Date(now.getTime() - Number.parseInt(input.range, 10) * DAY_MS);
+  return and(
+    validObservations(start, now, input.source),
+    active === undefined
+      ? undefined
+      : inArray(
+          observations.account,
+          database
+            .select({ account: sql<string>`value` })
+            .from(sql`json_each(${JSON.stringify(active)})`),
+        ),
+  );
 }
 
-export function detectQuotaReset(
-  identity: QuotaSeriesIdentity,
-  prev: Sample,
-  curr: Sample,
-): QuotaReset | null {
-  const before = effectiveUsed(prev);
-  const after = effectiveUsed(curr);
-  if (before === null || after === null) {
-    return null;
+export function quotaHistoryPage(
+  database: ReturnType<typeof createDb>,
+  input: QuotaHistoryInput,
+  now: Date,
+  active?: Array<string>,
+  cursor?: Cursor,
+) {
+  return database
+    .select({
+      ...observationIdentity,
+      ...sampleFields,
+      row_id: rowId,
+      ingested_epoch: ingestedEpoch,
+      duration: windows.windowDurationMins,
+    })
+    .from(observations)
+    .innerJoin(windows, observationWindowJoin)
+    .where(
+      and(
+        historyScope(database, input, now, active),
+        windowMatches(input.window),
+        cursor
+          ? sql<boolean>`(${observations.sampledAt}, -${ingestedEpoch}, -${rowId}, ${windows.bucketId}, ${windows.slot}) >
+      (${cursor.sampled_at}, ${-cursor.ingested_epoch}, ${-cursor.row_id}, ${cursor.bucket_id}, ${cursor.slot})`
+          : undefined,
+        // Expose the cursor's time bound to the index independently of the tuple.
+        cursor ? sql<boolean>`${observations.sampledAt} >= ${cursor.sampled_at}` : undefined,
+      ),
+    )
+    .orderBy(
+      asc(observations.sampledAt),
+      desc(ingestedEpoch),
+      desc(rowId),
+      asc(windows.bucketId),
+      asc(windows.slot),
+    )
+    .limit(PAGE_SIZE);
+}
+
+interface Run {
+  series: QuotaHistorySeries;
+  pending: QuotaHistoryPoint;
+  previousValid: QuotaHistoryPoint | null;
+}
+
+function retain(run: Run, point: QuotaHistoryPoint) {
+  if (run.series.points.at(-1) !== point) {
+    run.series.points.push(point);
   }
-  const reset = prev.resets_at === null ? 0 : Date.parse(prev.resets_at);
-  const scheduled = Date.parse(prev.sampled_at) < reset && reset <= Date.parse(curr.sampled_at);
-  if (!scheduled && after > before - 5) {
-    return null;
-  }
-  return {
-    ...identity,
-    kind: scheduled ? "scheduled_reset" : "mid_cycle_reset",
-    reset_scope: scheduled ? null : after <= 5 ? "full" : "partial",
-    window_start: prev.sampled_at,
-    detected_at: curr.sampled_at,
-    before_remaining_percent: effectiveRemaining(prev),
-    after_remaining_percent: effectiveRemaining(curr),
-    before_resets_at: prev.resets_at,
-    after_resets_at: curr.resets_at,
-  };
 }
 
 export async function getQuotaHistory(
   db: D1Database,
-  range: QuotaRange,
-  source?: QuotaSource,
+  input: QuotaHistoryInput,
   now = new Date(),
 ): Promise<QuotaHistoryResponse> {
-  const start = new Date(now.getTime() - Number.parseInt(range, 10) * DAY_MS);
-  const [observed, labels] = await Promise.all([
-    readObservedSeries(db, start, now, source ? [source] : ["agy", "codex", "opencode"], "history"),
-    dashboardAccountLabels(db),
-  ]);
+  const database = createDb(db);
+  const active =
+    input.source === "opencode"
+      ? (await activeAccounts(database, now)).map((row) => row.account)
+      : undefined;
+  if (active?.length === 0) {
+    return { generated_at: now.toISOString(), series: [], resets: [], available_windows: [] };
+  }
+  const labelsQuery = dashboardAccountLabels(db, input.source);
+  const metadataQuery = database
+    .selectDistinct({ account: observations.account, window: windowKind })
+    .from(observations)
+    .innerJoin(windows, observationWindowJoin)
+    .where(and(historyScope(database, input, now, active), sql<boolean>`${windowKind} IS NOT NULL`))
+    .all();
+  const runs = new Map<string, Run>();
   const resets: Array<QuotaReset> = [];
-  const series = observed.map(({ identity, samples }) => {
-    const points: Array<QuotaHistoryPoint> = [];
-    let previous: Sample | undefined;
-    let plateauSize = 0;
-    for (const current of samples) {
-      const { window_duration_mins: _duration, ...sample } = current;
-      const event = previous ? detectQuotaReset(identity, previous, current) : null;
-      if (event) {
-        resets.push(event);
+  let cursor: Cursor | undefined;
+  for (;;) {
+    const rows = await quotaHistoryPage(database, input, now, active, cursor);
+    for (const {
+      source,
+      account,
+      bucket_id,
+      slot,
+      row_id: _id,
+      ingested_epoch: _ingested,
+      duration,
+      ...sample
+    } of rows) {
+      const identity = { source, account, bucket_id, slot };
+      const key = quotaSeriesKey(identity);
+      const time = Date.parse(sample.sampled_at);
+      const run = runs.get(key);
+      const valid = effectiveUsed(sample) !== null;
+      if (!run) {
+        const point = { ...sample, reset_before: false };
+        runs.set(key, {
+          series: { ...identity, window_duration_mins: duration, points: [point] },
+          pending: point,
+          previousValid: valid ? point : null,
+        });
+        continue;
       }
-      if (effectiveUsed(sample) !== null) {
-        previous = current;
+      const lastTime = Date.parse(run.pending.sampled_at);
+      if (lastTime === time) {
+        continue;
       }
-      const point = { ...sample, reset_before: event !== null };
-      const last = points.at(-1);
+      const reset = run.previousValid
+        ? detectQuotaReset(identity, run.previousValid, sample)
+        : null;
+      const boundary = reset !== null || valid !== (effectiveUsed(run.pending) !== null);
+      const point = { ...sample, reset_before: reset !== null };
       if (
-        !event &&
-        last &&
-        effectiveRemaining(last) === effectiveRemaining(point) &&
-        last.resets_at === point.resets_at
+        boundary ||
+        Math.floor(lastTime / BUCKET_MS[input.range]) !== Math.floor(time / BUCKET_MS[input.range])
       ) {
-        if (plateauSize >= 2) {
-          points.pop();
-        }
-        plateauSize += 1;
-      } else {
-        plateauSize = 1;
+        retain(run, run.pending);
       }
-      points.push(point);
+      if (boundary) {
+        retain(run, point);
+      }
+      if (reset) {
+        resets.push(reset);
+      }
+      run.pending = point;
+      run.series.window_duration_mins = duration;
+      if (valid) {
+        run.previousValid = point;
+      }
     }
-    return {
-      ...identity,
-      window_duration_mins: samples.at(-1)?.window_duration_mins ?? null,
-      points,
-    };
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+    cursor = rows.at(-1);
+  }
+  const series = Array.from(runs.values(), (run) => {
+    retain(run, run.pending);
+    return run.series;
   });
-  resets.sort((left, right) => Date.parse(right.detected_at) - Date.parse(left.detected_at));
+  const [metadata, labels] = await Promise.all([metadataQuery, labelsQuery]);
+  const available = new Map<string, Set<string>>();
+  for (const { account, window } of metadata) {
+    if (window !== null) {
+      const kinds = available.get(account) ?? new Set<string>();
+      kinds.add(window);
+      available.set(account, kinds);
+    }
+  }
+  resets.sort((a, b) => Date.parse(b.detected_at) - Date.parse(a.detected_at));
   return {
     generated_at: now.toISOString(),
     series: publicQuotaSeries(series, labels),
     resets: publicQuotaSeries(resets, labels),
+    available_windows: anonymizeUsageAccounts(
+      Array.from(available, ([account, kinds]) => ({
+        source: input.source,
+        account,
+        windows: QUOTA_HISTORY_WINDOWS.filter((kind) => kinds.has(kind)),
+      })),
+      labels,
+    ),
   };
 }

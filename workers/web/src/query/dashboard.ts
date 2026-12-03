@@ -3,9 +3,11 @@ import type {
   BalanceProvider,
   OverviewResponse,
   QuotaHistoryResponse,
-  QuotaRange,
+  QuotaHistoryInput,
+  QuotaResetsInput,
+  QuotaResetsResponse,
+  WeeklyQuotaInput,
   WeeklyQuotaResponse,
-  UsageDailyResponse,
   UsageRangeResponse,
   UsageRangeWindow,
 } from "@bilan/shared";
@@ -25,10 +27,10 @@ export interface UsageRangeInput {
 
 export interface DashboardDataSource {
   overview(input: UsageInput): Promise<OverviewResponse>;
-  daily(input: UsageInput): Promise<UsageDailyResponse>;
   range(input: UsageRangeInput): Promise<UsageRangeResponse>;
-  quotaHistory(range: QuotaRange): Promise<QuotaHistoryResponse>;
-  weeklyQuota(weeks: number): Promise<WeeklyQuotaResponse>;
+  quotaResets(input: QuotaResetsInput): Promise<QuotaResetsResponse>;
+  quotaHistory(input: QuotaHistoryInput): Promise<QuotaHistoryResponse>;
+  weeklyQuota(input: WeeklyQuotaInput): Promise<WeeklyQuotaResponse>;
   history(provider: BalanceProvider, days: number): Promise<BalanceHistoryResponse>;
 }
 
@@ -36,13 +38,6 @@ export const overviewQueryOptions = (dataSource: DashboardDataSource, search: Da
   queryOptions({
     queryKey: ["overview", search.tz, search.month],
     queryFn: () => dataSource.overview({ timezone: search.tz, month: search.month }),
-    staleTime: 60_000,
-  });
-
-export const usageDailyQueryOptions = (dataSource: DashboardDataSource, search: DashboardSearch) =>
-  queryOptions({
-    queryKey: ["usage-daily", search.tz, search.month],
-    queryFn: () => dataSource.daily({ timezone: search.tz, month: search.month }),
     staleTime: 60_000,
   });
 
@@ -69,16 +64,28 @@ export const historyQueryOptions = (
     staleTime: 60_000,
   });
 
-export const quotaHistoryQueryOptions = (dataSource: DashboardDataSource, range: QuotaRange) =>
+export const quotaHistoryQueryOptions = (
+  dataSource: DashboardDataSource,
+  input: QuotaHistoryInput,
+) =>
   queryOptions({
-    queryKey: ["quota-history", range],
-    queryFn: () => dataSource.quotaHistory(range),
+    queryKey: ["quota-history", input.source, input.range, input.window],
+    queryFn: () => dataSource.quotaHistory(input),
     staleTime: 60_000,
   });
 
-export const weeklyQuotaQueryOptions = (dataSource: DashboardDataSource, weeks = 12) =>
+export const weeklyQuotaQueryOptions = (dataSource: DashboardDataSource, input: WeeklyQuotaInput) =>
   queryOptions({
-    queryKey: ["quota-weekly-value", weeks],
-    queryFn: () => dataSource.weeklyQuota(weeks),
+    queryKey: ["quota-weekly-value", input.source, input.weeks],
+    queryFn: () => dataSource.weeklyQuota(input),
     staleTime: 60_000,
+  });
+
+const QUOTA_STALE_TIME = 5 * 60_000;
+
+export const quotaResetsQueryOptions = (dataSource: DashboardDataSource, input: QuotaResetsInput) =>
+  queryOptions({
+    queryKey: ["quota-resets", input],
+    queryFn: () => dataSource.quotaResets(input),
+    staleTime: QUOTA_STALE_TIME,
   });

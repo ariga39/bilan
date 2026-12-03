@@ -1,6 +1,6 @@
 import type { OverviewResponse, QuotaResponse } from "@bilan/shared";
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ingestWorker from "../../../ingest/src/index";
 import type { Env as IngestEnv } from "../../../ingest/src/types";
@@ -93,6 +93,10 @@ async function seedObservation(input: {
       .run();
   }
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(async () => {
   await env.DB.batch([
@@ -504,6 +508,8 @@ describe("B3 quota read query", () => {
   });
 
   it("sanitizes arbitrary upstream error summaries before public return", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-26T15:00:00Z"));
     const sentinel = "synthetic-secret-sentinel-must-never-return";
     const ctx = createExecutionContext();
     const ingestEnv: IngestEnv = {
@@ -570,11 +576,11 @@ describe("B3 quota read query", () => {
     const quotaBody: QuotaResponse = await quotaResponse.json();
     expect(JSON.stringify(quotaBody)).not.toContain(sentinel);
     const byAccount = new Map(quotaBody.subjects.map((subject) => [subject.account, subject]));
-    expect(byAccount.get("fp_error")?.latest_attempt).toMatchObject({
+    expect(byAccount.get("Go#2")?.latest_attempt).toMatchObject({
       status: "error",
       error_summary: "upstream_error",
     });
-    expect(byAccount.get("fp_empty")?.latest_attempt).toMatchObject({
+    expect(byAccount.get("Go#1")?.latest_attempt).toMatchObject({
       status: "empty",
       error_summary: null,
     });
@@ -661,7 +667,7 @@ describe("B3 quota read query", () => {
     expect(body.quotas.subjects).toHaveLength(1);
     expect(body.quotas.subjects[0]).toMatchObject({
       source: "opencode",
-      account: "fp_a",
+      account: "Go#1",
       latest_valid: {
         sample_id: "overview-fp-a",
         windows: [
@@ -743,7 +749,7 @@ describe("B3 quota read query", () => {
     expect(response.status).toBe(200);
     const body: OverviewResponse = await response.json();
     const agySubject = body.quotas.subjects.find(
-      (subject) => subject.source === "agy" && subject.account === "agy-main",
+      (subject) => subject.source === "agy" && subject.account === "Google#1",
     );
     expect(agySubject?.latest_valid).toMatchObject({ observer_machine: "studio-a" });
     const agyWindows = new Map(
@@ -767,7 +773,7 @@ describe("B3 quota read query", () => {
     });
 
     const codexSubject = body.quotas.subjects.find(
-      (subject) => subject.source === "codex" && subject.account === "codex-main",
+      (subject) => subject.source === "codex" && subject.account === "ChatGPT#1",
     );
     expect(codexSubject?.latest_valid?.windows).toEqual([
       expect.objectContaining({
@@ -800,7 +806,7 @@ describe("B3 quota read query", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body: QuotaResponse = await response.json();
     expect(body.subjects).toHaveLength(1);
-    expect(body.subjects[0]).toMatchObject({ source: "opencode", account: "fp_a" });
+    expect(body.subjects[0]).toMatchObject({ source: "opencode", account: "Go#1" });
     expect(body.subjects[0]?.latest_valid?.windows[0]?.used_percent).toBe(12);
   });
 

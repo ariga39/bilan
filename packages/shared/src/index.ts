@@ -243,25 +243,6 @@ export interface MonthlyUsage {
   rows: Array<UsageBreakdownRow>;
 }
 
-export interface DailyUsageRow extends UsageCounters {
-  account?: string | null | undefined;
-  valuation?: UsageValuation | undefined;
-  source: string;
-  accounting_basis: string;
-  unit_kind: string;
-  date: string;
-  is_partial: boolean;
-  partial_columns: Array<UsageTokenColumn>;
-}
-
-export interface UsageDailyResponse {
-  timezone: string;
-  month: string;
-  bucket_attribution: BucketAttribution;
-  bucket_attribution_note: string | null;
-  rows: Array<DailyUsageRow>;
-}
-
 export const USAGE_RANGE_WINDOWS = ["24h", "7d", "30d"] as const;
 export type UsageRangeWindow = (typeof USAGE_RANGE_WINDOWS)[number];
 

@@ -1,7 +1,9 @@
+import { isWeeklyWindow, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
 import type {
   QuotaHistoryResponse,
   QuotaHistorySeries,
-  QuotaRange,
+  QuotaHistoryInput,
+  QuotaHistoryWindow,
   QuotaReset,
   QuotaSeriesIdentity,
   WeeklyQuotaResponse,
@@ -41,21 +43,33 @@ function weeklyPools(scenario: QuotaStory): Array<QuotaSeriesIdentity> {
     return [];
   }
   if (scenario === "multi-account") {
-    return [codex, { ...codex, account: "codex-work" }, gemini, thirdParty];
+    return [
+      codex,
+      { ...codex, account: "codex-work" },
+      gemini,
+      thirdParty,
+      { ...gemini, account: "agy-work" },
+    ];
   }
   return [codex, gemini, thirdParty];
 }
 
-export function quotaHistoryFixture(range: QuotaRange, scenario: QuotaStory): QuotaHistoryResponse {
+export function quotaHistoryFixture(
+  { range, source, window }: QuotaHistoryInput,
+  scenario: QuotaStory,
+): QuotaHistoryResponse {
   const start = now - Number.parseInt(range, 10) * 24 * HOUR;
   const series: Array<QuotaHistorySeries> = [];
   const resets: Array<QuotaReset> = [];
   for (const identity of [
     ...weeklyPools(scenario),
     ...(scenario === "multi-account" ? [go] : []),
-  ]) {
+  ].filter((item) => item.source === source)) {
     const points: QuotaHistorySeries["points"] = [];
-    const mid = scenario === "mid-cycle" && identity.source === "codex";
+    const mid =
+      scenario === "mid-cycle" &&
+      identity.source === "agy" &&
+      identity.bucket_id === "Gemini Models";
     const point = (hour: number, remaining: number, resetHour: number, reset_before = false) => {
       const sampled_at = timestamp(hour);
       if (Date.parse(sampled_at) >= start) {
@@ -139,10 +153,22 @@ export function quotaHistoryFixture(range: QuotaRange, scenario: QuotaStory): Qu
       });
     }
   }
+  const kinds = new Map<string, Set<QuotaHistoryWindow>>();
+  for (const item of series) {
+    const windows = kinds.get(item.account) ?? new Set<QuotaHistoryWindow>();
+    windows.add(isWeeklyWindow(item) ? "7d" : "5h");
+    kinds.set(item.account, windows);
+  }
   return {
     generated_at: FIXED_NOW,
-    series,
-    resets: resets.sort((a, b) => b.detected_at.localeCompare(a.detected_at)),
+    series: series.filter((item) => window === (isWeeklyWindow(item) ? "7d" : "5h")),
+    resets:
+      window === "7d" ? resets.sort((a, b) => b.detected_at.localeCompare(a.detected_at)) : [],
+    available_windows: Array.from(kinds, ([account, windows]) => ({
+      source,
+      account,
+      windows: QUOTA_HISTORY_WINDOWS.filter((kind) => windows.has(kind)),
+    })),
   };
 }
 
@@ -158,7 +184,13 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
         const in_progress = lookback === 0;
         const insufficient = (in_progress && scenario === "insufficient") || lookback === 5;
         const partial = lookback === 2 && pool === 2;
-        const mid_cycle_resets = in_progress && scenario === "mid-cycle" && pool === 0 ? 1 : 0;
+        const mid_cycle_resets =
+          in_progress &&
+          scenario === "mid-cycle" &&
+          identity.source === "agy" &&
+          identity.bucket_id === "Gemini Models"
+            ? 1
+            : 0;
         const used_percent = insufficient ? 3 : in_progress ? 38 : 81;
         const price = ([68, 83, 56, 102, 93, 74][index % 6] ?? 68) + pool * 9;
         const model =

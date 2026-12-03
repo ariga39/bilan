@@ -67,22 +67,21 @@ export function resolveRate(
   bucketStart: string,
 ): ModelRate | undefined {
   const bucketTime = Date.parse(bucketStart);
-  let best = versions[0];
-  if (!best) {
-    return undefined;
-  }
-  let bestTime = Date.parse(best.effective_from);
+  let latest: EffectiveRate | undefined;
+  let manual: EffectiveRate | undefined;
   for (const version of versions) {
     const effective = Date.parse(version.effective_from);
     if (effective > bucketTime) {
       break;
     }
-    if (effective > bestTime) {
-      best = version;
-      bestTime = effective;
+    if (!latest || effective > Date.parse(latest.effective_from)) {
+      latest = version;
+    }
+    if (version.source === "manual") {
+      manual = version;
     }
   }
-  return best;
+  return manual ?? latest ?? versions[0];
 }
 
 export function bucketValue(row: ValuationCounters, rate: ModelRate): number | null {

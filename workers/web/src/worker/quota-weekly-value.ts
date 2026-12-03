@@ -1,20 +1,38 @@
-import { effectiveUsed, isWeeklyWindow } from "@bilan/shared";
-import type { QuotaSeriesIdentity, WeeklyQuotaCycle, WeeklyQuotaResponse } from "@bilan/shared";
+import { effectiveUsed, HOUR_MS } from "@bilan/shared";
+import type {
+  QuotaSeriesIdentity,
+  WeeklyQuotaInput,
+  WeeklyQuotaCycle,
+  WeeklyQuotaResponse,
+} from "@bilan/shared";
+import {
+  createDb,
+  quotaObservations as observations,
+  quotaWindows as windows,
+} from "@bilan/shared/db";
 import { agyQuotaPool } from "@bilan/shared/valuation";
 import type { D1Database } from "@cloudflare/workers-types";
+import { and, asc, desc, isNotNull, notInArray, or, sql } from "drizzle-orm";
 
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
-import { DAY_MS, detectQuotaReset, readObservedSeries } from "./quota-history";
+import {
+  DAY_MS,
+  detectQuotaReset,
+  ingestedEpoch,
+  observationIdentity,
+  observationWindowJoin,
+  quotaSeriesKey,
+  sampledEpoch,
+  sampleFields,
+  validObservations,
+  weeklyWindow,
+} from "./quota-observations";
+import type { QuotaSample } from "./quota-observations";
+import { weeklyUsage } from "./quota-weekly-usage";
 import { loadRateBook } from "./rates";
 import type { ValueBucket } from "./rates";
 
-const HOUR_MS = 3_600_000;
-
-type Usage = Parameters<ValueBucket>[0] & {
-  account: string;
-  unit_kind: string;
-  accounting_basis: string;
-};
+type Usage = Awaited<ReturnType<typeof weeklyUsage>>[number];
 
 interface Segment {
   start: string;
@@ -22,6 +40,7 @@ interface Segment {
   startUsed: number;
   endUsed: number;
   endsAtResetGap: boolean;
+  previousResetSample: string | null;
 }
 
 interface Cycle {
@@ -32,20 +51,12 @@ interface Cycle {
   midCycleResets: number;
 }
 
-type ObservedSeries = Awaited<ReturnType<typeof readObservedSeries>>[number];
-
-function splitCycles(
-  identity: QuotaSeriesIdentity,
-  samples: ObservedSeries["samples"],
-): Array<Cycle> {
+function splitCycles(identity: QuotaSeriesIdentity, samples: Array<QuotaSample>): Array<Cycle> {
   const cycles: Array<Cycle> = [];
   let previous: (typeof samples)[number] | undefined;
   let cycle: Cycle | undefined;
   let segment: Segment | undefined;
   for (const sample of samples) {
-    if (!isWeeklyWindow({ ...sample, slot: identity.slot })) {
-      continue;
-    }
     const used = effectiveUsed(sample);
     if (used === null) {
       continue;
@@ -71,6 +82,7 @@ function splitCycles(
         startUsed: used,
         endUsed: used,
         endsAtResetGap: false,
+        previousResetSample: event?.window_start ?? null,
       };
       cycle.segments.push(segment);
     }
@@ -103,20 +115,38 @@ function cycleValue(
   let usd: number | null = null;
   let used = 0;
   let cursor = 0;
+  const valueByModel = new Map<string, number>();
   for (const segment of cycle.segments) {
     const start = Date.parse(segment.start);
     const end = Date.parse(segment.end);
-    used += Math.max(0, segment.endUsed - segment.startUsed);
+    const consumption = Math.max(0, segment.endUsed - segment.startUsed);
+    used += consumption;
+    if (start >= end) {
+      continue;
+    }
+    const startHour = Math.floor(start / HOUR_MS) * HOUR_MS;
+    const sameHour = startHour === Math.floor(end / HOUR_MS) * HOUR_MS;
+    if (sameHour && consumption === 0) {
+      continue;
+    }
+    const min = sameHour ? startHour : start;
+    const prior =
+      segment.previousResetSample === null ? null : Date.parse(segment.previousResetSample);
     for (let bucket = buckets[cursor]; bucket; bucket = buckets[cursor]) {
       const hour = Date.parse(bucket.bucket_start);
       if (hour >= end) {
         break;
       }
+      // Moving the cursor only forward counts each hour's records once per cycle.
       cursor += 1;
-      if (hour < start || (segment.endsAtResetGap && hour + HOUR_MS > end)) {
+      if (
+        hour < min ||
+        (segment.endsAtResetGap && hour + HOUR_MS > end) ||
+        (prior !== null && hour < start && hour + HOUR_MS > prior)
+      ) {
         continue;
       }
-      const key = JSON.stringify([bucket.accounting_basis, bucket.unit_kind]);
+      const key = bucket.unit_kind;
       let group = coverage.get(key);
       if (!group) {
         group = { units: 0, pricedUnits: 0, models: new Map() };
@@ -131,20 +161,27 @@ function cycleValue(
       if (price.usd !== null) {
         usd = (usd ?? 0) + price.usd;
         group.pricedUnits += bucket.unit_count;
+        valueByModel.set(bucket.model, (valueByModel.get(bucket.model) ?? 0) + price.usd);
       }
     }
   }
-
-  // Calculate proportions within compatible units, then average the proportions.
-  let pricedRatio = 0;
+  // Accounting bases with the same unit are additive. When different units
+  // coexist, require the pricing threshold in each rather than adding them.
+  let ratio = coverage.size ? 1 : null;
   const models = new Map<string, number>();
   for (const group of coverage.values()) {
-    pricedRatio += group.pricedUnits / group.units;
-    for (const [model, units] of group.models) {
-      models.set(model, (models.get(model) ?? 0) + units / group.units / coverage.size);
+    ratio = Math.min(ratio ?? 1, group.pricedUnits / group.units);
+    if (usd === null) {
+      for (const [model, units] of group.models) {
+        models.set(model, (models.get(model) ?? 0) + units / group.units / coverage.size);
+      }
     }
   }
-  const ratio = coverage.size ? pricedRatio / coverage.size : null;
+  if (usd !== null) {
+    for (const [model, amount] of valueByModel) {
+      models.set(model, usd === 0 ? 0 : amount / usd);
+    }
+  }
   let status: WeeklyQuotaCycle["status"];
   if (used < 10) {
     status = "insufficient_sample";
@@ -177,44 +214,55 @@ function cycleValue(
 }
 
 function poolKey(source: string, account: string, pool: string | null) {
-  return JSON.stringify([source, account, source === "agy" ? pool : null]);
+  return `${source}\u0000${account}\u0000${source === "agy" ? (pool ?? "") : ""}`;
 }
 
 export async function getWeeklyQuotaValue(
   db: D1Database,
-  weeks: number,
+  { source, weeks }: WeeklyQuotaInput,
   now = new Date(),
 ): Promise<WeeklyQuotaResponse> {
   const start = new Date(now.getTime() - weeks * 7 * DAY_MS);
-  const observed = await readObservedSeries(db, start, now, ["agy", "codex"], "weekly");
-  const eligible = observed.flatMap(({ identity, samples }) => {
-    if (identity.account === "default" || identity.account === "unattributed") {
-      return [];
+  const database = createDb(db);
+  const samples = await database
+    .select({ ...observationIdentity, ...sampleFields })
+    .from(observations)
+    .innerJoin(windows, observationWindowJoin)
+    .where(
+      and(
+        validObservations(start, now, source),
+        weeklyWindow,
+        notInArray(observations.account, ["default", "unattributed"]),
+        or(isNotNull(windows.usedPercent), isNotNull(windows.remainingPercent)),
+      ),
+    )
+    .orderBy(asc(sampledEpoch), desc(ingestedEpoch), desc(sql`${observations}.rowid`));
+  const groups = new Map<string, { identity: QuotaSeriesIdentity; samples: Array<QuotaSample> }>();
+  for (const { source, account, bucket_id, slot, ...sample } of samples) {
+    const identity = { source, account, bucket_id, slot };
+    const key = quotaSeriesKey(identity);
+    const group = groups.get(key) ?? { identity, samples: [] };
+    if (!groups.has(key)) {
+      groups.set(key, group);
     }
-    const cycles = splitCycles(identity, samples).slice(-weeks);
-    return cycles.length ? [{ identity, cycles }] : [];
-  });
+    if (Date.parse(group.samples.at(-1)?.sampled_at ?? "") !== Date.parse(sample.sampled_at)) {
+      group.samples.push(sample);
+    }
+  }
+  const eligible = Array.from(groups.values(), ({ identity, samples }) => ({
+    identity,
+    cycles: splitCycles(identity, samples).slice(-weeks),
+  }));
   if (!eligible.length) {
     return { generated_at: now.toISOString(), series: [] };
   }
   const [usage, labels, value] = await Promise.all([
-    db
-      .prepare(`
-      SELECT source, account, model, bucket_start, accounting_basis, unit_kind, unit_count,
-             input_tokens, input_counted, cached_tokens, cached_counted, cache_write_tokens,
-             cache_write_counted, output_tokens, output_counted
-      FROM usage_buckets
-      WHERE source IN ('codex', 'agy') AND account NOT IN ('default', 'unattributed')
-        AND bucket_start >= ? AND bucket_start < ? AND unit_count > 0
-      ORDER BY bucket_start
-    `)
-      .bind(start.toISOString(), now.toISOString())
-      .all<Usage>(),
-    dashboardAccountLabels(db),
+    weeklyUsage(database, source, start, now),
+    dashboardAccountLabels(db, source),
     loadRateBook(db),
   ]);
   const byPool = new Map<string, Array<Usage>>();
-  for (const bucket of usage.results) {
+  for (const bucket of usage) {
     const key = poolKey(bucket.source, bucket.account, agyQuotaPool(bucket.model));
     const pool = byPool.get(key);
     if (pool) {

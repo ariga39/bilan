@@ -487,8 +487,6 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - **Balances**: latest `balance_snapshots` per `(provider, account, currency)` with `sampled_at` age, 7d/30d **Net Balance Change (`net_delta`)**, and (where available, e.g. OpenRouter) **Reported Usage Delta**.
   - **Quotas** (AGY, Codex & OpenCode Go): for each `(source, account)` (where `orihsus` uses `account = key_fingerprint`, and `telemetre` uses configured account aliases for `agy` and `codex`), windows from the **single latest `status = 'ok' AND time_anomaly IS NULL` observation** (with `resets_at` & `sampled_at` age), plus the latest non-future-anomalous attempt status/error and any `time_anomaly` warnings surfaced separately.
   - **Monthly Usage** (Codex, OpenCode Go and direct-push AGY): totals grouped by `(source, account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort)` with separate token columns, `unit_count`, `coverage_gaps`, and per-column completeness flags (`is_partial`). Accounts are populated for AGY and attributed Codex usage. AGY uses steps as its unit. Sources with no usage buckets in the selected month are omitted.
-- `GET /api/v1/usage/daily?tz=Asia/Shanghai&month=2026-11`:
-  - Daily rows group by local date, source, account, accounting basis and unit kind.
 - `GET /api/v1/usage/range?tz=Asia/Shanghai&window=24h` (`24h` | `7d` | `30d`):
   - A bounded UTC-hour range independent of the selected calendar month. It always includes the current partial hour; `range_start` is the first inclusive hour, `range_end` is exclusive, and `current_hour_start` names the partial hour. `24h` returns hourly points while `7d`/`30d` group the same hourly buckets into local daily points.
   - Series stay split by `(source, account, accounting_basis, unit_kind)` and retain per-column counts, `NULL` counters, and `is_partial`. `cache_hit_rate` divides summed cached tokens by summed total input (for AGY, fresh input plus cache reads) only when both counters cover the same units and the input denominator is positive; missing or incompatible coverage and zero denominators stay `null` (unavailable), never a fabricated `0%`.
@@ -496,16 +494,19 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - Balance time-series for sparklines/tables.
 - `GET /api/v1/quotas`:
   - Latest quota observations and windows, also included in Overview.
-- `GET /api/v1/quotas/history?range=30d`:
-  - Quota remaining series and reset events for `7d`, `30d` (default), or `90d`, with an optional `source=codex|agy|opencode` filter.
-- `GET /api/v1/quotas/weekly-value?weeks=12`:
-  - Observed and implied weekly API values for attributed Codex accounts and AGY quota pools. Accepts 1–26 weeks and defaults to 12.
+- `GET /api/v1/quotas/history?source=agy&range=30d&window=7d`
+  - Requires `source=codex|agy|opencode`. Selects one quota window and returns the observed series, its reset markers, and the available windows per anonymous account. The `7d`, `30d`, and `90d` ranges keep the latest observation in each UTC hour, four-hour block, and day respectively, plus the observations at reset and missing-data boundaries.
+- `GET /api/v1/quotas/weekly-value?source=agy&weeks=12`
+  - Requires `source=codex|agy`. Returns observed and implied weekly API values for attributed Codex accounts or AGY quota pools. Accepts 1–26 weeks and defaults to 12.
+- `GET /api/v1/quotas/resets?range=7d&limit=50`
+  - Defaults to weekly rollovers and all mid-cycle resets. Accepts optional `source`, `window`, and `midCycleOnly=true` filters. Returns at most 50 events by default and accepts limits from 1 to 200.
 
+All public read responses use stable anonymous account labels.
 ### Minimal v1 Page Sections
 Overview, Usage, and weekly quota valuation use versioned D1 rates on the server for Codex, OpenCode Go, and AGY. Estimates use standard USD text rates and exclude long-context premiums and subscription fees. Each hourly bucket contributes independently when its required counters are complete. Go cache-write premiums apply to reported writes. Usage valuation reports priced unit counts and models without a matching rate.
 
 0. **TanStack Start routes** share navigation, loading and error states, history navigation, and TanStack Query prefetch with SSR dehydration/hydration. Overview (`/`) accepts `tz` and `month`. Usage (`/usage`) accepts `tz` and a rolling `range`. Quotas (`/quotas`) accepts `tz` and a quota history `range`. Legacy `/?view=usage&tz=…&month=…` links redirect to the rolling `/usage` view with the same timezone and a default 24h window. Historical month summaries remain available on Overview.
-1. **Overview quotas first**: compact Codex, AGY and recently observed OpenCode Go summaries with the limiting reading, reset time and sample age visible; expandable details retain every window and status. OpenCode Go keys whose latest trustworthy observation is seven days old or older are omitted from the dashboard display (the read API still returns them), while a newer failed/empty attempt restores visibility.
+1. **Overview quotas first**: compact Codex, AGY and recently observed OpenCode Go summaries with the limiting reading, reset time and sample age visible; expandable details retain every window and status. OpenCode Go keys whose latest trustworthy observation is seven days old or older are omitted from the dashboard display, while a newer failed/empty attempt restores visibility.
 2. **Health Strip**: Producer liveness (`last_heartbeat_at` / errors) clearly distinguished from each data source's own `sampled_at` / `bucket_start` freshness. Healthy collectors collapse to one line.
 3. **Balances & history**:
    - OpenRouter & DeepSeek current balances (+ Net Balance Change; + Reported Usage Delta for OpenRouter). Empty balances collapse to one line and do not request history.
@@ -514,7 +515,7 @@ Overview, Usage, and weekly quota valuation use versioned D1 rates on the server
    - **Rolling intervals (`24h` / `7d` / `30d`)**: hour-bounded windows that include the current partial hour, with request or step counts, input/output tokens, weighted input-token cache hit rate, and hourly (`24h`) or daily (`7d`/`30d`) trends split by source, AGY account, accounting basis and unit kind. Missing/incompatible cache counters and zero denominators show unavailable, not `0%`.
    - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) sortable breakdown tables for the selected rolling window, with detail, machine/identity and model views. The range API returns dimensional rows alongside time series for the same window, with separate token columns and explicit coverage.
    - AGY usage appears only when direct-push step buckets exist.
-5. **Quotas** shows implied weekly values for ChatGPT and Google subscription pools, quota remaining history with chart gaps at resets, and a reset log. See [Quota History & Implied Weekly Value Design](QUOTA_HISTORY_DESIGN.md) for the valuation and reset rules.
+5. **Google quotas** is the interim `/quotas` page. It shows Google (AGY) weekly values and quota history, with 5h charts loaded on demand. Its reset log requests up to 50 Google events for the selected range, covering weekly rollovers and mid-cycle events across windows. The mid-cycle filter applies before the limit. The planned routes add separate Google, ChatGPT and OpenCode Go views and a standalone reset log. See [Quota History & Implied Weekly Value Design](QUOTA_HISTORY_DESIGN.md).
 
 ---
 

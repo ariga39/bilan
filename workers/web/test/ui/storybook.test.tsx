@@ -3,10 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildAgyMixedRange,
-  buildEmptyDaily,
   buildEmptyOverview,
   buildEmptyRange,
-  buildPopulatedDaily,
   buildPopulatedOverview,
   buildPopulatedRange,
   FIXED_NOW,
@@ -29,9 +27,6 @@ describe("Storybook fixtures", () => {
     expect(otherMonth.usage.source_freshness).toEqual([]);
     expect(otherMonth.quotas.subjects).toEqual(current.quotas.subjects);
     expect(otherMonth.balances).toEqual(current.balances);
-
-    expect(buildPopulatedDaily("UTC", FIXTURE_MONTH).rows.length).toBeGreaterThan(0);
-    expect(buildPopulatedDaily("UTC", "2026-10").rows).toEqual([]);
   });
 
   it("keeps the nine-key fixture to the three recently reporting OpenCode keys", () => {
@@ -81,12 +76,8 @@ describe("Storybook fixtures", () => {
         buildPopulatedOverview(timezone, FIXTURE_MONTH),
         buildEmptyOverview(timezone, FIXTURE_MONTH),
       ];
-      const dailies = [
-        buildPopulatedDaily(timezone, FIXTURE_MONTH),
-        buildEmptyDaily(timezone, FIXTURE_MONTH),
-      ];
 
-      for (const response of [...overviews.map((overview) => overview.usage), ...dailies]) {
+      for (const response of overviews.map((overview) => overview.usage)) {
         expect(response.bucket_attribution).toBe(attribution);
         if (approximate) {
           expect(response.bucket_attribution_note).toContain("Asia/Kolkata");
