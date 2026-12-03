@@ -1,4 +1,4 @@
-import type { RateModelLookup, SubscriptionPlugin } from "../types";
+import type { RateModelLookup, SubscriptionPlugin } from "@bilan/shared";
 
 const UNATTRIBUTED_ACCOUNTS = ["default", "unattributed"] as const;
 

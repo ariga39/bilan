@@ -1,13 +1,8 @@
-import { balancePlugin } from "@bilan/shared";
+import { requestJson } from "@bilan/shared/pull";
+import type { PullAdapter } from "@bilan/shared/pull";
 import { z } from "zod";
 
-import { requestJson } from "./http";
-import type { PullAdapter } from "./registry";
-
-const plugin = balancePlugin("deepseek");
-if (plugin === undefined) {
-  throw new Error("DeepSeek balance plugin is not registered");
-}
+import { deepseekPlugin } from "./index";
 
 const DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance";
 
@@ -35,19 +30,17 @@ const balanceSchema = z.object({
     .min(1),
 });
 
-export const deepSeekAdapter: PullAdapter = {
-  producerId: plugin.producerId,
+export const deepSeekPullAdapter: PullAdapter = {
+  producerId: deepseekPlugin.producerId,
   provider: "deepseek",
-  providerLabel: plugin.label,
-  displayName: plugin.displayName,
-  expectedIntervalSeconds: plugin.expectedIntervalSeconds,
-  isEnabled: (env) => (env.DEEPSEEK_API_KEY ?? "") !== "",
-  async pull(env, sampledAt, fetchImpl = fetch) {
-    const apiKey = env.DEEPSEEK_API_KEY ?? "";
+  providerLabel: deepseekPlugin.label,
+  displayName: deepseekPlugin.displayName,
+  expectedIntervalSeconds: deepseekPlugin.expectedIntervalSeconds,
+  async pull(apiKey, sampledAt, fetchImpl = fetch) {
     const balance = await requestJson(
       DEEPSEEK_BALANCE_URL,
       apiKey,
-      plugin.label,
+      deepseekPlugin.label,
       balanceSchema,
       "DeepSeek response contained an invalid balance",
       fetchImpl,

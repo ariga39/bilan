@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-import { BALANCE_PROVIDERS } from "./plugins";
-import type { BalanceProvider } from "./plugins";
 import type {
   BalanceHistoryPoint,
   BalanceHistoryResponse,
@@ -21,9 +19,6 @@ import type {
   UsageSourceFreshness,
 } from "./index";
 
-const balanceProviderSchema = z.custom<BalanceProvider>((value) =>
-  BALANCE_PROVIDERS.some((provider) => provider === value),
-);
 const deltaWindowDaysSchema = z.union([z.literal(7), z.literal(30)]);
 const usageTokenColumnSchema = z.enum([
   "input_tokens",
@@ -61,9 +56,8 @@ const balanceWindowDeltaSchema: z.ZodType<BalanceWindowDelta> = z.object({
   history_complete: z.boolean(),
 });
 
-const balanceViewSchema: z.ZodType<BalanceView> = z.object({
+const balanceViewShape = {
   producer_id: z.string(),
-  provider: balanceProviderSchema,
   account: z.string(),
   currency: z.string(),
   sampled_at: z.string(),
@@ -77,7 +71,11 @@ const balanceViewSchema: z.ZodType<BalanceView> = z.object({
   data_age_seconds: z.number().nullable(),
   is_stale: z.boolean(),
   deltas: z.array(balanceWindowDeltaSchema),
-});
+} as const;
+
+function createBalanceViewSchema(providerSchema: z.ZodType<string>): z.ZodType<BalanceView> {
+  return z.object({ ...balanceViewShape, provider: providerSchema });
+}
 
 const usageCountersShape = {
   unit_count: z.number().int().nonnegative(),
@@ -187,13 +185,17 @@ export const quotaResponseSchema: z.ZodType<QuotaResponse> = z.object({
   subjects: z.array(quotaSubjectSchema),
 });
 
-export const overviewResponseSchema: z.ZodType<OverviewResponse> = z.object({
-  generated_at: z.string(),
-  producers: z.array(producerHealthSchema),
-  balances: z.array(balanceViewSchema),
-  usage: monthlyUsageSchema,
-  quotas: quotaResponseSchema,
-});
+function createOverviewResponseSchema(
+  balanceViewSchema: z.ZodType<BalanceView>,
+): z.ZodType<OverviewResponse> {
+  return z.object({
+    generated_at: z.string(),
+    producers: z.array(producerHealthSchema),
+    balances: z.array(balanceViewSchema),
+    usage: monthlyUsageSchema,
+    quotas: quotaResponseSchema,
+  });
+}
 
 const balanceHistoryPointSchema: z.ZodType<BalanceHistoryPoint> = z.object({
   sampled_at: z.string(),
@@ -208,11 +210,32 @@ const balanceHistorySeriesSchema: z.ZodType<BalanceHistorySeries> = z.object({
   points: z.array(balanceHistoryPointSchema),
 });
 
-export const balanceHistoryResponseSchema: z.ZodType<BalanceHistoryResponse> = z.object({
-  provider: balanceProviderSchema,
-  days: z.number().int().positive(),
-  series: z.array(balanceHistorySeriesSchema),
-});
+function createBalanceHistoryResponseSchema(
+  providerSchema: z.ZodType<string>,
+): z.ZodType<BalanceHistoryResponse> {
+  return z.object({
+    provider: providerSchema,
+    days: z.number().int().positive(),
+    series: z.array(balanceHistorySeriesSchema),
+  });
+}
+
+/**
+ * Builds the application-owned closed balance schemas. Shared protocol schemas
+ * stay open to future provider strings; the web assembly narrows `provider` to
+ * its registered balance providers.
+ */
+export function createBalanceSchemas(providers: ReadonlyArray<string>) {
+  const providerSchema = z.custom<string>(
+    (value) => typeof value === "string" && providers.includes(value),
+  );
+  const balanceViewSchema = createBalanceViewSchema(providerSchema);
+  return {
+    balanceViewSchema,
+    balanceHistoryResponseSchema: createBalanceHistoryResponseSchema(providerSchema),
+    overviewResponseSchema: createOverviewResponseSchema(balanceViewSchema),
+  };
+}
 
 const usageRangePointSchema = z.object({
   valuation: valuationSchema,

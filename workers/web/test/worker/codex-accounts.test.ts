@@ -1,11 +1,8 @@
-import {
-  overviewResponseSchema,
-  quotaResponseSchema,
-  usageRangeResponseSchema,
-} from "@bilan/shared/schemas";
+import { quotaResponseSchema, usageRangeResponseSchema } from "@bilan/shared/schemas";
 import { env } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 
+import { overviewResponseSchema } from "../../src/schemas";
 import { app } from "../../src/worker/app";
 import { clearDatabase, seedQuotaObservation, seedUsageBucket } from "./seed";
 

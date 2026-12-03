@@ -1,18 +1,17 @@
 import type {
   BalanceHistoryResponse,
-  BalanceProvider,
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaResetsResponse,
-  QuotaSourceSlug,
+  QuotaSubject,
   WeeklyQuotaResponse,
   UsageRangeResponse,
   UsageRangeWindow,
 } from "@bilan/shared";
 import {
-  anonymizeUsageAccounts,
-  buildDashboardAccountLabels,
-  dashboardQuotaSubjects,
+  anonymizeUsageAccounts as anonymizeUsageAccountsShared,
+  buildDashboardAccountLabels as buildDashboardAccountLabelsShared,
+  dashboardQuotaSubjects as dashboardQuotaSubjectsShared,
 } from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
@@ -38,12 +37,26 @@ import type { QuotaStory } from "./quota-fixtures";
 import type { StorybookScenario } from "./scenarios";
 import { buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
-import { quotaTabDescriptors } from "@/plugins/subscriptions-meta";
+import { quotaTabDescriptors } from "../../client-plugins";
+import { subscriptionPlugin } from "../../plugins";
+import type { BalanceProvider, QuotaSourceSlug } from "../../plugins";
 import { usageHref } from "../../search";
 import { routeTree } from "../../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
 routeTree.update({ component: Outlet });
+
+const buildDashboardAccountLabels: typeof buildDashboardAccountLabelsShared = (subjects) =>
+  buildDashboardAccountLabelsShared(subjects, subscriptionPlugin);
+const dashboardQuotaSubjects = (
+  subjects: ReadonlyArray<QuotaSubject>,
+  now: Date,
+  labels?: ReadonlyMap<string, string>,
+) => dashboardQuotaSubjectsShared(subjects, now, subscriptionPlugin, labels);
+const anonymizeUsageAccounts = <T extends { source: string; account?: string | null | undefined }>(
+  items: ReadonlyArray<T>,
+  labels?: ReadonlyMap<string, string>,
+) => anonymizeUsageAccountsShared(items, labels, subscriptionPlugin);
 
 function overviewFor(input: UsageInput, scenario: StorybookScenario): OverviewResponse {
   const base =

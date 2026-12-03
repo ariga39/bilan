@@ -1,5 +1,5 @@
 import type { OverviewResponse } from "@bilan/shared";
-import { overviewResponseSchema } from "@bilan/shared/schemas";
+import { overviewResponseSchema } from "../../src/schemas";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -22,7 +22,7 @@ import { unstable_startWorker } from "wrangler";
 
 import { BalanceCard } from "@bilan/ui";
 
-import { balancePresentation } from "@/plugins/balances";
+import { balancePresentation } from "../../src/client-plugins";
 
 type DevWorker = Awaited<ReturnType<typeof unstable_startWorker>>;
 

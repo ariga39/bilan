@@ -1,17 +1,13 @@
-import {
-  isQuotaRange,
-  isQuotaSource,
-  isWeeklyQuotaSource,
-  QUOTA_HISTORY_WINDOWS,
-  subscriptionPluginBySlug,
-} from "@bilan/shared";
-import type { QuotaHistoryWindow, QuotaRange, QuotaSource } from "@bilan/shared";
+import { isQuotaRange, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
+import type { QuotaHistoryWindow, QuotaRange } from "@bilan/shared";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useMatches } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
 import { QuotasDashboard } from "@/quotas";
+import { isQuotaSource, isWeeklyQuotaSource, subscriptionPluginBySlug } from "../../plugins";
+import type { QuotaSource } from "../../plugins";
 import {
   DEFAULT_QUOTA_RANGE,
   loadQuotaPlatform,

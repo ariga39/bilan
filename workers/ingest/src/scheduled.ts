@@ -1,31 +1,32 @@
 import type { BalanceSnapshotInput } from "@bilan/shared";
+import { PullError } from "@bilan/shared/pull";
 
 import { commitBalancePull, recordPullError } from "./db";
-import { PullError } from "./pull/http";
-import { pullAdapters } from "./pull/registry";
-import type { PullAdapter } from "./pull/registry";
-import { MODEL_RATES_CRON, syncModelRates } from "./pull/model-rates";
+import { configuredPullAdapters } from "./plugins";
+import type { ConfiguredPullAdapter } from "./plugins";
+import { MODEL_RATES_CRON, syncModelRates } from "./model-rates";
 import type { Env } from "./types";
 
-function errorMessage(adapter: PullAdapter, error: unknown): string {
+function errorMessage(adapter: ConfiguredPullAdapter, error: unknown): string {
   if (error instanceof PullError) {
     return error.message;
   }
-  return `${adapter.providerLabel} request failed`;
+  return `${adapter.adapter.providerLabel} request failed`;
 }
 
 async function runAdapter(
   env: Env,
-  adapter: PullAdapter,
+  configured: ConfiguredPullAdapter,
   sampledAt: string,
   fetchImpl: typeof fetch,
 ): Promise<void> {
+  const { adapter, apiKey } = configured;
   let snapshots: Array<BalanceSnapshotInput>;
 
   try {
-    snapshots = await adapter.pull(env, sampledAt, fetchImpl);
+    snapshots = await adapter.pull(apiKey, sampledAt, fetchImpl);
   } catch (error) {
-    await recordPullError(env, adapter, sampledAt, errorMessage(adapter, error));
+    await recordPullError(env, adapter, sampledAt, errorMessage(configured, error));
     return;
   }
 
@@ -46,7 +47,7 @@ export async function runScheduledPulls(
     await syncModelRates(env, sampledAt, fetchImpl);
     return;
   }
-  const enabled = pullAdapters.filter((adapter) => adapter.isEnabled(env));
+  const enabled = configuredPullAdapters(env);
 
   await Promise.allSettled(
     enabled.map((adapter) => runAdapter(env, adapter, sampledAt, fetchImpl)),

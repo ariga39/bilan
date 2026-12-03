@@ -1,7 +1,23 @@
 import type { z } from "zod";
 
+import type { BalanceSnapshotInput } from "./index";
+
 export class PullError extends Error {
   override readonly name = "PullError";
+}
+
+/** A pull adapter receives only the provider credential bound at assembly time. */
+export interface PullAdapter {
+  readonly producerId: string;
+  readonly provider: string;
+  readonly providerLabel: string;
+  readonly displayName: string;
+  readonly expectedIntervalSeconds: number;
+  pull(
+    apiKey: string,
+    sampledAt: string,
+    fetchImpl?: typeof fetch,
+  ): Promise<Array<BalanceSnapshotInput>>;
 }
 
 function wasTimeout(error: unknown): boolean {

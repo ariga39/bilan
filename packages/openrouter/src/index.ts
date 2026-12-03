@@ -1,4 +1,4 @@
-import type { BalancePlugin } from "../types";
+import type { BalancePlugin } from "@bilan/shared";
 
 export const openrouterPlugin = {
   id: "openrouter",

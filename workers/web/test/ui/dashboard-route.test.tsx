@@ -508,7 +508,14 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
 });
 
 function scopedHistory(input: QuotaHistoryInput): QuotaHistoryResponse {
-  const account = { agy: "Google#1", codex: "ChatGPT#1", opencode: "Go#2" }[input.source];
+  const account =
+    input.source === "agy"
+      ? "Google#1"
+      : input.source === "codex"
+        ? "ChatGPT#1"
+        : input.source === "opencode"
+          ? "Go#2"
+          : "Unknown#1";
   const identity = {
     source: input.source,
     account,

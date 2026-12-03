@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UsageEntry, UsageSection } from "@bilan/ui";
 
-import { usagePresentation } from "@/plugins/subscriptions-meta";
+import { usagePresentation } from "../../src/client-plugins";
 import { buildPopulatedOverview, buildPopulatedRange } from "@/stories/fixtures";
 
 afterEach(cleanup);

@@ -1,7 +1,6 @@
 import { inputIncludingCache } from "./index";
 import type { UsageCounters } from "./index";
-import { subscriptionPlugin } from "./plugins";
-import type { RateModelLookup } from "./plugins";
+import type { RateModelLookup, SubscriptionPlugin } from "./plugin-types";
 
 export interface ModelRate {
   input_per_mtok: number;
@@ -28,8 +27,11 @@ export type ValuationCounters = { source: string } & Pick<
   | "output_counted"
 >;
 
-export function modelForRate(source: string, rawModel: string): RateModelLookup | null {
-  return subscriptionPlugin(source)?.usage.resolveRateModel(rawModel) ?? null;
+export function modelForRate(
+  plugin: SubscriptionPlugin | undefined,
+  rawModel: string,
+): RateModelLookup | null {
+  return plugin?.usage.resolveRateModel(rawModel) ?? null;
 }
 
 export function rateSourcePriority(source: string): number {
@@ -59,10 +61,13 @@ export function resolveRate(
   return manual ?? latest ?? versions[0];
 }
 
-export function bucketValue(row: ValuationCounters, rate: ModelRate): number | null {
+export function bucketValue(
+  row: ValuationCounters,
+  rate: ModelRate,
+  plugin: SubscriptionPlugin | undefined,
+): number | null {
   const { input_tokens: rawInput, output_tokens: output, cached_tokens: cached } = row;
-  const plugin = subscriptionPlugin(row.source);
-  const input = inputIncludingCache(row.source, rawInput, cached);
+  const input = inputIncludingCache(rawInput, cached, plugin?.usage.tokenAccounting);
   if (
     input === null ||
     output === null ||

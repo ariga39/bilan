@@ -1,4 +1,6 @@
-import { overviewResponseSchema, usageRangeResponseSchema } from "@bilan/shared/schemas";
+import { usageRangeResponseSchema } from "@bilan/shared/schemas";
+
+import { overviewResponseSchema } from "../../src/schemas";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

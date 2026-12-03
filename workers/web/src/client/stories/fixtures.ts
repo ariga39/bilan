@@ -9,7 +9,6 @@ import {
 import type {
   BalanceHistoryPoint,
   BalanceHistoryResponse,
-  BalanceProvider,
   BalanceView,
   BalanceWindowDelta,
   MonthlyUsage,
@@ -32,6 +31,9 @@ import { bucketValue } from "@bilan/shared/valuation";
 import type { ModelRate, ValuationCounters } from "@bilan/shared/valuation";
 
 import { estimateValue } from "@bilan/ui";
+
+import { subscriptionPlugin } from "../../plugins";
+import type { BalanceProvider } from "../../plugins";
 
 /**
  * Storybook fixtures are synthetic and deterministic. They are only imported by
@@ -105,7 +107,7 @@ const fixtureRates = new Map<string, ModelRate>(
 
 function fixtureValuation(row: ValuationCounters, model: string): UsageValuation {
   const rate = fixtureRates.get(row.source + "/" + model);
-  const usd = rate ? bucketValue(row, rate) : null;
+  const usd = rate ? bucketValue(row, rate, subscriptionPlugin(row.source)) : null;
   return { usd, priced: usd === null ? 0 : row.unit_count, missing: rate ? [] : [model] };
 }
 
@@ -664,6 +666,7 @@ const RANGE_HOUR_MS = 3_600_000;
 function rangePoint(
   start: string,
   date: string,
+  source: string,
   values: CounterInput,
   includesCurrentHour: boolean,
   valuation?: UsageRangePoint["valuation"],
@@ -673,7 +676,7 @@ function rangePoint(
     ...countersValue,
     start,
     date,
-    cache_hit_rate: cacheHitRate(countersValue),
+    cache_hit_rate: cacheHitRate(countersValue, subscriptionPlugin(source)?.usage.tokenAccounting),
     is_partial: false,
     partial_columns: [],
     includes_current_hour: includesCurrentHour,
@@ -735,7 +738,7 @@ function rangeSeries(
     totals: {
       ...totals,
       valuation: { usd, priced, missing },
-      cache_hit_rate: cacheHitRate(totals),
+      cache_hit_rate: cacheHitRate(totals, subscriptionPlugin(source)?.usage.tokenAccounting),
       is_partial: false,
       partial_columns: [],
     },
@@ -844,6 +847,7 @@ export function buildPopulatedRange(
         rangePoint(
           startIso,
           date,
+          "codex",
           codexValues,
           current,
           pointValuation("codex", codexValues, index),
@@ -853,6 +857,7 @@ export function buildPopulatedRange(
         rangePoint(
           startIso,
           date,
+          "opencode",
           openCodeValues,
           current,
           pointValuation("opencode", openCodeValues),
@@ -867,12 +872,20 @@ export function buildPopulatedRange(
       const codexValues = dailyRangeValues("codex", index);
       const openCodeValues = dailyRangeValues("opencode", index);
       codexPoints.push(
-        rangePoint(start, date, codexValues, current, pointValuation("codex", codexValues, index)),
+        rangePoint(
+          start,
+          date,
+          "codex",
+          codexValues,
+          current,
+          pointValuation("codex", codexValues, index),
+        ),
       );
       openCodePoints.push(
         rangePoint(
           start,
           date,
+          "opencode",
           openCodeValues,
           current,
           pointValuation("opencode", openCodeValues),
@@ -921,6 +934,7 @@ export function buildAgyMixedRange(timezone: string, window: UsageRangeWindow): 
       rangePoint(
         point.start,
         point.date,
+        "agy",
         { unitCount: 6 + ((index * 5) % 14), input: null },
         point.includes_current_hour,
       ),
@@ -996,7 +1010,10 @@ export function buildSparseRange(timezone: string, window: UsageRangeWindow): Us
     ...metadata,
     rows,
     series: rows.map((row) => {
-      const totals = { ...row, cache_hit_rate: cacheHitRate(row) };
+      const totals = {
+        ...row,
+        cache_hit_rate: cacheHitRate(row, subscriptionPlugin(row.source)?.usage.tokenAccounting),
+      };
       return {
         source: row.source,
         accounting_basis: row.accounting_basis,

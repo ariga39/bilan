@@ -1,10 +1,4 @@
-import type {
-  BalancePlugin,
-  BalanceProvider,
-  QuotaSource,
-  QuotaSubject,
-  SubscriptionPlugin,
-} from "@bilan/shared";
+import type { BalancePlugin, QuotaSubject, SubscriptionPlugin } from "@bilan/shared";
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -25,6 +19,7 @@ export interface UsageSourcePresentation {
   readonly order: number;
   readonly accent: SubscriptionUsageAccent;
   readonly coverageBasis: CoverageBasis;
+  readonly tokenAccounting: "cache-included" | "cache-separate";
 }
 
 export type UsagePresentationResolver = (source: string) => UsageSourcePresentation | undefined;
@@ -70,5 +65,5 @@ export interface BalanceClientDescriptor {
   readonly accent: BalanceAccent;
 }
 
-export type SubscriptionClientDescriptorMap = Record<QuotaSource, SubscriptionClientDescriptor>;
-export type BalanceClientDescriptorMap = Record<BalanceProvider, BalanceClientDescriptor>;
+export type SubscriptionClientDescriptorMap = Record<string, SubscriptionClientDescriptor>;
+export type BalanceClientDescriptorMap = Record<string, BalanceClientDescriptor>;

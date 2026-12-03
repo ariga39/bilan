@@ -1,8 +1,7 @@
-import { DELTA_WINDOW_DAYS, isBalanceProvider } from "@bilan/shared";
+import { DELTA_WINDOW_DAYS } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
   BalanceHistorySeries,
-  BalanceProvider,
   BalanceView,
   BalanceWindowDelta,
   DeltaWindowDays,
@@ -11,6 +10,8 @@ import { balanceSnapshots } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
 
+import { isBalanceProvider } from "../plugins";
+import type { BalanceProvider } from "../plugins";
 import { ageSeconds, DAY_MS, parseTimestamp } from "./time";
 
 interface BaselineRow {

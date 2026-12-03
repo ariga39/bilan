@@ -5,7 +5,6 @@ import {
   cacheHitRate,
   monthRangeUtc,
   rollingHourRangeUtc,
-  subscriptionPlugin,
   usageRangeHours,
   utcSecondIso,
 } from "@bilan/shared";
@@ -24,6 +23,7 @@ import { usageBuckets } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, gt, gte, lt, lte, max, sql } from "drizzle-orm";
 
+import { subscriptionPlugin } from "../plugins";
 import { accountUsageFilter } from "./account-attribution";
 import { loadRateBook } from "./rates";
 import type { ValueBucket } from "./rates";
@@ -364,7 +364,7 @@ export async function getUsageRange(
     const complete = withCompleteness(point);
     series.points.push({
       ...point,
-      cache_hit_rate: cacheHitRate(point, source),
+      cache_hit_rate: cacheHitRate(point, subscriptionPlugin(source)?.usage.tokenAccounting),
       is_partial: complete.is_partial,
       partial_columns: complete.partial_columns,
     });
@@ -395,7 +395,10 @@ export async function getUsageRange(
         totals: {
           ...item.counters,
           valuation: { ...item.valuation, missing: item.valuation.missing.sort() },
-          cache_hit_rate: cacheHitRate(item.counters, item.source),
+          cache_hit_rate: cacheHitRate(
+            item.counters,
+            subscriptionPlugin(item.source)?.usage.tokenAccounting,
+          ),
           is_partial: complete.is_partial,
           partial_columns: complete.partial_columns,
         },

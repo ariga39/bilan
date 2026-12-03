@@ -1,4 +1,4 @@
-import type { RateModelLookup, SubscriptionPlugin } from "../types";
+import type { RateModelLookup, SubscriptionPlugin } from "@bilan/shared";
 
 function resolveOpenCodeRateModel(rawModel: string): RateModelLookup {
   const model = rawModel.trim().toLowerCase();

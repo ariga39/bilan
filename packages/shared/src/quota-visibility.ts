@@ -1,14 +1,8 @@
-import { subscriptionPlugin } from "./plugins";
 import type { QuotaAttempt, QuotaObservation, QuotaSubject } from "./index";
+import type { SubscriptionPluginLookup } from "./registry";
 
-const DAY_MS = 86_400_000;
 const FUTURE_CLOCK_TOLERANCE_MS = 5 * 60_000;
-
-const OPENCODE_VISIBILITY = subscriptionPlugin("opencode")?.quota.visibility;
-
-/** OpenCode Go keys older than this are omitted from the dashboard surface. */
-export const OPENCODE_QUOTA_VISIBILITY_MS =
-  OPENCODE_VISIBILITY?.kind === "active-window" ? OPENCODE_VISIBILITY.maxAgeMs : 7 * DAY_MS;
+const noPlugins: SubscriptionPluginLookup = () => undefined;
 
 type ObservationLike = Pick<QuotaObservation, "sampled_at" | "time_anomaly">;
 
@@ -40,8 +34,12 @@ function trustworthyObservationMs(subject: QuotaSubject, nowMs: number): number 
  * non-anomalous attempt counts as a recent observation, but a future-anomalous
  * timestamp never extends visibility.
  */
-export function isQuotaSubjectVisible(subject: QuotaSubject, now: Date): boolean {
-  const visibility = subscriptionPlugin(subject.source)?.quota.visibility;
+export function isQuotaSubjectVisible(
+  subject: QuotaSubject,
+  now: Date,
+  lookup: SubscriptionPluginLookup = noPlugins,
+): boolean {
+  const visibility = lookup(subject.source)?.quota.visibility;
   if (visibility?.kind !== "active-window") {
     return true;
   }
@@ -55,8 +53,9 @@ export function isQuotaSubjectVisible(subject: QuotaSubject, now: Date): boolean
 export function filterVisibleQuotaSubjects(
   subjects: ReadonlyArray<QuotaSubject>,
   now: Date,
+  lookup: SubscriptionPluginLookup = noPlugins,
 ): Array<QuotaSubject> {
-  return subjects.filter((subject) => isQuotaSubjectVisible(subject, now));
+  return subjects.filter((subject) => isQuotaSubjectVisible(subject, now, lookup));
 }
 
 function withoutFingerprint(value: string, fingerprint: string, label: string): string {
@@ -80,8 +79,8 @@ function publicAttempt(attempt: QuotaAttempt, fingerprint: string, label: string
   };
 }
 
-function publicAccountPrefix(source: string): string {
-  return subscriptionPlugin(source)?.accountPrefix ?? source;
+function publicAccountPrefix(source: string, lookup: SubscriptionPluginLookup): string {
+  return lookup(source)?.accountPrefix ?? source;
 }
 
 function accountKey(source: string, account: string): string {
@@ -139,6 +138,7 @@ function publicQuotaSubject(
  */
 export function buildDashboardAccountLabels(
   subjects: ReadonlyArray<Pick<QuotaSubject, "source" | "account">>,
+  lookup: SubscriptionPluginLookup = noPlugins,
 ): Map<string, string> {
   const counts = new Map<string, number>();
   const labels = new Map<string, string>();
@@ -149,7 +149,7 @@ export function buildDashboardAccountLabels(
     }
     const next = (counts.get(subject.source) ?? 0) + 1;
     counts.set(subject.source, next);
-    labels.set(key, `${publicAccountPrefix(subject.source)}#${next}`);
+    labels.set(key, `${publicAccountPrefix(subject.source, lookup)}#${next}`);
   }
   return labels;
 }
@@ -166,20 +166,18 @@ export function buildDashboardAccountLabels(
 export function dashboardQuotaSubjects(
   subjects: ReadonlyArray<QuotaSubject>,
   now: Date,
-  labels: ReadonlyMap<string, string> = buildDashboardAccountLabels(subjects),
+  lookup: SubscriptionPluginLookup = noPlugins,
+  labels: ReadonlyMap<string, string> = buildDashboardAccountLabels(subjects, lookup),
 ): Array<QuotaSubject> {
   const accounts = anonymizeUsageAccounts(
     subjects.map((subject) => ({ source: subject.source, account: subject.account, subject })),
     labels,
+    lookup,
   );
   const projected = accounts.map(({ subject, account }) =>
-    publicQuotaSubject(
-      subject,
-      account,
-      subscriptionPlugin(subject.source)?.quota.stripWindowLabel ?? false,
-    ),
+    publicQuotaSubject(subject, account, lookup(subject.source)?.quota.stripWindowLabel ?? false),
   );
-  return filterVisibleQuotaSubjects(projected, now);
+  return filterVisibleQuotaSubjects(projected, now, lookup);
 }
 
 /**
@@ -189,7 +187,11 @@ export function dashboardQuotaSubjects(
  */
 export function anonymizeUsageAccounts<
   T extends { source: string; account?: string | null | undefined },
->(items: ReadonlyArray<T>, knownLabels?: ReadonlyMap<string, string>): Array<T> {
+>(
+  items: ReadonlyArray<T>,
+  knownLabels?: ReadonlyMap<string, string>,
+  lookup: SubscriptionPluginLookup = noPlugins,
+): Array<T> {
   const labels = new Map<string, string>(knownLabels);
   const counts = new Map<string, number>();
   for (const [key] of labels) {
@@ -217,7 +219,7 @@ export function anonymizeUsageAccounts<
     counts.set(entry.source, next);
     labels.set(
       accountKey(entry.source, entry.account),
-      `${publicAccountPrefix(entry.source)}#${next}`,
+      `${publicAccountPrefix(entry.source, lookup)}#${next}`,
     );
   }
   return items.map((item) => {

@@ -7,6 +7,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@bilan/agy": "workspace:*",
+    "@bilan/codex": "workspace:*",
+    "@bilan/deepseek": "workspace:*",
+    "@bilan/opencode": "workspace:*",
+    "@bilan/openrouter": "workspace:*",
     "@bilan/shared": "workspace:*",
     "hono": "^4.13.22",
     "zod": "^4.4.3"

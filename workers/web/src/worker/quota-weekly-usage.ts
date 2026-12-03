@@ -1,11 +1,11 @@
-import { subscriptionPlugin } from "@bilan/shared";
+import { HOUR_MS } from "@bilan/shared";
 import { usageBuckets as usage } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
-import { HOUR_MS } from "@bilan/shared";
-import type { WeeklyQuotaSource } from "@bilan/shared";
 import { and, asc, eq, gt, gte, lt, notInArray, sql } from "drizzle-orm";
 
-export function weeklyUsage(database: BilanDb, source: WeeklyQuotaSource, start: Date, now: Date) {
+import { subscriptionPlugin } from "../plugins";
+
+export function weeklyUsage(database: BilanDb, source: string, start: Date, now: Date) {
   const plugin = subscriptionPlugin(source);
   const cacheSeparate = plugin?.usage.tokenAccounting === "cache-separate";
   const optionalNullWrite = plugin?.usage.cacheWritePolicy === "optional-null";

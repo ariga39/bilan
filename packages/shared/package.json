@@ -18,6 +18,10 @@
     "./valuation": {
       "types": "./src/valuation.ts",
       "import": "./src/valuation.ts"
+    },
+    "./pull": {
+      "types": "./src/pull.ts",
+      "import": "./src/pull.ts"
     }
   },
   "scripts": {

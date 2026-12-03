@@ -1,10 +1,9 @@
+import { PullError } from "@bilan/shared/pull";
 import { z } from "zod";
 
-import { SUPPORTED_RATE_PROVIDERS } from "@bilan/shared";
-
-import { pullSuccessStatement, recordPullError } from "../db";
-import type { Env } from "../types";
-import { PullError } from "./http";
+import { pullSuccessStatement, recordPullError } from "./db";
+import { subscriptionRegistry } from "./plugins";
+import type { Env } from "./types";
 
 export const MODEL_RATES_CRON = "0 0 * * *";
 const producer = {
@@ -13,7 +12,7 @@ const producer = {
   displayName: "Model pricing",
   expectedIntervalSeconds: 86_400,
 } as const;
-const providers = SUPPORTED_RATE_PROVIDERS;
+const providers = subscriptionRegistry.rateProviders;
 const objectSchema = z.record(z.string(), z.unknown());
 const providerSchema = z.object({ models: objectSchema });
 const unitPrice = z.number().nonnegative();

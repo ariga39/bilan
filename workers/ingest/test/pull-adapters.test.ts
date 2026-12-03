@@ -1,9 +1,8 @@
-import { BALANCE_PLUGINS } from "@bilan/shared";
+import { PullError } from "@bilan/shared/pull";
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PullError } from "../src/pull/http";
-import { PULL_ADAPTERS, pullAdapters } from "../src/pull/registry";
+import { BALANCE_PLUGINS, PULL_ADAPTERS, configuredPullAdapters } from "../src/plugins";
 import type { Env } from "../src/types";
 import { mockUpstream } from "./mock-upstream";
 import type { UpstreamMock } from "./mock-upstream";
@@ -41,16 +40,22 @@ describe("balance pull adapters", () => {
       expect(adapter.displayName).toBe(plugin.displayName);
       expect(adapter.expectedIntervalSeconds).toBe(plugin.expectedIntervalSeconds);
     }
-    expect(pullAdapters.map((adapter) => adapter.provider)).toEqual(
-      BALANCE_PLUGINS.map((plugin) => plugin.id),
-    );
+    expect(configuredPullAdapters(openRouterOnly).map(({ adapter }) => adapter.provider)).toEqual([
+      "openrouter",
+    ]);
+    expect(configuredPullAdapters(deepSeekOnly).map(({ adapter }) => adapter.provider)).toEqual([
+      "deepseek",
+    ]);
   });
 
   it("enables each adapter only from its own configured secret", () => {
-    expect(PULL_ADAPTERS.openrouter.isEnabled(openRouterOnly)).toBe(true);
-    expect(PULL_ADAPTERS.deepseek.isEnabled(deepSeekOnly)).toBe(true);
-    expect(PULL_ADAPTERS.openrouter.isEnabled({ DB: env.DB })).toBe(false);
-    expect(PULL_ADAPTERS.deepseek.isEnabled({ DB: env.DB })).toBe(false);
+    expect(configuredPullAdapters(openRouterOnly)).toEqual([
+      { adapter: PULL_ADAPTERS.openrouter, apiKey: "test-openrouter-key" },
+    ]);
+    expect(configuredPullAdapters(deepSeekOnly)).toEqual([
+      { adapter: PULL_ADAPTERS.deepseek, apiKey: "test-deepseek-key" },
+    ]);
+    expect(configuredPullAdapters({ DB: env.DB })).toEqual([]);
   });
 
   it("maps OpenRouter credits to a remaining balance without reading the DeepSeek key", async () => {
@@ -58,7 +63,7 @@ describe("balance pull adapters", () => {
       body: { data: { total_credits: 50, total_usage: 12.5 } },
     }));
 
-    const snapshots = await PULL_ADAPTERS.openrouter.pull(openRouterOnly, SAMPLED_AT);
+    const snapshots = await PULL_ADAPTERS.openrouter.pull("test-openrouter-key", SAMPLED_AT);
 
     expect(snapshots).toEqual([
       {
@@ -91,7 +96,7 @@ describe("balance pull adapters", () => {
       },
     }));
 
-    const snapshots = await PULL_ADAPTERS.deepseek.pull(deepSeekOnly, SAMPLED_AT);
+    const snapshots = await PULL_ADAPTERS.deepseek.pull("test-deepseek-key", SAMPLED_AT);
 
     expect(snapshots).toEqual([
       {
@@ -119,13 +124,13 @@ describe("balance pull adapters", () => {
 
   it("preserves timeouts and provider-specific error messages", async () => {
     await expect(
-      PULL_ADAPTERS.openrouter.pull(openRouterOnly, SAMPLED_AT, timeoutFetch),
+      PULL_ADAPTERS.openrouter.pull("test-openrouter-key", SAMPLED_AT, timeoutFetch),
     ).rejects.toMatchObject({
       name: "PullError",
       message: "OpenRouter request timed out",
     });
     await expect(
-      PULL_ADAPTERS.deepseek.pull(deepSeekOnly, SAMPLED_AT, timeoutFetch),
+      PULL_ADAPTERS.deepseek.pull("test-deepseek-key", SAMPLED_AT, timeoutFetch),
     ).rejects.toMatchObject({
       name: "PullError",
       message: "DeepSeek request timed out",

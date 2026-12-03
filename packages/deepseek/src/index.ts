@@ -1,4 +1,4 @@
-import type { BalancePlugin } from "../types";
+import type { BalancePlugin } from "@bilan/shared";
 
 export const deepseekPlugin = {
   id: "deepseek",

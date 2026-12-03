@@ -1,9 +1,4 @@
-import {
-  anonymizeUsageAccounts,
-  effectiveUsed,
-  QUOTA_HISTORY_WINDOWS,
-  subscriptionPlugin,
-} from "@bilan/shared";
+import { anonymizeUsageAccounts, effectiveUsed, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
 import type {
   QuotaHistoryInput,
   QuotaHistoryPoint,
@@ -11,12 +6,12 @@ import type {
   QuotaHistorySeries,
   QuotaRange,
   QuotaReset,
-  QuotaSource,
 } from "@bilan/shared";
 import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 
+import { subscriptionPlugin } from "../plugins";
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
 import {
   DAY_MS,
@@ -46,7 +41,7 @@ interface Cursor {
   slot: string;
 }
 
-function activeAccounts(database: BilanDb, source: QuotaSource, maxAgeMs: number, now: Date) {
+function activeAccounts(database: BilanDb, source: string, maxAgeMs: number, now: Date) {
   // Match Overview: successful, empty, and failed trustworthy attempts count.
   return database
     .selectDistinct({ account: observations.account })
@@ -241,6 +236,7 @@ export async function getQuotaHistory(
         windows: QUOTA_HISTORY_WINDOWS.filter((kind) => kinds.has(kind)),
       })),
       labels,
+      subscriptionPlugin,
     ),
   };
 }

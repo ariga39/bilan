@@ -1,14 +1,12 @@
-import { DEFAULT_QUOTA_RESET_LIMIT, isWeeklyQuotaSource } from "@bilan/shared";
+import { DEFAULT_QUOTA_RESET_LIMIT } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
-  BalanceProvider,
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaHistoryInput,
   QuotaRange,
   QuotaResetsInput,
   QuotaResetsResponse,
-  QuotaSource,
   WeeklyQuotaInput,
   WeeklyQuotaResponse,
   UsageRangeResponse,
@@ -16,6 +14,9 @@ import type {
 } from "@bilan/shared";
 import { queryOptions } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
+
+import { isWeeklyQuotaSource } from "../plugins";
+import type { BalanceProvider, QuotaSource } from "../plugins";
 
 export interface UsageInput {
   timezone: string;

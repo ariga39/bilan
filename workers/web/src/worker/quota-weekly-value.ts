@@ -1,4 +1,4 @@
-import { effectiveUsed, HOUR_MS, subscriptionPlugin } from "@bilan/shared";
+import { effectiveUsed, HOUR_MS } from "@bilan/shared";
 import type {
   QuotaReset,
   QuotaSeriesIdentity,
@@ -10,6 +10,7 @@ import { quotaObservations as observations, quotaWindows as windows } from "@bil
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, isNotNull, notInArray, or, sql } from "drizzle-orm";
 
+import { subscriptionPlugin } from "../plugins";
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
 import {
   DAY_MS,

@@ -1,7 +1,7 @@
-import type { BalanceProvider } from "@bilan/shared";
 import { createDb } from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
 
+import type { BalanceProvider } from "../plugins";
 import { getBalanceHistory, getBalanceViews, loadLatestBalances } from "./balances";
 import {
   dashboardAccountLabels,
