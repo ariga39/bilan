@@ -2,8 +2,8 @@ import type { BalanceHistoryResponse } from "@bilan/shared";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 
-import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
-import { OverviewDashboard } from "@/overview";
+import { DashboardErrorNotice, DashboardPending } from "@/shell/dashboard-shell";
+import { OverviewDashboard } from "@/pages/overview";
 import { isBalanceProvider } from "../../plugins";
 import type { BalanceProvider } from "../../plugins";
 import { historyQueryOptions, overviewQueryOptions } from "../../query/dashboard";

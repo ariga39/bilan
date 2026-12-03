@@ -2,7 +2,7 @@ import { producers } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { asc, sql } from "drizzle-orm";
 
-import { ageSeconds } from "./time";
+import { ageSeconds } from "@bilan/shared";
 
 export async function loadProducers(database: BilanDb) {
   return database

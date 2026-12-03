@@ -1,7 +1,7 @@
 import type { StorybookConfig } from "@storybook/react-vite";
 
 const config: StorybookConfig = {
-  stories: ["../src/client/**/*.stories.@(ts|tsx)"],
+  stories: ["../src/stories/**/*.stories.@(ts|tsx)"],
   addons: [],
   framework: {
     name: "@storybook/react-vite",

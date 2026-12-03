@@ -32,8 +32,8 @@ import type { ModelRate, ValuationCounters } from "@bilan/shared/valuation";
 
 import { estimateValue } from "@bilan/ui";
 
-import { subscriptionPlugin } from "../../plugins";
-import type { BalanceProvider } from "../../plugins";
+import { subscriptionPlugin } from "../plugins";
+import type { BalanceProvider } from "../plugins";
 
 /**
  * Storybook fixtures are synthetic and deterministic. They are only imported by

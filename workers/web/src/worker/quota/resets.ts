@@ -5,7 +5,7 @@ import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, isNotNull, not, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 
-import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
+import { dashboardAccountLabels, publicQuotaSeries } from "../dashboard-accounts";
 import {
   DAY_MS,
   ingestedEpoch,
@@ -16,7 +16,7 @@ import {
   validObservations,
   windowKind,
   windowMatches,
-} from "./quota-observations";
+} from "./observations";
 
 export async function getQuotaResets(
   database: BilanDb,

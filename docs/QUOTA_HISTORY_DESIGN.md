@@ -8,7 +8,7 @@ Personal-use dashboard design (tolerates minor telemetry omissions while preserv
 
 1. **Quota remaining history & reset log**: Visualize remaining quota percentages over `7d`, `30d`, and `90d` without bridging across resets, and provide a reverse-chronological reset history log covering scheduled rollovers and mid-cycle resets/refills.
 2. **Weekly quota USD-equivalent estimation & history**: Combine weekly quota consumption (`Δ used%`) with estimated API value (`usage_buckets` priced via versioned D1 rates) to compute the implied 100% weekly API value for that cycle's actual model mix across ChatGPT Subs (`codex`) and Google AI Subs (`agy`).
-3. **D1-backed versioned pricing**: Replace the client-bundled static `workers/web/src/client/lib/api-rates.json` with a versioned D1 rate table seeded from the current price table and synced daily by `bilan-ingest`.
+3. **D1-backed versioned pricing**: Replace the former client-bundled static `api-rates.json` with a versioned D1 rate table seeded from the current price table and synced daily by `bilan-ingest`.
 4. **Dedicated `/quotas` route**: Add a third top-level navigation tab (`Overview` · `Usage` · `Quotas`).
 5. **Per-account Codex attribution**: Track `bilan`-side ingestion, backfill replacement of legacy `default` buckets, total reconciliation, and quota account alias alignment as a dedicated slice.
 
@@ -20,7 +20,7 @@ Explicitly deferred from v1:
 
 ## 2. Replacing `api-rates.json` (D1-Backed Versioned Pricing)
 
-The existing `workers/web/src/client/lib/api-rates.json` bundles a 475-line static JSON into the browser, is cross-imported by `workers/web/src/worker/queries.ts`, requires manual redeploys for new models, lacks historical rate versioning, and hardcodes aliases in client code.
+The former client-bundled `api-rates.json` bundled a 475-line static JSON into the browser, was cross-imported by the former worker query modules, required manual redeploys for new models, lacks historical rate versioning, and hardcodes aliases in client code.
 
 ### Target Architecture (Two-Worker Isolation Preserved)
 
@@ -54,7 +54,7 @@ The existing `workers/web/src/client/lib/api-rates.json` bundles a 475-line stat
    - `bilan-ingest` runs a daily sync adapter (`pull-model-rates`, `expected_interval_seconds = 86400`) inside `scheduled.ts` that fetches `https://models.dev/api.json`, filters `openai`, `google`, `anthropic`, and `opencode-go`, and inserts into `model_rates` only when a model is new or its rates changed.
    - Liveness and errors are recorded in `producers` (`pull-model-rates`) and surfaced in `HealthSummary`.
 3. **Server-side valuation only**:
-   - Delete `workers/web/src/client/lib/api-rates.json`.
+   - Delete the former client-bundled `api-rates.json`.
    - Move pure valuation math (`bucketValue`, `resolveRate`) into `packages/shared/src/valuation.ts` (zero bundled rate JSON).
    - `bilan-web` loads `model_rates` and `model_rate_aliases` from D1 to value Overview usage, `/usage` ranges and breakdowns, and `/quotas` valuation intervals. Usage returns `usd`, `priced`, `missing`, and `excluded` when the estimate excludes logged units.
    - The browser client only formats and displays server-computed `valuation`; Storybook uses a compact synthetic fixture rate map.
@@ -94,7 +94,7 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 - **Query parameters** include required `source=codex|agy|opencode`, `range=7d|30d|90d` (default `30d`), and `window=7d|5h|rolling|monthly` (default `7d`).
 - **Filtering**:
   - Only `status = 'ok'` observations.
-  - Exclude anomalous clocks (`time_anomaly IS NOT NULL` or `sampled_at > ingested_at + 5 min`), matching `workers/web/src/worker/quota.ts`.
+  - Exclude anomalous clocks (`time_anomaly IS NOT NULL` or `sampled_at > ingested_at + 5 min`), matching `workers/web/src/worker/quota/index.ts`.
   - Ignore epoch reset sentinels (`resets_at <= 1970-01-01T00:00:00Z`) when evaluating reset timestamps.
   - OpenCode Go history uses Overview's seven-day active-key rule and keeps the same labels.
 - **Grouping**: Return `series` keyed by `(source, account, bucket_id, slot)` plus a top-level `resets` array (sorted by `detected_at DESC`, derived in the same pass with zero extra D1 tables):
@@ -165,7 +165,7 @@ An open quota page does not poll. Use the header Refresh button to update it.
 
 | Slice | Scope | Acceptance criteria |
 | --- | --- | --- |
-| **Slice 1: D1 versioned pricing & `models.dev` sync** | Add `migrations/0005_model_rates.sql` (`model_rates`, `model_rate_aliases`) seeded from current `api-rates.json`; add daily `pull-model-rates` sync in `bilan-ingest`; move pure valuation to `packages/shared/src/valuation.ts`; compute valuation server-side in `bilan-web` (including AGY `google`/`anthropic` rates and pool mapping); delete `workers/web/src/client/lib/api-rates.json`. | Zero pricing JSON in browser bundle; `bilan-ingest` sync is idempotent and preserves `manual` overrides; historical buckets use rates active at `bucket_start`; `/usage` and Overview show server-computed API value for Codex, OpenCode Go, and AGY. |
+| **Slice 1: D1 versioned pricing & `models.dev` sync** | Add `migrations/0005_model_rates.sql` (`model_rates`, `model_rate_aliases`) seeded from current `api-rates.json`; add daily `pull-model-rates` sync in `bilan-ingest`; move pure valuation to `packages/shared/src/valuation.ts`; compute valuation server-side in `bilan-web` (including AGY `google`/`anthropic` rates and pool mapping); delete the former client-bundled `api-rates.json`. | Zero pricing JSON in browser bundle; `bilan-ingest` sync is idempotent and preserves `manual` overrides; historical buckets use rates active at `bucket_start`; `/usage` and Overview show server-computed API value for Codex, OpenCode Go, and AGY. |
 | **Slice 2: Quota history, reset log & weekly value Worker APIs** | Implement quota history and weekly estimates for reset-bounded intervals, with reset-gap hour exclusion, anonymous accounts, and attributed usage. | Worker tests cover scheduled rollover, full resets, partial refills, continuous schedule drift, missing samples, whole-hour gap exclusion, interval-level `10%` consumption and `80%` pricing thresholds, and unattributed bucket exclusion. |
 | **Slice 3: `/quotas` UI route & Storybook** | Add `/quotas` route and top navigation tab; implement Implied Weekly Value charts/tables, Quota Remaining History charts with reset markers, and Reset History table (`All / Mid-cycle only`); add `Dashboard/Quotas` Storybook stories (default, mid-cycle reset, insufficient sample, multi-account, mobile, empty). | `/quotas` renders cleanly with anonymous labels only (`Google#N`, `ChatGPT#N`, `Go#N`), no forced explanatory prose, no zero-filled missing cycles, and full UI tests, `oxfmt`, `oxlint`, `typecheck`, `build`, and `build-storybook` pass. |
 | **Slice 4: Codex per-account attribution & backfill migration** | Update `shippers/debitmetre.py` to emit `account_hash` into `usage_buckets.account`; replace legacy `default` buckets over the backfilled range; reconcile usage totals before/after replacement; align `debitmetre` account hashes with `telemetre` quota account aliases. | No double-counting between legacy `default` and backfilled `account_hash` buckets in `/usage`; reconciled totals match; multi-account ChatGPT Subs usage and `/quotas` weekly value attribute cleanly per `ChatGPT#N` while excluding any remaining unattributed rows. |

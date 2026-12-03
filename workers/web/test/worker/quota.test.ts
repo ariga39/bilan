@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ingestWorker from "../../../ingest/src/index";
 import type { Env as IngestEnv } from "../../../ingest/src/types";
 import { app } from "../../src/worker/app";
-import { getQuotaOverview } from "../../src/worker/quota";
+import { getQuotaOverview } from "../../src/worker/quota/index";
 import { clearDatabase, seedUsageBucket } from "./seed";
 
 const NOW = new Date("2026-11-27T12:00:00Z");

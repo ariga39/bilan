@@ -16,10 +16,10 @@ import { env } from "cloudflare:workers";
 
 import { isBalanceProvider, isQuotaSource, isWeeklyQuotaSource } from "../plugins";
 import type { BalanceProvider } from "../plugins";
-import { readBalanceHistory, readOverview, readUsageRange } from "~/worker/public-reads";
-import { getQuotaResets } from "~/worker/quota-resets";
-import { getQuotaHistory } from "~/worker/quota-history";
-import { getWeeklyQuotaValue } from "~/worker/quota-weekly-value";
+import { readBalanceHistory, readOverview, readUsageRange } from "@/worker/public-reads";
+import { getQuotaResets } from "@/worker/quota/resets";
+import { getQuotaHistory } from "@/worker/quota/history";
+import { getWeeklyQuotaValue } from "@/worker/quota/weekly-value";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "./dashboard";
 
 const getOverviewData = createServerFn({ method: "GET" })

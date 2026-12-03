@@ -37,13 +37,13 @@ export interface UsageIdentity {
 
 export interface SubscriptionPlugin<Id extends string = string> {
   readonly id: Id;
-  /** URL route slug for /quotas/$source (e.g. "chatgpt", "google", "opencode"). */
+  /** URL route slug for /quotas/$source. */
   readonly slug: string;
-  /** Quota card / route display name (e.g. "ChatGPT Subs", "Google AI Subs"). */
+  /** Quota card / route display name. */
   readonly quotaLabel: string;
-  /** Usage view display name (e.g. "Codex", "AGY", "OpenCode Go"). */
+  /** Usage view display name. */
   readonly usageLabel: string;
-  /** Anonymous public account prefix (e.g. "ChatGPT", "Google", "Go"). */
+  /** Anonymous public account prefix. */
   readonly accountPrefix: string;
 
   readonly quota: {

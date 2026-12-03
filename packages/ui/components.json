@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "../../workers/web/src/client/index.css",
+    "css": "../../workers/web/src/styles.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""

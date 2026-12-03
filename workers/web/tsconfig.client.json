@@ -9,15 +9,16 @@
     "types": ["vite/client", "node"],
     "noEmit": true,
     "paths": {
-      "@/*": ["./src/client/*"],
-      "~/*": ["./src/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": [
     ".storybook/**/*.ts",
     ".storybook/**/*.tsx",
-    "src/client/**/*.ts",
-    "src/client/**/*.tsx",
+    "src/pages/**/*.tsx",
+    "src/shell/**/*.tsx",
+    "src/stories/**/*.ts",
+    "src/stories/**/*.tsx",
     "src/routes/**/*.ts",
     "src/routes/**/*.tsx",
     "src/query/**/*.ts",

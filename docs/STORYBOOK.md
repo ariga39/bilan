@@ -35,10 +35,10 @@ preset so they can be opened directly.
 ## Scenarios
 
 Stories live in
-[`workers/web/src/client/stories/Overview.stories.tsx`](../workers/web/src/client/stories/Overview.stories.tsx)
-[`workers/web/src/client/stories/Usage.stories.tsx`](../workers/web/src/client/stories/Usage.stories.tsx)
-and [`Quotas.stories.tsx`](../workers/web/src/client/stories/Quotas.stories.tsx)
-(sharing [`story-router.tsx`](../workers/web/src/client/stories/story-router.tsx)).
+[`workers/web/src/stories/Overview.stories.tsx`](../workers/web/src/stories/Overview.stories.tsx)
+[`workers/web/src/stories/Usage.stories.tsx`](../workers/web/src/stories/Usage.stories.tsx)
+and [`Quotas.stories.tsx`](../workers/web/src/stories/Quotas.stories.tsx)
+(sharing [`story-router.tsx`](../workers/web/src/stories/story-router.tsx)).
 Each story uses the actual TanStack Router route tree with memory history and a
 request-scoped TanStack Query client. A synthetic `DashboardDataSource` supplies
 the fixture data, so route search, loaders, navigation, refresh invalidation,
@@ -83,7 +83,7 @@ shows the independent event log. `Mobile` and `Empty` exercise the Google view.
 ### Fixtures
 
 The fixtures in
-[`workers/web/src/client/stories/fixtures.ts`](../workers/web/src/client/stories/fixtures.ts)
+[`workers/web/src/stories/fixtures.ts`](../workers/web/src/stories/fixtures.ts)
 are synthetic and deterministic. They use the fixed clock
 `2026-11-27T12:00:00Z`, synthetic accounts such as `primary`, `machine-a`, and
 `key-fp-1`, and no production identifiers. The set intentionally includes
@@ -105,7 +105,7 @@ future-anomalous timestamp.
    of the schemas from `@bilan/shared/schemas`.
 2. Add the scenario to `STORYBOOK_SCENARIOS` and, when it needs transformed
    data, `buildScenarioOverview` in
-   `workers/web/src/client/stories/scenarios.ts`. Loading, empty, and failure
+   `workers/web/src/stories/scenarios.ts`. Loading, empty, and failure
    behavior lives in `createDataSource` in `story-router.tsx`; extend that
    switch instead of adding a duplicate option list.
 3. Export a story in the matching dashboard's `.stories.tsx` file:

@@ -5,8 +5,8 @@ import { useState } from "react";
 
 import { PageHeading, TimezoneSelect } from "@bilan/ui";
 
-import { DashboardErrorNotice } from "@/components/dashboard-shell";
-import { ResetHistory } from "@/quotas";
+import { DashboardErrorNotice } from "@/shell/dashboard-shell";
+import { ResetHistory } from "@/pages/quotas";
 import { QUOTA_RESET_SCOPE, quotaResetsQueryOptions } from "../../query/dashboard";
 import { displayTimezone } from "../../search";
 

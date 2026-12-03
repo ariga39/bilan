@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { expect, it } from "vitest";
 
 import { app } from "../../src/worker/app";
-import { quotaHistoryPage } from "../../src/worker/quota-history";
+import { quotaHistoryPage } from "../../src/worker/quota/history";
 import { clearDatabase, seedQuotaObservation } from "./seed";
 
 const get = (path: string) => app.request(`https://bilan.example/api/v1/quotas/${path}`, {}, env);

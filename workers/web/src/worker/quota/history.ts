@@ -11,8 +11,8 @@ import { quotaObservations as observations, quotaWindows as windows } from "@bil
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 
-import { subscriptionPlugin } from "../plugins";
-import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
+import { subscriptionPlugin } from "../../plugins";
+import { dashboardAccountLabels, publicQuotaSeries } from "../dashboard-accounts";
 import {
   DAY_MS,
   detectQuotaReset,
@@ -27,7 +27,7 @@ import {
   validObservations,
   windowKind,
   windowMatches,
-} from "./quota-observations";
+} from "./observations";
 
 const PAGE_SIZE = 8000;
 const BUCKET_MS: Record<QuotaRange, number> = { "7d": 3_600_000, "30d": 14_400_000, "90d": DAY_MS };
