@@ -1,8 +1,8 @@
 import {
   anonymizeUsageAccounts,
   effectiveUsed,
-  OPENCODE_QUOTA_VISIBILITY_MS,
   QUOTA_HISTORY_WINDOWS,
+  subscriptionPlugin,
 } from "@bilan/shared";
 import type {
   QuotaHistoryInput,
@@ -11,13 +11,10 @@ import type {
   QuotaHistorySeries,
   QuotaRange,
   QuotaReset,
+  QuotaSource,
 } from "@bilan/shared";
-import {
-  createDb,
-  quotaObservations as observations,
-  quotaWindows as windows,
-} from "@bilan/shared/db";
-import type { D1Database } from "@cloudflare/workers-types";
+import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
@@ -49,27 +46,24 @@ interface Cursor {
   slot: string;
 }
 
-function activeAccounts(database: ReturnType<typeof createDb>, now: Date) {
+function activeAccounts(database: BilanDb, source: QuotaSource, maxAgeMs: number, now: Date) {
   // Match Overview: successful, empty, and failed trustworthy attempts count.
   return database
     .selectDistinct({ account: observations.account })
     .from(observations)
     .where(
       and(
-        eq(observations.source, "opencode"),
+        eq(observations.source, source),
         trustworthyClock,
-        sampledBetween(
-          new Date(now.getTime() - OPENCODE_QUOTA_VISIBILITY_MS),
-          new Date(now.getTime() + 300_000),
-        ),
-        gt(sampledEpoch, (now.getTime() - OPENCODE_QUOTA_VISIBILITY_MS) / 1000),
+        sampledBetween(new Date(now.getTime() - maxAgeMs), new Date(now.getTime() + 300_000)),
+        gt(sampledEpoch, (now.getTime() - maxAgeMs) / 1000),
         lte(sampledEpoch, (now.getTime() + 300_000) / 1000),
       ),
     );
 }
 
 function historyScope(
-  database: ReturnType<typeof createDb>,
+  database: BilanDb,
   input: QuotaHistoryInput,
   now: Date,
   active: Array<string> | undefined,
@@ -89,7 +83,7 @@ function historyScope(
 }
 
 export function quotaHistoryPage(
-  database: ReturnType<typeof createDb>,
+  database: BilanDb,
   input: QuotaHistoryInput,
   now: Date,
   active?: Array<string>,
@@ -140,19 +134,21 @@ function retain(run: Run, point: QuotaHistoryPoint) {
 }
 
 export async function getQuotaHistory(
-  db: D1Database,
+  database: BilanDb,
   input: QuotaHistoryInput,
   now = new Date(),
 ): Promise<QuotaHistoryResponse> {
-  const database = createDb(db);
+  const visibility = subscriptionPlugin(input.source)?.quota.visibility;
   const active =
-    input.source === "opencode"
-      ? (await activeAccounts(database, now)).map((row) => row.account)
+    visibility?.kind === "active-window"
+      ? (await activeAccounts(database, input.source, visibility.maxAgeMs, now)).map(
+          (row) => row.account,
+        )
       : undefined;
   if (active?.length === 0) {
     return { generated_at: now.toISOString(), series: [], resets: [], available_windows: [] };
   }
-  const labelsQuery = dashboardAccountLabels(db, input.source);
+  const labelsQuery = dashboardAccountLabels(database, input.source);
   const metadataQuery = database
     .selectDistinct({ account: observations.account, window: windowKind })
     .from(observations)

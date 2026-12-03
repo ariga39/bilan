@@ -1,4 +1,4 @@
-import { effectiveUsed, HOUR_MS } from "@bilan/shared";
+import { effectiveUsed, HOUR_MS, subscriptionPlugin } from "@bilan/shared";
 import type {
   QuotaReset,
   QuotaSeriesIdentity,
@@ -6,13 +6,8 @@ import type {
   WeeklyQuotaInterval,
   WeeklyQuotaResponse,
 } from "@bilan/shared";
-import {
-  createDb,
-  quotaObservations as observations,
-  quotaWindows as windows,
-} from "@bilan/shared/db";
-import { agyQuotaPool } from "@bilan/shared/valuation";
-import type { D1Database } from "@cloudflare/workers-types";
+import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, isNotNull, notInArray, or, sql } from "drizzle-orm";
 
 import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
@@ -184,16 +179,17 @@ function intervalValue(
 }
 
 function poolKey(source: string, account: string, pool: string | null) {
-  return `${source}\u0000${account}\u0000${source === "agy" ? (pool ?? "") : ""}`;
+  return `${source}\u0000${account}\u0000${pool ?? ""}`;
 }
 
 export async function getWeeklyQuotaValue(
-  db: D1Database,
+  database: BilanDb,
   { source, weeks }: WeeklyQuotaInput,
   now = new Date(),
 ): Promise<WeeklyQuotaResponse> {
+  const plugin = subscriptionPlugin(source);
   const start = new Date(now.getTime() - weeks * 7 * DAY_MS);
-  const database = createDb(db);
+  const unattributed = plugin?.usage.unattributedAccounts ?? [];
   const samples = await database
     .select({ ...observationIdentity, ...sampleFields })
     .from(observations)
@@ -202,7 +198,7 @@ export async function getWeeklyQuotaValue(
       and(
         validObservations(start, now, source),
         weeklyWindow,
-        notInArray(observations.account, ["default", "unattributed"]),
+        unattributed.length === 0 ? undefined : notInArray(observations.account, [...unattributed]),
         or(isNotNull(windows.usedPercent), isNotNull(windows.remainingPercent)),
       ),
     )
@@ -228,22 +224,31 @@ export async function getWeeklyQuotaValue(
   }
   const [usage, labels, value] = await Promise.all([
     weeklyUsage(database, source, start, now),
-    dashboardAccountLabels(db, source),
-    loadRateBook(db),
+    dashboardAccountLabels(database, source),
+    loadRateBook(database),
   ]);
   const byPool = new Map<string, Array<Usage>>();
   for (const bucket of usage) {
-    const key = poolKey(bucket.source, bucket.account, agyQuotaPool(bucket.model));
-    const pool = byPool.get(key);
-    if (pool) {
-      pool.push(bucket);
+    const plugin = subscriptionPlugin(bucket.source);
+    const pool = plugin?.quota.quotaPoolForModel?.(bucket.model) ?? null;
+    // Unknown models in a pooled source stay out of every pool instead of
+    // joining an unknown observation bucket through a shared null pool.
+    if (plugin?.quota.quotaPoolForModel !== undefined && pool === null) {
+      continue;
+    }
+    const key = poolKey(bucket.source, bucket.account, pool);
+    const pooled = byPool.get(key);
+    if (pooled) {
+      pooled.push(bucket);
     } else {
       byPool.set(key, [bucket]);
     }
   }
   const series = eligible.map(({ identity, intervals }) => {
-    const buckets =
-      byPool.get(poolKey(identity.source, identity.account, identity.bucket_id)) ?? [];
+    const pooled = subscriptionPlugin(identity.source)?.quota.quotaPoolForModel !== undefined;
+    // Observation windows already carry their literal bucket_id as the pool.
+    const key = poolKey(identity.source, identity.account, pooled ? identity.bucket_id : null);
+    const buckets = byPool.get(key) ?? [];
     let cursor = 0;
     return {
       ...identity,

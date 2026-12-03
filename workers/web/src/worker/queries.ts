@@ -13,6 +13,7 @@ import {
   utcSecondIso,
 } from "@bilan/shared";
 import type { D1Database } from "@cloudflare/workers-types";
+import { createDb } from "@bilan/shared/db";
 import type {
   BalanceHistoryResponse,
   BalanceHistorySeries,
@@ -452,6 +453,7 @@ async function loadMonthlyUsage(
   const range = monthRangeUtc(month, timezone);
   const attribution = bucketAttributionForRange(timezone, range);
   const nowIso = utcSecondIso(now);
+  const database = createDb(db);
   const [usage, latestPerSource, price] = await Promise.all([
     loadUsageBuckets(db, range),
     db
@@ -465,7 +467,7 @@ async function loadMonthlyUsage(
       )
       .bind(nowIso)
       .all<SourceLatestUsageRow>(),
-    loadRateBook(db),
+    loadRateBook(database),
   ]);
 
   const rows: Array<UsageBreakdownRow> = breakdownRows(usage, price);
@@ -519,7 +521,10 @@ async function loadRangeUsage(
     month: "2-digit",
     day: "2-digit",
   });
-  const [detail, price] = await Promise.all([loadUsageBuckets(db, range), loadRateBook(db)]);
+  const [detail, price] = await Promise.all([
+    loadUsageBuckets(db, range),
+    loadRateBook(createDb(db)),
+  ]);
 
   interface PointAccumulator extends UsageCounters {
     account: string | null;

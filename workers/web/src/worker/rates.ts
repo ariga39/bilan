@@ -1,12 +1,8 @@
-import { createDb, modelRateAliases, modelRates } from "@bilan/shared/db";
-import {
-  bucketValue,
-  modelForRate,
-  rateSourcePriority,
-  resolveRate,
-} from "@bilan/shared/valuation";
+import { subscriptionPlugin } from "@bilan/shared";
+import { modelRates, modelRateAliases } from "@bilan/shared/db";
+import type { BilanDb } from "@bilan/shared/db";
+import { bucketValue, rateSourcePriority, resolveRate } from "@bilan/shared/valuation";
 import type { EffectiveRate, ValuationCounters } from "@bilan/shared/valuation";
-import type { D1Database } from "@cloudflare/workers-types";
 
 export type ValueBucket = (
   bucket: ValuationCounters & { model: string; bucket_start: string; priceable_flag?: number },
@@ -19,8 +15,7 @@ export type ValueBucket = (
 /** Load one rate book for a query. Each bucket is valued at its UTC bucket_start.
  * A matched rate with incomplete counters returns { usd: null, missing: false }.
  */
-export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
-  const database = createDb(db);
+export async function loadRateBook(database: BilanDb): Promise<ValueBucket> {
   const [rateRows, aliasRows] = await Promise.all([
     database
       .select({
@@ -58,15 +53,16 @@ export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
   );
 
   return (bucket) => {
-    const lookup = modelForRate(bucket.source, bucket.model);
+    const plugin = subscriptionPlugin(bucket.source);
+    const lookup = plugin?.usage.resolveRateModel(bucket.model) ?? null;
     if (lookup === null) {
       return { usd: null, missing: true };
     }
-    const { provider, model } = lookup;
-    // Bilan excludes Codex approval auto-review from API-equivalent valuation.
-    if (bucket.source === "codex" && model === "codex-auto-review") {
+    // Bilan excludes sources/models explicitly outside API-equivalent valuation.
+    if (plugin?.usage.isExcludedFromValuation(bucket.model)) {
       return { usd: 0, missing: false, excluded: true };
     }
+    const { provider, model } = lookup;
     const canonical = canonicalModels.get(provider + "/" + model) ?? model;
     const rate = resolveRate(versions.get(provider + "/" + canonical) ?? [], bucket.bucket_start);
     if (!rate) {

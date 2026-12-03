@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { SUPPORTED_RATE_PROVIDERS } from "@bilan/shared";
+
 import { pullSuccessStatement, recordPullError } from "../db";
 import type { Env } from "../types";
 import { PullError } from "./adapters";
@@ -11,7 +13,7 @@ const producer = {
   displayName: "Model pricing",
   expectedIntervalSeconds: 86_400,
 } as const;
-const providers = ["openai", "google", "anthropic", "opencode-go"];
+const providers = SUPPORTED_RATE_PROVIDERS;
 const objectSchema = z.record(z.string(), z.unknown());
 const providerSchema = z.object({ models: objectSchema });
 const unitPrice = z.number().nonnegative();

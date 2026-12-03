@@ -1,13 +1,10 @@
+import type { QuotaSource, WeeklyQuotaSource } from "./plugins";
+
 export const QUOTA_RANGES = ["7d", "30d", "90d"] as const;
 export type QuotaRange = (typeof QUOTA_RANGES)[number];
-export type QuotaSource = "codex" | "agy" | "opencode";
 
 export function isQuotaRange(value: unknown): value is QuotaRange {
   return QUOTA_RANGES.some((range) => range === value);
-}
-
-export function isQuotaSource(value: unknown): value is QuotaSource {
-  return value === "codex" || value === "agy" || value === "opencode";
 }
 
 export function isQuotaWeekCount(value: number): boolean {
@@ -16,14 +13,9 @@ export function isQuotaWeekCount(value: number): boolean {
 
 export const QUOTA_HISTORY_WINDOWS = ["7d", "5h", "rolling", "monthly"] as const;
 export type QuotaHistoryWindow = (typeof QUOTA_HISTORY_WINDOWS)[number];
-export type WeeklyQuotaSource = Exclude<QuotaSource, "opencode">;
 
 export function isQuotaHistoryWindow(value: unknown): value is QuotaHistoryWindow {
   return QUOTA_HISTORY_WINDOWS.some((window) => window === value);
-}
-
-export function isWeeklyQuotaSource(value: unknown): value is WeeklyQuotaSource {
-  return value === "codex" || value === "agy";
 }
 
 export interface QuotaHistoryInput {
