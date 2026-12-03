@@ -366,8 +366,8 @@ function toProducerHealth(row: ProducerRow, nowMs: number): ProducerHealth {
   };
 }
 
-function usageBreakdownStatement(db: D1Database, range: { start: string; end: string }) {
-  return db
+async function loadUsageBuckets(db: D1Database, range: { start: string; end: string }) {
+  const { results } = await db
     .prepare(`SELECT bucket_start, source, CASE WHEN source = 'agy' THEN account END AS account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort,
            unit_count, coverage_gaps, input_tokens, input_counted, cached_tokens, cached_counted,
            uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
@@ -375,7 +375,18 @@ function usageBreakdownStatement(db: D1Database, range: { start: string; end: st
          FROM usage_buckets
          WHERE bucket_start >= ? AND bucket_start < ? AND unit_count > 0
          ORDER BY source, actor_kind, actor_id, model, effort, accounting_basis, unit_kind`)
-    .bind(range.start, range.end);
+    .bind(range.start, range.end)
+    .all<UsageBucketRow>();
+  return results.map((row) => {
+    if (row.source !== "agy") {
+      return row;
+    }
+    const match = /^(gemini-.+)-(low|medium|high)$/u.exec(row.model);
+    if (!match) {
+      return row;
+    }
+    return { ...row, model: match[1] ?? row.model, effort: row.effort || match[2] || "" };
+  });
 }
 
 function addBucketValue(
@@ -427,7 +438,7 @@ async function loadMonthlyUsage(
   const attribution = bucketAttributionForRange(timezone, range);
   const nowIso = utcSecondIso(now);
   const [usage, latestPerSource] = await Promise.all([
-    usageBreakdownStatement(db, range).all<UsageBucketRow>(),
+    loadUsageBuckets(db, range),
     db
       .prepare(
         `SELECT source, MAX(bucket_start) AS latest
@@ -441,7 +452,7 @@ async function loadMonthlyUsage(
       .all<SourceLatestUsageRow>(),
   ]);
 
-  const rows: Array<UsageBreakdownRow> = breakdownRows(usage.results);
+  const rows: Array<UsageBreakdownRow> = breakdownRows(usage);
   const sourceFreshness = latestPerSource.results.map((row) => {
     const age = row.latest === null ? null : ageSeconds(now.getTime(), row.latest);
     return {
@@ -596,7 +607,7 @@ async function loadRangeUsage(
     month: "2-digit",
     day: "2-digit",
   });
-  const detail = await usageBreakdownStatement(db, range).all<UsageBucketRow>();
+  const detail = await loadUsageBuckets(db, range);
 
   interface PointAccumulator extends UsageCounters {
     account: string | null;
@@ -610,7 +621,7 @@ async function loadRangeUsage(
   }
 
   const points = new Map<string, PointAccumulator>();
-  for (const row of detail.results) {
+  for (const row of detail) {
     const date = dateFormatter.format(new Date(row.bucket_start));
     const seriesKey = `${row.source}\u0000${row.account ?? ""}\u0000${row.accounting_basis}\u0000${row.unit_kind}`;
     const key =
@@ -667,7 +678,7 @@ async function loadRangeUsage(
     const complete = withCompleteness(point);
     series.points.push({
       ...point,
-      cache_hit_rate: cacheHitRate(point),
+      cache_hit_rate: cacheHitRate(point, source),
       is_partial: complete.is_partial,
       partial_columns: complete.partial_columns,
     });
@@ -688,7 +699,7 @@ async function loadRangeUsage(
         ),
         totals: {
           ...item.counters,
-          cache_hit_rate: cacheHitRate(item.counters),
+          cache_hit_rate: cacheHitRate(item.counters, item.source),
           is_partial: complete.is_partial,
           partial_columns: complete.partial_columns,
         },
@@ -710,7 +721,7 @@ async function loadRangeUsage(
     range_end: range.end,
     current_hour_start: range.current_hour_start,
     ...attribution,
-    rows: breakdownRows(detail.results),
+    rows: breakdownRows(detail),
     series,
   };
 }

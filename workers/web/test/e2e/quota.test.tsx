@@ -1,4 +1,8 @@
-import { overviewResponseSchema, usageDailyResponseSchema } from "@bilan/shared/schemas";
+import {
+  overviewResponseSchema,
+  usageDailyResponseSchema,
+  usageRangeResponseSchema,
+} from "@bilan/shared/schemas";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -1175,10 +1179,10 @@ describe("B3/B4 shipper to dashboard E2E", () => {
             type: "PLANNER_RESPONSE",
             step_index: i,
             created_at: new Date().toISOString(),
-            model: "gemini-test",
-            input_tokens: 11 + i,
+            model: i === 0 ? "gemini-4-neon-medium" : "gemini-4-neon-high",
+            input_tokens: i === 0 ? 25 : 0,
             output_tokens: 3,
-            cache_read_tokens: 0,
+            cache_read_tokens: 100,
           });
         }
         const logs = path.join(brain, "c", ".system_generated", "logs");
@@ -1222,6 +1226,25 @@ describe("B3/B4 shipper to dashboard E2E", () => {
         expect.objectContaining({ remaining_percent: 90 }),
       ]),
     });
+    const rangeResponse = await httpCall(baseUrl(web) + "/api/v1/usage/range?window=7d&tz=UTC");
+    const range = usageRangeResponseSchema.parse(JSON.parse(rangeResponse.body));
+    for (const [account, rate, usd] of [
+      ["account-a", 0.8, 0.000135],
+      ["account-b", 1, 0.00006],
+    ] as const) {
+      const series = range.series.find((item) => item.source === "agy" && item.account === account);
+      expect(range.rows.find((row) => row.account === account)).toMatchObject({
+        model: "gemini-4-neon",
+        effort: account === "account-a" ? "medium" : "high",
+      });
+      expect(series?.totals.cache_hit_rate).toBe(rate);
+      expect(series?.points[0]?.cache_hit_rate).toBe(rate);
+      expect(series?.points[0]?.valuation?.usd).toBeCloseTo(usd, 10);
+      expect(range.rows.find((row) => row.account === account)?.valuation?.usd).toBeCloseTo(
+        usd,
+        10,
+      );
+    }
     const page = await httpCall(baseUrl(web) + "/usage?range=7d&tz=UTC");
     expect(page.status).toBe(200);
     expect(page.body).not.toContain("account-a");

@@ -1,3 +1,4 @@
+import { inputIncludingCache } from "@bilan/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { UsageRangePoint, UsageRangeResponse, UsageRangeSeries } from "@bilan/shared";
 import { Activity, ChevronDown } from "lucide-react";
@@ -68,7 +69,7 @@ function CacheRate({ series }: { series: UsageRangeSeries }) {
     <span
       aria-label={`Cache hit rate ${formatCacheHitRate(totals.cache_hit_rate)}`}
       title={`${formatNumber(totals.cached_tokens ?? 0)} cached input tokens / ${formatNumber(
-        totals.input_tokens ?? 0,
+        inputIncludingCache(series.source, totals.input_tokens, totals.cached_tokens) ?? 0,
       )} input tokens · ${formatNumber(totals.cached_counted)}/${formatNumber(
         totals.unit_count,
       )} ${unitLabel(series.unit_kind).toLowerCase()} measured`}
