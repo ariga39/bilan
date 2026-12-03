@@ -411,12 +411,16 @@ Python 3 stdlib scripts (zero external dependencies), single-instance locked (`f
 ```ts
 export interface PullAdapter {
   readonly producerId: string;
-  readonly provider: string;
-  readonly enabled: (env: Env) => boolean;
-  pull(env: Env, nowIso: string): Promise<{
-    balanceSnapshots?: BalanceSnapshotInput[];
-    quotaObservations?: QuotaObservationInput[];
-  }>;
+  readonly provider: BalanceProvider;
+  readonly providerLabel: string;
+  readonly displayName: string;
+  readonly expectedIntervalSeconds: number;
+  isEnabled(env: Env): boolean;
+  pull(
+    env: Env,
+    sampledAt: string,
+    fetchImpl?: typeof fetch,
+  ): Promise<Array<BalanceSnapshotInput>>;
 }
 ```
 
@@ -426,6 +430,13 @@ export interface PullAdapter {
   1. `pull-openrouter`: `GET https://openrouter.ai/api/v1/credits` (secret `OPENROUTER_API_KEY`) → `balance_snapshots` (`USD`, `credit_limit = total_credits`, `cumulative_usage = total_usage`, `total_balance = total_credits - total_usage`).
   2. `pull-deepseek`: `GET https://api.deepseek.com/user/balance` (secret `DEEPSEEK_API_KEY`) → one `balance_snapshots` row per `balance_infos` entry (`CNY` / `USD`, `total_balance`, `topped_up_balance`, `granted_balance`, `is_available`).
   3. `pull-model-rates`: `GET https://models.dev/api.json` daily at 00:00 UTC (`0 0 * * *`, expected interval 86,400 seconds). Syncs OpenAI, Google, Anthropic, and OpenCode Go. It compares the feed to the latest effective `models.dev` or `seed` version. If neither exists at the scheduled time, it uses the latest effective manual rate as the baseline. New and changed rates are appended with the scheduled time as their effective timestamp. An unchanged feed still refreshes producer liveness.
+
+#### Adding a Provider Plugin
+
+1. Register the provider in `packages/shared/src/plugins/` as a subscription or balance plugin, then export it through the domain registry. Identity, labels, producer metadata, accounting/valuation policy, and visibility rules belong there.
+2. Add the provider's entry to the exhaustive client presentation records under `workers/web/src/client/plugins/`: `SUBSCRIPTION_CLIENT_DESCRIPTORS` is a `Record<QuotaSource, SubscriptionClientDescriptor>` and `BALANCE_CLIENT_DESCRIPTORS` is a `Record<BalanceProvider, BalanceClientDescriptor>`. Every registered domain provider needs an entry even when the shared Usage, Quotas, and Balance views render it. A subscription descriptor carries the domain plugin, Usage order/accent, quota tab label/order, and the Overview quota slot registration (`quota-hero` or `quota-wide`, order, and `Component`); a balance descriptor carries the domain plugin, order, and accent (`line`, `title`, `icon`, `Icon`). Only the Overview card body is conditional: use the shared card shell for a real provider-specific card when the rendering differs, while the common views read descriptor metadata directly. Do not add duplicate provider maps or no-op wrappers elsewhere.
+3. If the provider is pull-based, add an adapter under `workers/ingest/src/pull/` using the shared HTTP request helper and register it in the exhaustive `PULL_ADAPTERS` record. Adapter producer metadata comes from the domain plugin; secrets stay in the ingest Worker environment, and existing timeout, redirect, sanitized-error, and `NULL` semantics must be preserved.
+4. Add focused behavior tests for registry/conformance invariants, provider-specific valuation or pool mapping, and pull adapter metadata/output/error behavior. Push-only sources use scoped producer configuration and do not add a pull adapter.
 
 ---
 

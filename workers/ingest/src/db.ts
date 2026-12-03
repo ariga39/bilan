@@ -1,7 +1,7 @@
 import type { BalanceSnapshotInput } from "@bilan/shared";
 
 import type { Env } from "./types";
-import type { PullAdapter } from "./pull/adapters";
+import type { PullAdapter } from "./pull/registry";
 
 type PullProducer = Pick<PullAdapter, "producerId" | "displayName" | "expectedIntervalSeconds"> & {
   provider: PullAdapter["provider"] | "models.dev";
