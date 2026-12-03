@@ -2,7 +2,7 @@ import type { OverviewResponse, ProducerHealth, QuotaSubject } from "@bilan/shar
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { HealthSummary } from "@/components/health-summary";
+import { HealthSummary } from "@bilan/ui";
 import { buildPopulatedOverview, FIXTURE_MONTH } from "@/stories/fixtures";
 
 afterEach(cleanup);

@@ -3,8 +3,7 @@ import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BalanceHistoryChart } from "@/components/balance-history-chart";
-import { buildBalanceChartPoints } from "@/lib/chart";
+import { BalanceHistoryChart, buildBalanceChartPoints } from "@bilan/ui";
 
 interface CapturedXAxisProps {
   dataKey?: unknown;
@@ -58,7 +57,7 @@ const series: BalanceHistorySeries = {
 
 describe("balance history time axis", () => {
   it("plots samples as numeric timestamps on a time scale", () => {
-    render(<BalanceHistoryChart provider="openrouter" series={series} />);
+    render(<BalanceHistoryChart label="OpenRouter" series={series} />);
 
     expect(captured.xAxisProps).toMatchObject({
       dataKey: "sampled_at_ms",

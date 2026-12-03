@@ -1,4 +1,4 @@
-import type { BalanceHistorySeries, BalanceProvider } from "@bilan/shared";
+import type { BalanceHistorySeries } from "@bilan/shared";
 import { ChartLine } from "lucide-react";
 import {
   CartesianGrid,
@@ -10,27 +10,25 @@ import {
   YAxis,
 } from "recharts";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { balanceClientDescriptor } from "@/plugins/balances";
+import { buildBalanceChartPoints } from "../lib/chart";
 import {
   formatChartDateMs,
   formatCompactCurrency,
   formatCurrency,
   formatDateTime,
-} from "@/lib/format";
-import { buildBalanceChartPoints } from "@/lib/chart";
+} from "../lib/format";
+import { Badge } from "../primitives/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card";
 
 export function BalanceHistoryChart({
-  provider,
+  label,
+  lineColor = "var(--chart-1)",
   series,
 }: {
-  provider: BalanceProvider;
+  label: string;
+  lineColor?: string | undefined;
   series: BalanceHistorySeries;
 }) {
-  const descriptor = balanceClientDescriptor(provider);
-  const label = descriptor?.plugin.label ?? provider;
-  const lineColor = descriptor?.accent.line ?? "var(--chart-1)";
   const points = buildBalanceChartPoints(series);
 
   if (points.length === 0) {

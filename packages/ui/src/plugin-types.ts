@@ -16,6 +16,19 @@ export interface SubscriptionUsageAccent {
   readonly accentLine: string;
 }
 
+export type CoverageBasis = "columns" | "gaps";
+
+/** Resolved, display-only metadata for one usage source. */
+export interface UsageSourcePresentation {
+  readonly label: string;
+  readonly hasPerAccountUsage: boolean;
+  readonly order: number;
+  readonly accent: SubscriptionUsageAccent;
+  readonly coverageBasis: CoverageBasis;
+}
+
+export type UsagePresentationResolver = (source: string) => UsageSourcePresentation | undefined;
+
 export interface SubscriptionClientDescriptor {
   readonly plugin: SubscriptionPlugin;
   /** Overview quota card registration for a real provider-specific component. */
@@ -36,16 +49,25 @@ export interface SubscriptionClientDescriptor {
   };
 }
 
+export interface BalanceAccent {
+  readonly line: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly Icon: LucideIcon;
+}
+
+/** Resolved, display-only metadata for one balance provider. */
+export interface BalancePresentation {
+  readonly label: string;
+  readonly accent: BalanceAccent;
+  readonly reportsCumulativeUsage: boolean;
+}
+
 export interface BalanceClientDescriptor {
   readonly plugin: BalancePlugin;
   readonly order: number;
   /** BalanceCard and BalanceHistoryChart read this metadata directly. */
-  readonly accent: {
-    readonly line: string;
-    readonly title: string;
-    readonly icon: string;
-    readonly Icon: LucideIcon;
-  };
+  readonly accent: BalanceAccent;
 }
 
 export type SubscriptionClientDescriptorMap = Record<QuotaSource, SubscriptionClientDescriptor>;

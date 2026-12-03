@@ -1,12 +1,10 @@
 import { BALANCE_PROVIDERS, QUOTA_SOURCES } from "@bilan/shared";
+import { overallCoverageBasis, sourceAccent, sourceLabel } from "@bilan/ui";
 import { describe, expect, it } from "vitest";
 
 import { BALANCE_CLIENT_DESCRIPTORS } from "@/plugins/balances";
 import { SUBSCRIPTION_CLIENT_DESCRIPTORS, overviewQuotaDescriptors } from "@/plugins/subscriptions";
-import { quotaTabDescriptors } from "@/plugins/subscriptions-meta";
-import { sourceAccent } from "@/components/usage-tables";
-import { sourceLabel } from "@/lib/usage";
-import { overallCoverageBasis } from "@/lib/usage-summary";
+import { quotaTabDescriptors, usagePresentation } from "@/plugins/subscriptions-meta";
 
 describe("client provider descriptors", () => {
   it("registers exactly one descriptor for every domain provider", () => {
@@ -37,18 +35,20 @@ describe("client provider descriptors", () => {
   });
 
   it("keeps existing labels, accents, and coverage behavior for known and unknown sources", () => {
-    expect(sourceLabel("codex", "ChatGPT#1")).toBe("Codex · ChatGPT#1");
-    expect(sourceLabel("agy", "Google#1")).toBe("AGY · Google#1");
-    expect(sourceLabel("opencode", "Go#1")).toBe("OpenCode Go");
-    expect(sourceLabel("future-source", "public")).toBe("future-source");
+    expect(sourceLabel("codex", "ChatGPT#1", usagePresentation("codex"))).toBe("Codex · ChatGPT#1");
+    expect(sourceLabel("agy", "Google#1", usagePresentation("agy"))).toBe("AGY · Google#1");
+    expect(sourceLabel("opencode", "Go#1", usagePresentation("opencode"))).toBe("OpenCode Go");
+    expect(sourceLabel("future-source", "public", usagePresentation("future-source"))).toBe(
+      "future-source",
+    );
 
-    expect(sourceAccent("codex").title).toBe("text-starlight-codex");
-    expect(sourceAccent("opencode").title).toBe("text-starlight-opencode");
-    expect(sourceAccent("agy").title).toBe("text-starlight-lilac");
-    expect(sourceAccent("future-source").title).toBe("text-starlight-lilac");
+    expect(sourceAccent("codex", usagePresentation).title).toBe("text-starlight-codex");
+    expect(sourceAccent("opencode", usagePresentation).title).toBe("text-starlight-opencode");
+    expect(sourceAccent("agy", usagePresentation).title).toBe("text-starlight-lilac");
+    expect(sourceAccent("future-source", usagePresentation).title).toBe("text-starlight-lilac");
 
-    expect(overallCoverageBasis("opencode")).toBe("gaps");
-    expect(overallCoverageBasis("codex")).toBe("columns");
-    expect(overallCoverageBasis("future-source")).toBe("columns");
+    expect(overallCoverageBasis(usagePresentation("opencode"))).toBe("gaps");
+    expect(overallCoverageBasis(usagePresentation("codex"))).toBe("columns");
+    expect(overallCoverageBasis(usagePresentation("future-source"))).toBe("columns");
   });
 });

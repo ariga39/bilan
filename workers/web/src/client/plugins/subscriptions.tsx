@@ -1,7 +1,8 @@
+import type { OverviewQuotaSlotKind, SubscriptionClientDescriptorMap } from "@bilan/ui";
+
 import { ChatGPTSubsCard, GoogleAISubsCard, OpenCodeOverview } from "@/components/quota-cards";
 
 import { SUBSCRIPTION_PRESENTATIONS } from "./subscriptions-meta";
-import type { OverviewQuotaSlotKind, SubscriptionClientDescriptorMap } from "./types";
 
 export const SUBSCRIPTION_CLIENT_DESCRIPTORS = {
   codex: {

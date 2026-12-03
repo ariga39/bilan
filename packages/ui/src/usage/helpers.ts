@@ -1,10 +1,269 @@
-import { subscriptionPlugin } from "@bilan/shared";
-import type { UsageBreakdownRow, UsageCounters, UsageTokenColumn } from "@bilan/shared";
+import {
+  HOUR_MS,
+  currentMonthInTimeZone,
+  localDateInTimeZone,
+  monthRangeUtc,
+  usageRangeHours,
+  utcSecondIso,
+} from "@bilan/shared";
+import type {
+  UsageBreakdownRow,
+  UsageCounters,
+  UsageRangePoint,
+  UsageRangeResponse,
+  UsageRangeSeries,
+  UsageRangeWindow,
+  UsageTokenColumn,
+} from "@bilan/shared";
 
-import { subscriptionPresentation } from "@/plugins/subscriptions-meta";
+import { formatCompactNumber, formatNumber, formatWholeUsd } from "../lib/format";
+import type {
+  CoverageBasis,
+  SubscriptionUsageAccent,
+  UsagePresentationResolver,
+  UsageSourcePresentation,
+} from "../plugin-types";
 
-import { estimateValue } from "./usage-value";
-import { formatCompactNumber, formatNumber } from "./format";
+export function monthLabel(month: string): string {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year ?? 1970, (monthNumber ?? 1) - 1, 1)));
+}
+
+export function monthRangeLabel(month: string, timezone: string): string {
+  const range = monthRangeUtc(month, timezone);
+  const start = new Date(range.start);
+  const end = new Date(new Date(range.end).getTime() - 1);
+  const format = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: timezone,
+  });
+  return `${format.format(start)} – ${format.format(end)}`;
+}
+
+export function usagePeriod(month: string, timezone: string, generatedAt: string) {
+  const now = new Date(generatedAt);
+  return {
+    currentMonth: currentMonthInTimeZone(now, timezone),
+    today: localDateInTimeZone(generatedAt, timezone),
+    isCurrentMonth: month === currentMonthInTimeZone(now, timezone),
+  };
+}
+
+export function unitLabel(kind: string) {
+  return kind === "step" ? "Steps" : "Requests";
+}
+
+export function sourceLabel(
+  source: string,
+  account?: string | null,
+  presentation?: UsageSourcePresentation | null,
+): string {
+  if (!presentation) {
+    return source;
+  }
+  return account && presentation.hasPerAccountUsage
+    ? `${presentation.label} · ${account}`
+    : presentation.label;
+}
+
+export const FALLBACK_USAGE_ACCENT: SubscriptionUsageAccent = {
+  dot: "bg-starlight-arcane shadow-[0_0_8px_rgba(192,132,252,0.75)]",
+  title: "text-starlight-lilac",
+  accentLine: "from-starlight-arcane/60 via-starlight-violet/40 to-transparent",
+};
+
+export function sourceAccent(
+  source: string,
+  resolve?: UsagePresentationResolver,
+): SubscriptionUsageAccent {
+  return resolve?.(source)?.accent ?? FALLBACK_USAGE_ACCENT;
+}
+
+export const RANGE_WINDOW_OPTIONS: ReadonlyArray<{
+  value: UsageRangeWindow;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "24h", label: "Last 24 hours", shortLabel: "24h" },
+  { value: "7d", label: "Last 7 days", shortLabel: "7d" },
+  { value: "30d", label: "Last 30 days", shortLabel: "30d" },
+];
+
+export function rangeWindowLabel(window: UsageRangeWindow): string {
+  return RANGE_WINDOW_OPTIONS.find((option) => option.value === window)?.label ?? window;
+}
+
+export function rangeBoundaryLabel(
+  range: Pick<UsageRangeResponse, "range_start" | "range_end" | "timezone">,
+): string {
+  const format = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: range.timezone,
+  });
+  const start = new Date(range.range_start);
+  const end = new Date(Date.parse(range.range_end) - 1);
+  return `${format.format(start)} – ${format.format(end)}`;
+}
+
+function hourLabel(timestamp: string, timezone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: timezone,
+  }).format(new Date(timestamp));
+}
+
+function dayLabel(date: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T12:00:00Z`));
+}
+
+export interface RangeTrendPoint {
+  key: string;
+  label: string;
+  requests: number | null;
+  input: number | null;
+  output: number | null;
+  cacheHitRate: number | null;
+  value: number | null;
+  priced?: number;
+  excluded?: number;
+}
+
+function trendPoint(point: UsageRangePoint): Omit<RangeTrendPoint, "label"> {
+  return {
+    key: point.start,
+    requests: point.unit_count,
+    input: point.input_tokens,
+    output: point.output_tokens,
+    cacheHitRate: point.cache_hit_rate,
+    value: point.valuation?.usd ?? null,
+    priced: point.valuation?.priced ?? 0,
+    excluded: point.valuation?.excluded ?? 0,
+  };
+}
+
+/**
+ * Expands observed points across the bounded range so missing hours/days stay
+ * null gaps instead of being silently connected or filled with zero.
+ */
+export function buildRangeTrendPoints(
+  series: UsageRangeSeries,
+  range: Pick<UsageRangeResponse, "range_start" | "range_end" | "granularity" | "timezone">,
+): Array<RangeTrendPoint> {
+  const byKey = new Map<string, UsageRangePoint>();
+  for (const point of series.points) {
+    byKey.set(range.granularity === "hour" ? point.start : point.date, point);
+  }
+
+  if (range.granularity === "hour") {
+    const points: Array<RangeTrendPoint> = [];
+    const start = Date.parse(range.range_start);
+    const end = Date.parse(range.range_end);
+    for (let timestamp = start; timestamp < end; timestamp += HOUR_MS) {
+      const key = utcSecondIso(new Date(timestamp));
+      const observed = byKey.get(key);
+      points.push({
+        ...(observed
+          ? trendPoint(observed)
+          : { key, requests: null, input: null, output: null, cacheHitRate: null, value: null }),
+        label: hourLabel(key, range.timezone),
+      });
+    }
+    return points;
+  }
+
+  const startDate = localDateInTimeZone(range.range_start, range.timezone);
+  const endDate = localDateInTimeZone(
+    new Date(Date.parse(range.range_end) - 1).toISOString(),
+    range.timezone,
+  );
+  const points: Array<RangeTrendPoint> = [];
+  for (
+    let day = Date.parse(`${startDate}T00:00:00Z`);
+    day <= Date.parse(`${endDate}T00:00:00Z`);
+    day += 86_400_000
+  ) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    const observed = byKey.get(date);
+    points.push({
+      ...(observed
+        ? trendPoint(observed)
+        : {
+            key: date,
+            requests: null,
+            input: null,
+            output: null,
+            cacheHitRate: null,
+            value: null,
+          }),
+      label: dayLabel(date),
+    });
+  }
+  return points;
+}
+
+export function formatCacheHitRate(rate: number | null): string {
+  if (rate === null) {
+    return "—";
+  }
+  const percent = Math.round(rate * 1000) / 10;
+  return `${Number.isInteger(percent) ? percent.toFixed(0) : percent.toFixed(1)}%`;
+}
+
+export function rangeWindowHoursLabel(window: UsageRangeWindow): string {
+  const hours = usageRangeHours(window);
+  return `${hours} hourly ${hours === 1 ? "bucket" : "buckets"}`;
+}
+
+export function estimateValue(
+  rows: ReadonlyArray<Pick<UsageBreakdownRow, "unit_count" | "valuation">>,
+) {
+  let usd: number | null = null;
+  let priced = 0;
+  let requests = 0;
+  let excluded = 0;
+  const missing = new Set<string>();
+  for (const row of rows) {
+    requests += row.unit_count;
+    if (!row.valuation) {
+      continue;
+    }
+    if (row.valuation.usd !== null) {
+      usd = (usd ?? 0) + row.valuation.usd;
+    }
+    priced += row.valuation.priced;
+    excluded += row.valuation.excluded ?? 0;
+    for (const model of row.valuation.missing) {
+      missing.add(model);
+    }
+  }
+  return { usd, priced, requests, excluded, missing: [...missing].sort() };
+}
+
+export function estimateLabel(
+  value: Pick<ReturnType<typeof estimateValue>, "usd" | "priced" | "requests"> & {
+    excluded?: number | undefined;
+  },
+): string {
+  const amount = formatWholeUsd(value.usd);
+  return value.usd !== null && value.priced < value.requests - (value.excluded ?? 0)
+    ? amount + " subtotal"
+    : amount;
+}
 
 export type NumberMode = "compact" | "exact";
 
@@ -213,16 +472,19 @@ function populateMetrics<Row extends UsageCounters & { coverage_gaps: number }>(
   group.reasoning = aggregateToken(group.rows, "reasoning_tokens", "reasoning_counted");
 }
 
-function compareSources(left: string, right: string): number {
-  const leftOrder = subscriptionPresentation(left)?.usage.order ?? Number.MAX_SAFE_INTEGER;
-  const rightOrder = subscriptionPresentation(right)?.usage.order ?? Number.MAX_SAFE_INTEGER;
+function compareSources(left: string, right: string, resolve?: UsagePresentationResolver): number {
+  const leftOrder = resolve?.(left)?.order ?? Number.MAX_SAFE_INTEGER;
+  const rightOrder = resolve?.(right)?.order ?? Number.MAX_SAFE_INTEGER;
   return leftOrder - rightOrder || left.localeCompare(right);
 }
 
-function sortGroups<Row>(groups: Array<UsageGroup<Row>>): Array<UsageGroup<Row>> {
+function sortGroups<Row>(
+  groups: Array<UsageGroup<Row>>,
+  resolve?: UsagePresentationResolver,
+): Array<UsageGroup<Row>> {
   return [...groups].sort(
     (left, right) =>
-      compareSources(left.source, right.source) ||
+      compareSources(left.source, right.source, resolve) ||
       left.accountingBasis.localeCompare(right.accountingBasis) ||
       left.unitKind.localeCompare(right.unitKind),
   );
@@ -238,6 +500,7 @@ function groupUsageRows<
 >(
   rows: ReadonlyArray<Row>,
   compareRows?: (left: Row, right: Row) => number,
+  resolve?: UsagePresentationResolver,
 ): Array<UsageGroup<Row>> {
   const groups = new Map<string, UsageGroup<Row>>();
   for (const row of rows) {
@@ -252,7 +515,7 @@ function groupUsageRows<
     }
     populateMetrics(group);
   }
-  return sortGroups([...groups.values()]);
+  return sortGroups([...groups.values()], resolve);
 }
 
 /**
@@ -266,11 +529,16 @@ export function summarizeUsageRows<
     unit_kind: string;
     coverage_gaps: number;
   },
->(rows: ReadonlyArray<Row>): Array<UsageGroup<Row>> {
-  return groupUsageRows(rows).sort((left, right) => compareSources(left.source, right.source));
+>(rows: ReadonlyArray<Row>, resolve?: UsagePresentationResolver): Array<UsageGroup<Row>> {
+  return groupUsageRows(rows, undefined, resolve).sort((left, right) =>
+    compareSources(left.source, right.source, resolve),
+  );
 }
 
-export function groupBreakdownRows(rows: ReadonlyArray<UsageBreakdownRow>): Array<BreakdownGroup> {
+export function groupBreakdownRows(
+  rows: ReadonlyArray<UsageBreakdownRow>,
+  resolve?: UsagePresentationResolver,
+): Array<BreakdownGroup> {
   return groupUsageRows(
     rows,
     (left, right) =>
@@ -278,6 +546,7 @@ export function groupBreakdownRows(rows: ReadonlyArray<UsageBreakdownRow>): Arra
       right.unit_count - left.unit_count ||
       left.actor_id.localeCompare(right.actor_id) ||
       left.model.localeCompare(right.model),
+    resolve,
   );
 }
 
@@ -289,14 +558,12 @@ export interface CoverageSummary {
   isPartial: boolean;
 }
 
-export type CoverageBasis = "columns" | "gaps";
-
 /**
  * Sources with optional upstream counters use `coverage_gaps`; the rest keep
  * their per-column basis. Unknown sources fall back to the column basis.
  */
-export function overallCoverageBasis(source: string): CoverageBasis {
-  return subscriptionPlugin(source)?.usage.coverageBasis ?? "columns";
+export function overallCoverageBasis(presentation?: UsageSourcePresentation | null): CoverageBasis {
+  return presentation?.coverageBasis ?? "columns";
 }
 
 /**

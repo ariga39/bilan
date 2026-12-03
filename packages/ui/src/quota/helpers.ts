@@ -1,7 +1,7 @@
 import { effectiveRemaining } from "@bilan/shared";
 import type { QuotaSubject, QuotaWindow } from "@bilan/shared";
 
-import { formatDateTime, formatNumber, formatSpan } from "./format";
+import { formatDateTime, formatNumber, formatSpan } from "../lib/format";
 
 const EPOCH_RESET_MS = 0;
 

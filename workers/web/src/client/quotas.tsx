@@ -12,22 +12,23 @@ import type {
 } from "@bilan/shared";
 import { ChartColumn, ChartNoAxesCombined, ChevronDown } from "lucide-react";
 
-import { PageHeading, SectionLabel } from "@/components/dashboard-shell";
 import {
+  Badge,
+  Button,
+  Card,
+  PageHeading,
+  QuotaTable,
   RemainingChart,
+  SectionLabel,
+  SelectPills,
+  TimezoneSelect,
   WeeklyValueChart,
+  cn,
   formatPercent,
+  formatWholeUsd,
   impliedValue,
   resetLabel,
-} from "@/components/quota-charts";
-import { QuotaTable } from "@/components/quota-table";
-import { TimezoneSelect } from "@/components/timezone-select";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { SelectPills } from "@/components/ui/select-pills";
-import { formatWholeUsd } from "@/lib/format";
-import { cn } from "@/lib/utils";
+} from "@bilan/ui";
 
 const TABLE_ROW =
   "border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10";

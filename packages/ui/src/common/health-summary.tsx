@@ -1,10 +1,10 @@
 import type { OverviewResponse, ProducerHealth } from "@bilan/shared";
 import { Activity, AlertTriangle, CheckCircle2, Clock3, Radio } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatAge, formatDateTime, formatSpan } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { Badge } from "../primitives/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../primitives/card";
+import { formatAge, formatDateTime, formatSpan } from "../lib/format";
+import { cn } from "../lib/utils";
 
 function requiresAttention(producer: ProducerHealth): boolean {
   return (

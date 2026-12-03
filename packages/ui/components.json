@@ -5,15 +5,15 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "src/client/index.css",
+    "css": "../../workers/web/src/client/index.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""
   },
   "aliases": {
-    "components": "@/components",
+    "components": "@/primitives",
     "utils": "@/lib/utils",
-    "ui": "@/components/ui",
+    "ui": "@/primitives",
     "lib": "@/lib",
     "hooks": "@/hooks"
   },

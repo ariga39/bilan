@@ -31,7 +31,7 @@ import type {
 import { bucketValue } from "@bilan/shared/valuation";
 import type { ModelRate, ValuationCounters } from "@bilan/shared/valuation";
 
-import { estimateValue } from "../lib/usage-value";
+import { estimateValue } from "@bilan/ui";
 
 /**
  * Storybook fixtures are synthetic and deterministic. They are only imported by

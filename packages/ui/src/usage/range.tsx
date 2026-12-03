@@ -14,27 +14,26 @@ import {
   YAxis,
 } from "recharts";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatCompactNumber, formatNumber } from "@/lib/format";
-import {
-  buildRangeTrendPoints,
-  formatCacheHitRate,
-  rangeWindowLabel,
-  sourceLabel,
-  unitLabel,
-} from "@/lib/usage";
-import type { RangeTrendPoint } from "@/lib/usage";
-import type { NumberMode } from "@/lib/usage-summary";
+import { formatCompactNumber, formatNumber } from "../lib/format";
+import { cn } from "../lib/utils";
+import type { UsagePresentationResolver } from "../plugin-types";
+import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card";
 import {
   TOKEN_COLUMNS,
+  buildRangeTrendPoints,
+  estimateLabel,
+  estimateValue,
+  formatCacheHitRate,
   formatMetric,
   meteredCaption,
   overallCoverageBasis,
-} from "@/lib/usage-summary";
-import { estimateLabel, estimateValue } from "@/lib/usage-value";
-import { cn } from "@/lib/utils";
-
-import { TokenCell, metricColumns, SortableUsageTable, sourceAccent } from "./usage-tables";
+  rangeWindowLabel,
+  sourceAccent,
+  sourceLabel,
+  unitLabel,
+} from "./helpers";
+import type { NumberMode, RangeTrendPoint } from "./helpers";
+import { SortableUsageTable, TokenCell, metricColumns } from "./tables";
 
 function seriesHasTokenMetrics(series: UsageRangeSeries): boolean {
   return (
@@ -120,6 +119,7 @@ function TrendChart({
   percent = false,
   currency = false,
   mode,
+  presentations,
 }: {
   series: UsageRangeSeries;
   range: UsageRangeResponse;
@@ -129,6 +129,7 @@ function TrendChart({
   percent?: boolean;
   currency?: boolean;
   mode: NumberMode;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const points = buildRangeTrendPoints(series, range);
   const gradientId =
@@ -153,7 +154,7 @@ function TrendChart({
       <div
         className="mt-1.5 h-24 w-full"
         role="img"
-        aria-label={`${title} trend for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
+        aria-label={`${title} trend for ${sourceLabel(series.source, series.account, presentations?.(series.source))} · ${series.accounting_basis} · ${series.unit_kind}`}
       >
         <ResponsiveContainer width="100%" height="100%">
           {percent ? (
@@ -282,11 +283,13 @@ function RangeDetailTable({
   mode,
   range,
   hasTokens,
+  presentations,
 }: {
   series: UsageRangeSeries;
   mode: NumberMode;
   range: UsageRangeResponse;
   hasTokens: boolean;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const hour = new Intl.DateTimeFormat("en-GB", {
     timeZone: range.timezone,
@@ -377,7 +380,7 @@ function RangeDetailTable({
           data={series.points}
           columns={columns}
           initialSort={{ id: "start", desc: false }}
-          label={`Rolling detail for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
+          label={`Rolling detail for ${sourceLabel(series.source, series.account, presentations?.(series.source))} · ${series.accounting_basis} · ${series.unit_kind}`}
         />
       </div>
     </details>
@@ -388,10 +391,12 @@ function RangeSeriesPanel({
   series,
   range,
   mode,
+  presentations,
 }: {
   series: UsageRangeSeries;
   range: UsageRangeResponse;
   mode: NumberMode;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   const metered = meteredCaption(
     series.totals.unit_count,
@@ -408,9 +413,12 @@ function RangeSeriesPanel({
         units: series.totals.unit_count,
       },
     ],
-    { unit: unitLabel(series.unit_kind).toLowerCase(), basis: overallCoverageBasis(series.source) },
+    {
+      unit: unitLabel(series.unit_kind).toLowerCase(),
+      basis: overallCoverageBasis(presentations?.(series.source)),
+    },
   );
-  const accent = sourceAccent(series.source);
+  const accent = sourceAccent(series.source, presentations);
   const hasTokens = seriesHasTokenMetrics(series);
   const hasValueTrend = seriesHasValueTrend(series);
   const estimate = estimateValue(
@@ -426,7 +434,7 @@ function RangeSeriesPanel({
   return (
     <div
       role="group"
-      aria-label={`Rolling usage for ${sourceLabel(series.source, series.account)} · ${series.accounting_basis} · ${series.unit_kind}`}
+      aria-label={`Rolling usage for ${sourceLabel(series.source, series.account, presentations?.(series.source))} · ${series.accounting_basis} · ${series.unit_kind}`}
       className="relative min-w-0 space-y-3 overflow-hidden rounded-xl border border-starlight-gold/18 bg-starlight-void/80 p-3.5"
     >
       <span
@@ -446,7 +454,7 @@ function RangeSeriesPanel({
             style={{ fontFamily: "var(--font-display)" }}
             className={cn("text-sm font-semibold tracking-wide", accent.title)}
           >
-            {sourceLabel(series.source, series.account)}
+            {sourceLabel(series.source, series.account, presentations?.(series.source))}
           </h3>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -546,6 +554,7 @@ function RangeSeriesPanel({
             {hasValueTrend ? (
               <TrendChart
                 series={series}
+                presentations={presentations}
                 range={range}
                 metric="value"
                 title="Est. API value"
@@ -556,6 +565,7 @@ function RangeSeriesPanel({
             ) : null}
             <TrendChart
               series={series}
+              presentations={presentations}
               range={range}
               metric="requests"
               title={unitLabel(series.unit_kind)}
@@ -564,6 +574,7 @@ function RangeSeriesPanel({
             />
             <TrendChart
               series={series}
+              presentations={presentations}
               range={range}
               metric="input"
               title="Input tokens"
@@ -572,6 +583,7 @@ function RangeSeriesPanel({
             />
             <TrendChart
               series={series}
+              presentations={presentations}
               range={range}
               metric="output"
               title="Output tokens"
@@ -580,6 +592,7 @@ function RangeSeriesPanel({
             />
             <TrendChart
               series={series}
+              presentations={presentations}
               range={range}
               metric="cacheHitRate"
               title="Cache hit rate"
@@ -604,6 +617,7 @@ function RangeSeriesPanel({
           </dl>
           <TrendChart
             series={series}
+            presentations={presentations}
             range={range}
             metric="requests"
             title={unitLabel(series.unit_kind)}
@@ -613,7 +627,13 @@ function RangeSeriesPanel({
         </div>
       )}
 
-      <RangeDetailTable series={series} mode={mode} range={range} hasTokens={hasTokens} />
+      <RangeDetailTable
+        series={series}
+        mode={mode}
+        range={range}
+        hasTokens={hasTokens}
+        presentations={presentations}
+      />
     </div>
   );
 }
@@ -624,12 +644,14 @@ export function RollingUsageSection({
   loading = false,
   updating = false,
   error = null,
+  presentations,
 }: {
   range: UsageRangeResponse | null;
   mode: NumberMode;
   loading?: boolean;
   updating?: boolean;
   error?: string | null;
+  presentations?: UsagePresentationResolver | undefined;
 }) {
   return (
     <Card
@@ -663,6 +685,7 @@ export function RollingUsageSection({
               series={series}
               range={range}
               mode={mode}
+              presentations={presentations}
             />
           ))
         )}

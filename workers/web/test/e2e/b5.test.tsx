@@ -20,7 +20,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_startWorker } from "wrangler";
 
-import { BalanceCard } from "@/components/balance-card";
+import { BalanceCard } from "@bilan/ui";
+
+import { balancePresentation } from "@/plugins/balances";
 
 type DevWorker = Awaited<ReturnType<typeof unstable_startWorker>>;
 
@@ -835,9 +837,18 @@ describe("B5 multi-host acceptance", () => {
 
     const balanceHtml = renderToStaticMarkup(
       <div>
-        {overview.balances.map((balance) => (
-          <BalanceCard key={`${balance.provider}-${balance.currency}`} balance={balance} />
-        ))}
+        {overview.balances.map((balance) => {
+          const presentation = balancePresentation(balance.provider);
+          return (
+            <BalanceCard
+              key={`${balance.provider}-${balance.currency}`}
+              balance={balance}
+              label={presentation?.label ?? balance.provider}
+              accent={presentation?.accent}
+              reportsCumulativeUsage={presentation?.reportsCumulativeUsage ?? false}
+            />
+          );
+        })}
       </div>,
     );
     expect(balanceHtml).toContain("OpenRouter");

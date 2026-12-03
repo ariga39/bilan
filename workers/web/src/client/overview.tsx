@@ -1,14 +1,20 @@
 import type { BalanceHistoryResponse, BalanceProvider, OverviewResponse } from "@bilan/shared";
+import {
+  BalanceCard,
+  BalanceHistoryChart,
+  Card,
+  CardContent,
+  HealthSummary,
+  SectionLabel,
+  UsageEntry,
+} from "@bilan/ui";
 import { Activity, AlertTriangle, CircleDollarSign, History } from "lucide-react";
 
-import { BalanceCard } from "@/components/balance-card";
-import { BalanceHistoryChart } from "@/components/balance-history-chart";
-import { SectionLabel } from "@/components/dashboard-shell";
-import { HealthSummary } from "@/components/health-summary";
-import { QuotaOverview } from "@/components/quota-overview";
-import { UsageEntry } from "@/components/usage-entry";
-import { Card, CardContent } from "@/components/ui/card";
+import { balanceClientDescriptor, balancePresentation } from "@/plugins/balances";
+import { usagePresentation } from "@/plugins/subscriptions-meta";
 import type { TimezoneSearch } from "../search";
+import { usageHref } from "../search";
+import { QuotaOverview } from "./components/quota-overview";
 
 function HistorySection({
   providers,
@@ -40,13 +46,17 @@ function HistorySection({
       ) : null}
       {series.length > 0 ? (
         <div className="grid gap-3 lg:grid-cols-2">
-          {series.map(({ provider, series: item }) => (
-            <BalanceHistoryChart
-              key={`${provider}-${item.account}-${item.currency}`}
-              provider={provider}
-              series={item}
-            />
-          ))}
+          {series.map(({ provider, series: item }) => {
+            const descriptor = balanceClientDescriptor(provider);
+            return (
+              <BalanceHistoryChart
+                key={`${provider}-${item.account}-${item.currency}`}
+                label={descriptor?.plugin.label ?? provider}
+                lineColor={descriptor?.accent.line ?? "var(--chart-1)"}
+                series={item}
+              />
+            );
+          })}
         </div>
       ) : loading ? (
         <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
@@ -95,18 +105,29 @@ export function OverviewDashboard({
         <QuotaOverview quota={overview.quotas} />
       </section>
 
-      <UsageEntry overview={overview} navigation={search} onOpenUsage={onOpenUsage} />
+      <UsageEntry
+        overview={overview}
+        href={usageHref(search)}
+        onOpenUsage={onOpenUsage}
+        presentations={usagePresentation}
+      />
 
       {overview.balances.length > 0 ? (
         <section className="min-w-0">
           <SectionLabel icon={CircleDollarSign} title="Balances" />
           <div className="grid gap-3 lg:grid-cols-2">
-            {overview.balances.map((balance) => (
-              <BalanceCard
-                key={`${balance.provider}-${balance.account}-${balance.currency}`}
-                balance={balance}
-              />
-            ))}
+            {overview.balances.map((balance) => {
+              const presentation = balancePresentation(balance.provider);
+              return (
+                <BalanceCard
+                  key={`${balance.provider}-${balance.account}-${balance.currency}`}
+                  balance={balance}
+                  label={presentation?.label ?? balance.provider}
+                  accent={presentation?.accent}
+                  reportsCumulativeUsage={presentation?.reportsCumulativeUsage ?? false}
+                />
+              );
+            })}
           </div>
         </section>
       ) : (

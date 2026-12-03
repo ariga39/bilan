@@ -2,8 +2,9 @@ import type { MonthlyUsage, UsageRangeResponse } from "@bilan/shared";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { UsageEntry } from "@/components/usage-entry";
-import { UsageSection } from "@/components/usage-section";
+import { UsageEntry, UsageSection } from "@bilan/ui";
+
+import { usagePresentation } from "@/plugins/subscriptions-meta";
 import { buildPopulatedOverview, buildPopulatedRange } from "@/stories/fixtures";
 
 afterEach(cleanup);
@@ -119,6 +120,7 @@ describe("Token usage dashboard section", () => {
     }));
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...range, series: [{ ...series, points }] }}
         rangeWindow={window}
         timezone="UTC"
@@ -153,6 +155,7 @@ describe("Token usage dashboard section", () => {
     );
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -175,6 +178,7 @@ describe("Token usage dashboard section", () => {
     }));
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -194,6 +198,7 @@ describe("Token usage dashboard section", () => {
     };
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows: [row], series: [] }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -210,6 +215,7 @@ describe("Token usage dashboard section", () => {
     ];
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows }}
         rangeWindow="7d"
         timezone="UTC"
@@ -263,6 +269,7 @@ describe("Token usage dashboard section", () => {
     ];
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "24h"), rows }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -294,6 +301,7 @@ describe("Token usage dashboard section", () => {
   it("separates platform rolling breakdowns with partial counters and without Today or Daily charts", () => {
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "24h"), rows: usage.rows }}
         timezone="Asia/Shanghai"
         onTimezoneChange={() => undefined}
@@ -385,6 +393,7 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "24h"), rows: optionalUsage.rows }}
         timezone="Asia/Shanghai"
         onTimezoneChange={() => undefined}
@@ -414,6 +423,7 @@ describe("Token usage dashboard section", () => {
     const rolling = buildPopulatedRange("Asia/Shanghai", "24h");
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...rolling, rows: bigUsage.rows }}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -436,7 +446,13 @@ describe("Token usage dashboard section", () => {
   it("reports timezone changes to the dashboard", () => {
     const onTimezoneChange = vi.fn();
 
-    render(<UsageSection timezone="Asia/Shanghai" onTimezoneChange={onTimezoneChange} />);
+    render(
+      <UsageSection
+        presentations={usagePresentation}
+        timezone="Asia/Shanghai"
+        onTimezoneChange={onTimezoneChange}
+      />,
+    );
 
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "UTC" } });
     expect(onTimezoneChange).toHaveBeenCalledWith("UTC");
@@ -445,6 +461,7 @@ describe("Token usage dashboard section", () => {
   it("shows an explicit empty state for an empty rolling window without inventing token totals", () => {
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "30d"), rows: [], series: [] }}
         timezone="UTC"
         onTimezoneChange={() => undefined}
@@ -462,6 +479,7 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{
           ...buildPopulatedRange("Asia/Kolkata", "24h"),
           bucket_attribution: "approximate",
@@ -483,6 +501,7 @@ describe("Token usage dashboard section", () => {
   it("hides the breakdown when rolling usage fails", () => {
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={null}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -511,7 +530,14 @@ describe("Token usage dashboard section", () => {
         },
       ],
     };
-    render(<UsageEntry overview={overview} navigation={{ tz: "UTC" }} onOpenUsage={onOpenUsage} />);
+    render(
+      <UsageEntry
+        overview={overview}
+        href="/usage/24h?tz=UTC"
+        onOpenUsage={onOpenUsage}
+        presentations={usagePresentation}
+      />,
+    );
 
     const link = screen.getByRole("link", { name: /Open rolling usage/u });
     expect(link.getAttribute("href")).toBe("/usage/24h?tz=UTC");
@@ -528,6 +554,7 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={rolling}
         rangeWindow="24h"
         timezone="Asia/Shanghai"
@@ -603,6 +630,7 @@ describe("Token usage dashboard section", () => {
 
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={missing}
         rangeWindow="24h"
         timezone="UTC"
@@ -628,6 +656,7 @@ describe("Token usage dashboard section", () => {
   it("shows an explicit empty rolling interval without inventing usage", () => {
     render(
       <UsageSection
+        presentations={usagePresentation}
         range={{ ...buildPopulatedRange("UTC", "7d"), rows: [], series: [] }}
         rangeWindow="7d"
         timezone="UTC"
