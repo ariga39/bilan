@@ -1,3 +1,4 @@
+import type { QuotaHistoryInput, WeeklyQuotaInput } from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -5,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildEmptyHistory,
-  buildPopulatedDaily,
   buildPopulatedHistory,
   buildPopulatedOverview,
   buildPopulatedRange,
@@ -31,7 +31,12 @@ function createRouterFor(
     context: {
       queryClient,
       dataSource: {
-        quotaHistory: async () => ({ generated_at: FIXED_NOW, series: [], resets: [] }),
+        quotaHistory: async () => ({
+          generated_at: FIXED_NOW,
+          series: [],
+          resets: [],
+          available_windows: [],
+        }),
         weeklyQuota: async () => ({ generated_at: FIXED_NOW, series: [] }),
         ...dataSource,
       },
@@ -73,7 +78,7 @@ describe("shipped dashboard route", () => {
         }
         return overview;
       },
-      daily: async (input: UsageInput) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input: UsageRangeInput) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildPopulatedHistory(provider),
     };
@@ -100,7 +105,7 @@ describe("shipped dashboard route", () => {
     const overview = buildPopulatedOverview("UTC", FIXTURE_MONTH);
     const dataSource: FixtureDataSource = {
       overview: async () => overview,
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async () => {
         throw new Error("rolling unavailable");
       },
@@ -120,7 +125,7 @@ describe("shipped dashboard route", () => {
     const rangeCalls: Array<UsageRangeInput> = [];
     const dataSource: FixtureDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input) => {
         rangeCalls.push(input);
         return buildPopulatedRange(input.timezone, input.window);
@@ -161,7 +166,7 @@ describe("shipped dashboard route", () => {
         }
         return Promise.resolve(buildPopulatedOverview(input.timezone, input.month));
       },
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildPopulatedHistory(provider),
     };
@@ -187,7 +192,7 @@ describe("shipped dashboard route", () => {
   it("redirects legacy month links to the rolling window", async () => {
     const dataSource: FixtureDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildPopulatedHistory(provider),
     };
@@ -199,7 +204,12 @@ describe("shipped dashboard route", () => {
       context: {
         queryClient,
         dataSource: {
-          quotaHistory: async () => ({ generated_at: FIXED_NOW, series: [], resets: [] }),
+          quotaHistory: async () => ({
+            generated_at: FIXED_NOW,
+            series: [],
+            resets: [],
+            available_windows: [],
+          }),
           weeklyQuota: async () => ({ generated_at: FIXED_NOW, series: [] }),
           ...dataSource,
         },
@@ -218,14 +228,10 @@ describe("shipped dashboard route", () => {
 
   it("loads each route's own data without starting the other route's queries", async () => {
     let rangeCalls = 0;
-    let dailyCalls = 0;
     let historyCalls = 0;
     const dataSource: FixtureDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
-      daily: async (input) => {
-        dailyCalls += 1;
-        return buildPopulatedDaily(input.timezone, input.month);
-      },
+
       range: async (input) => {
         rangeCalls += 1;
         return buildPopulatedRange(input.timezone, input.window);
@@ -240,7 +246,7 @@ describe("shipped dashboard route", () => {
     rendered(overviewRouter.router, overviewRouter.queryClient);
     expect(await screen.findByText("Balance history (30d)")).toBeTruthy();
     expect(rangeCalls).toBe(0);
-    expect(dailyCalls).toBe(0);
+
     expect(historyCalls).toBeGreaterThan(0);
     cleanup();
 
@@ -249,7 +255,7 @@ describe("shipped dashboard route", () => {
     rendered(usageRouter.router, usageRouter.queryClient);
     expect(await screen.findByText("Token usage")).toBeTruthy();
     expect(rangeCalls).toBeGreaterThan(0);
-    expect(dailyCalls).toBe(0);
+
     expect(historyCalls).toBe(historyAfterOverview);
   });
 
@@ -258,7 +264,7 @@ describe("shipped dashboard route", () => {
       overview: async () => {
         throw new Error("usage load failed");
       },
-      daily: async (input: UsageInput) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input: UsageRangeInput) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildPopulatedHistory(provider),
     };
@@ -275,7 +281,7 @@ describe("shipped dashboard route", () => {
     const resolvers: Array<() => void> = [];
     const dataSource: FixtureDataSource = {
       overview: async (input) => buildPopulatedOverview(input.timezone, input.month),
-      daily: async (input) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input) => buildPopulatedRange(input.timezone, input.window),
       history: (provider) =>
         new Promise((resolve) => {
@@ -316,7 +322,7 @@ describe("shipped dashboard route", () => {
         }
         throw new Error("overview refresh failed");
       },
-      daily: async (input: UsageInput) => buildPopulatedDaily(input.timezone, input.month),
+
       range: async (input: UsageRangeInput) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => {
         if (!loadedHistory.has(provider)) {
@@ -346,15 +352,13 @@ describe("shipped dashboard route", () => {
     expect(screen.getAllByText("OpenRouter").length).toBeGreaterThan(0);
   });
 
-  it("shows empty daily and empty history states without inventing data", async () => {
+  it("shows empty balance and history states without inventing data", async () => {
     const dataSource: FixtureDataSource = {
       overview: async () => ({
         ...buildPopulatedOverview("UTC", FIXTURE_MONTH),
         balances: [],
       }),
-      daily: async () => {
-        throw new Error("daily unavailable");
-      },
+
       range: async (input) => buildPopulatedRange(input.timezone, input.window),
       history: async (provider) => buildEmptyHistory(provider),
     };
@@ -371,25 +375,30 @@ describe("shipped dashboard route", () => {
 it("opens Quotas from the dashboard and updates quota history with the selected range", async () => {
   const generated_at = FIXED_NOW;
   const subject = {
-    source: "codex",
-    account: "ChatGPT#1",
-    bucket_id: "Codex",
+    source: "agy",
+    account: "Google#1",
+    bucket_id: "Gemini Models",
     slot: "weekly",
   } as const;
-  const historyCalls: Array<string> = [];
+  const historyCalls: Array<QuotaHistoryInput> = [];
+  const weeklyCalls: Array<WeeklyQuotaInput> = [];
   const dataSource = {
     overview: async (input: UsageInput) => buildPopulatedOverview(input.timezone, input.month),
-    daily: async (input: UsageInput) => buildPopulatedDaily(input.timezone, input.month),
+
     range: async (input: UsageRangeInput) => buildPopulatedRange(input.timezone, input.window),
     history: async () => buildEmptyHistory("openrouter"),
-    quotaHistory: async (range: string) => {
-      historyCalls.push(range);
+    quotaHistory: async (input: QuotaHistoryInput) => {
+      historyCalls.push(input);
       return {
         generated_at,
+        available_windows: [
+          { account: "Google#1", source: "agy" as const, windows: ["7d", "5h"] as const },
+        ].map((item) => ({ ...item, windows: [...item.windows] })),
         series: [
           {
             ...subject,
-            window_duration_mins: 10_080,
+            slot: input.window === "7d" ? "weekly" : "five-hour",
+            window_duration_mins: input.window === "7d" ? 10_080 : 300,
             points: [
               {
                 sampled_at: FIXED_NOW,
@@ -402,57 +411,65 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
             ],
           },
         ],
-        resets: [
+        resets:
+          input.window === "5h"
+            ? []
+            : [
+                {
+                  ...subject,
+                  kind: "scheduled_reset" as const,
+                  reset_scope: null,
+                  window_start: FIXED_NOW,
+                  detected_at: FIXED_NOW,
+                  before_remaining_percent: 14,
+                  after_remaining_percent: 90,
+                  before_resets_at: null,
+                  after_resets_at: null,
+                },
+                {
+                  ...subject,
+                  kind: "mid_cycle_reset" as const,
+                  reset_scope: "partial" as const,
+                  window_start: FIXED_NOW,
+                  detected_at: FIXED_NOW,
+                  before_remaining_percent: 70,
+                  after_remaining_percent: 98,
+                  before_resets_at: null,
+                  after_resets_at: null,
+                },
+              ],
+      };
+    },
+    weeklyQuota: async (input: WeeklyQuotaInput) => {
+      weeklyCalls.push(input);
+      return {
+        generated_at,
+        series: [
           {
             ...subject,
-            kind: "scheduled_reset" as const,
-            reset_scope: null,
-            window_start: FIXED_NOW,
-            detected_at: FIXED_NOW,
-            before_remaining_percent: 14,
-            after_remaining_percent: 90,
-            before_resets_at: null,
-            after_resets_at: null,
-          },
-          {
-            ...subject,
-            kind: "mid_cycle_reset" as const,
-            reset_scope: "partial" as const,
-            window_start: FIXED_NOW,
-            detected_at: FIXED_NOW,
-            before_remaining_percent: 70,
-            after_remaining_percent: 98,
-            before_resets_at: null,
-            after_resets_at: null,
+            cycles: [16.72, 0.75, 0, null].map((observed_usd, index) => ({
+              started_at: new Date(
+                Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
+              ).toISOString(),
+              ended_at: new Date(
+                Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
+              ).toISOString(),
+              latest_resets_at: null,
+              in_progress: observed_usd === null,
+              used_percent: 2,
+              segment_count: 1,
+              mid_cycle_resets: 0,
+              observed_usd,
+              implied_weekly_usd: null,
+              priced_ratio: null,
+              top_models: [],
+              unpriced_models: [],
+              status: "insufficient_sample" as const,
+            })),
           },
         ],
       };
     },
-    weeklyQuota: async () => ({
-      generated_at,
-      series: [
-        {
-          ...subject,
-          cycles: [16.72, 0.75, 0, null].map((observed_usd, index) => ({
-            started_at: new Date(
-              Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
-            ).toISOString(),
-            ended_at: new Date(Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000).toISOString(),
-            latest_resets_at: null,
-            in_progress: observed_usd === null,
-            used_percent: 2,
-            segment_count: 1,
-            mid_cycle_resets: 0,
-            observed_usd,
-            implied_weekly_usd: null,
-            priced_ratio: null,
-            top_models: [],
-            unpriced_models: [],
-            status: "insufficient_sample" as const,
-          })),
-        },
-      ],
-    }),
   };
   const { router, queryClient } = createRouterFor(dataSource, "overview");
   rendered(router, queryClient);
@@ -460,10 +477,19 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   fireEvent.click(await screen.findByRole("link", { name: "Quotas" }));
   expect(await screen.findByRole("heading", { name: "Quota remaining history" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Quotas" }).getAttribute("aria-current")).toBe("page");
+  expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
+  expect(weeklyCalls).toEqual([{ source: "agy", weeks: 12 }]);
+  fireEvent.click(screen.getByRole("button", { name: "5h" }));
+  expect(
+    await screen.findByRole("group", {
+      name: "Google#1 · Gemini Models · 5h remaining quota chart",
+    }),
+  ).toBeTruthy();
+  expect(historyCalls).toContainEqual({ source: "agy", range: "30d", window: "5h" });
   expect(screen.getByText("NA", { selector: "span" })).toBeTruthy();
   fireEvent.click(screen.getByText("Weekly cycles (4)"));
   const cycleRows = within(
-    screen.getByRole("region", { name: "ChatGPT#1 weekly cycles" }),
+    screen.getByRole("region", { name: "Google#1 · Gemini Models weekly cycles" }),
   ).getAllByRole("row");
   expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(
     ["NA", "$0", "<$1", "$17"],
@@ -473,6 +499,8 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   expect(screen.queryByText("Scheduled", { selector: "td span" })).toBeNull();
   expect(screen.getByText("Mid-cycle refill", { selector: "td span" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "90d" }));
-  await waitFor(() => expect(historyCalls).toContain("90d"));
+  await waitFor(() =>
+    expect(historyCalls).toContainEqual({ source: "agy", range: "90d", window: "7d" }),
+  );
   expect(router.state.location.search).toMatchObject({ range: "90d", tz: "UTC" });
 });

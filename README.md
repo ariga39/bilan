@@ -174,9 +174,11 @@ Then open `http://127.0.0.1:8788` or query:
 
 ```sh
 curl "http://127.0.0.1:8788/api/v1/overview?tz=Asia%2FShanghai&month=2026-11"
-curl "http://127.0.0.1:8788/api/v1/usage/daily?tz=Asia%2FShanghai&month=2026-11"
 curl "http://127.0.0.1:8788/api/v1/usage/range?tz=Asia%2FShanghai&window=24h"
 curl "http://127.0.0.1:8788/api/v1/balances/history?provider=openrouter&days=30"
+curl "http://127.0.0.1:8788/api/v1/quotas/history?source=agy&range=30d&window=7d"
+curl "http://127.0.0.1:8788/api/v1/quotas/weekly-value?source=agy&weeks=12"
+curl "http://127.0.0.1:8788/api/v1/quotas/resets?range=7d&limit=50"
 ```
 
 The shipper keeps its durable cursor/outbox next to `usage.jsonl` by default

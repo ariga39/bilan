@@ -96,6 +96,7 @@ export const usageBuckets = sqliteTable(
     }),
     index("idx_usage_buckets_time").on(t.bucketStart, t.source),
     index("idx_usage_buckets_source_time").on(t.source, t.bucketStart),
+    index("idx_usage_buckets_source_account").on(t.source, t.account),
   ],
 );
 
@@ -118,6 +119,8 @@ export const quotaObservations = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.producerId, t.sampleId] }),
     index("idx_quota_obs_latest").on(t.source, t.account, desc(t.sampledAt)),
+    index("idx_quota_obs_source_status_time").on(t.source, t.status, t.sampledAt),
+    index("idx_quota_obs_source_account").on(t.source, t.account),
   ],
 );
 

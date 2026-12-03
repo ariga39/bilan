@@ -1,8 +1,4 @@
-import {
-  overviewResponseSchema,
-  usageDailyResponseSchema,
-  usageRangeResponseSchema,
-} from "@bilan/shared/schemas";
+import { overviewResponseSchema, usageRangeResponseSchema } from "@bilan/shared/schemas";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -590,14 +586,6 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     expect(pageResponse.body).toContain("43.5%");
     expect(pageResponse.body).toContain("monthly");
 
-    const dailyResponse = await httpCall(`${webUrl}/api/v1/usage/daily?tz=UTC&month=${usageMonth}`);
-    expect(dailyResponse.status, dailyResponse.body).toBe(200);
-    const parsedDaily = usageDailyResponseSchema.safeParse(JSON.parse(dailyResponse.body));
-    expect(parsedDaily.success, dailyResponse.body).toBe(true);
-    if (!parsedDaily.success) {
-      throw new Error("daily usage response did not match the shared schema");
-    }
-
     const usagePageResponse = await httpCall(`${webUrl}/usage?tz=UTC&range=7d`);
     expect(usagePageResponse.status, usagePageResponse.body).toBe(200);
     expect(usagePageResponse.body).toContain("Token usage");
@@ -632,8 +620,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       ]),
     );
 
-    const fpA = overview.quotas.subjects.find((subject) => subject.account === "fp_a");
-    const fpB = overview.quotas.subjects.find((subject) => subject.account === "fp_b");
+    const fpA = overview.quotas.subjects.find((subject) => subject.account === "Go#1");
+    const fpB = overview.quotas.subjects.find((subject) => subject.account === "Go#2");
     expect(fpA?.latest_valid?.windows.map((window) => window.slot)).toEqual(["rolling", "weekly"]);
     expect(fpB?.latest_valid?.windows.map((window) => window.slot)).toEqual([
       "rolling",
@@ -758,24 +746,24 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     expect(push.status, push.body).toBe(200);
 
     const month = new Date(now).toISOString().slice(0, 7);
-    const rawResponse = await httpCall(`${baseUrl(web)}/api/v1/overview?tz=UTC&month=${month}`);
-    expect(rawResponse.status, rawResponse.body).toBe(200);
-    const rawParsed = overviewResponseSchema.safeParse(JSON.parse(rawResponse.body));
-    expect(rawParsed.success, rawResponse.body).toBe(true);
-    if (!rawParsed.success) {
-      throw new Error("overview response did not match the shared schema");
-    }
-    const openCodeOrder = rawParsed.data.quotas.subjects
-      .filter((subject) => subject.source === "opencode")
-      .map((subject) => subject.account);
-    const labelFor = (account: string): string => {
-      const index = openCodeOrder.indexOf(account);
-      expect(index, `${account} missing from the raw overview`).toBeGreaterThanOrEqual(0);
-      return `Go#${index + 1}`;
-    };
-    const visibleLabel = labelFor("key-e2e-visible");
-    const reappearedLabel = labelFor("key-e2e-reappeared");
-    const pastLabel = labelFor("key-e2e-past");
+    const api = await httpCall(`${baseUrl(web)}/api/v1/overview?tz=UTC&month=${month}`);
+    expect(api.status, api.body).toBe(200);
+    const openCode = overviewResponseSchema
+      .parse(JSON.parse(api.body))
+      .quotas.subjects.filter((subject) => subject.source === "opencode");
+    const visibleLabel = openCode.find(
+      (subject) => subject.latest_valid?.sample_id === "e2e-visible-1",
+    )?.account;
+    const reappearedLabel = openCode.find(
+      (subject) => subject.latest_attempt?.sample_id === "e2e-reappeared-error",
+    )?.account;
+    expect(visibleLabel).toMatch(/^Go#\d+$/u);
+    expect(reappearedLabel).toMatch(/^Go#\d+$/u);
+    const reappearedIndex = Number(reappearedLabel?.slice(3));
+    expect(visibleLabel).toBe(`Go#${reappearedIndex + 1}`);
+    const pastLabel = `Go#${reappearedIndex - 1}`;
+    expect(openCode.map((subject) => subject.account)).not.toContain(pastLabel);
+    expect(api.body).not.toContain("key-e2e-");
 
     const page = await httpCall(`${baseUrl(web)}/?view=overview&tz=UTC&month=${month}`);
     expect(page.status, page.body).toBe(200);
@@ -1035,8 +1023,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       ]),
     );
 
-    const agyMain = subjectMap.get("agy\u0000agy-main");
-    expect(agyMain?.latest_valid?.sample_id).toBe("agy-main-2");
+    const agyMain = subjectMap.get("agy\u0000Google#4");
+    expect(agyMain?.latest_valid?.sample_id).toBe("Google#4-2");
     const agyWindows = new Map(
       (agyMain?.latest_valid?.windows ?? []).map((window) => [window.slot, window]),
     );
@@ -1053,8 +1041,8 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       remaining_percent: 50,
     });
 
-    const codexMain = subjectMap.get("codex\u0000codex-main");
-    expect(codexMain?.latest_valid?.sample_id).toBe("codex-main-2");
+    const codexMain = subjectMap.get("codex\u0000ChatGPT#3");
+    expect(codexMain?.latest_valid?.sample_id).toBe("ChatGPT#3-2");
     expect(codexMain?.latest_valid?.windows[0]).toMatchObject({
       bucket_id: "codex",
       slot: "primary",
@@ -1064,22 +1052,22 @@ describe("B3/B4 shipper to dashboard E2E", () => {
 
     // Late samples with older sampled_at values are still delivered and become
     // their own subjects instead of being skipped by a timestamp cursor.
-    expect(subjectMap.get("agy\u0000agy-late")?.latest_valid).toMatchObject({
-      sample_id: "agy-late-1",
+    expect(subjectMap.get("agy\u0000Google#3")?.latest_valid).toMatchObject({
+      sample_id: "Google#3-1",
       sampled_at: older,
     });
-    expect(subjectMap.get("agy\u0000agy-late")?.latest_valid?.windows[0]?.remaining_percent).toBe(
+    expect(subjectMap.get("agy\u0000Google#3")?.latest_valid?.windows[0]?.remaining_percent).toBe(
       60,
     );
-    expect(subjectMap.get("codex\u0000codex-late")?.latest_valid).toMatchObject({
-      sample_id: "codex-late-1",
+    expect(subjectMap.get("codex\u0000ChatGPT#2")?.latest_valid).toMatchObject({
+      sample_id: "ChatGPT#2-1",
       sampled_at: older,
     });
     expect(
-      subjectMap.get("codex\u0000codex-late")?.latest_valid?.windows[0]?.remaining_percent,
+      subjectMap.get("codex\u0000ChatGPT#2")?.latest_valid?.windows[0]?.remaining_percent,
     ).toBe(70);
 
-    const agyError = subjectMap.get("agy\u0000agy-error");
+    const agyError = subjectMap.get("agy\u0000Google#1");
     expect(agyError?.latest_valid).toBeNull();
     expect(agyError?.latest_attempt).toMatchObject({
       status: "error",
@@ -1087,15 +1075,15 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     });
     expect(overviewResponse.body).not.toContain("provider did not finish");
 
-    const codexEmpty = subjectMap.get("codex\u0000codex-empty");
+    const codexEmpty = subjectMap.get("codex\u0000ChatGPT#1");
     expect(codexEmpty?.latest_valid).toBeNull();
     expect(codexEmpty?.latest_attempt).toMatchObject({ status: "empty" });
 
-    const agyFuture = subjectMap.get("agy\u0000agy-future");
+    const agyFuture = subjectMap.get("agy\u0000Google#2");
     expect(agyFuture?.latest_valid).toBeNull();
     expect(agyFuture?.latest_attempt).toBeNull();
     expect(agyFuture?.anomalies[0]).toMatchObject({
-      sample_id: "agy-future-1",
+      sample_id: "Google#2-1",
       sampled_at: future,
       time_anomaly: "future_sampled_at",
     });
@@ -1217,7 +1205,7 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       expected_interval_seconds: 0,
     });
     const quota = overview.quotas.subjects.find(
-      (s) => s.source === "agy" && s.account === "account-a",
+      (s) => s.source === "agy" && s.account === "Google#2",
     );
     expect(quota?.latest_valid).toMatchObject({
       observer_machine: "agy-host-b",
@@ -1229,13 +1217,13 @@ describe("B3/B4 shipper to dashboard E2E", () => {
     const rangeResponse = await httpCall(baseUrl(web) + "/api/v1/usage/range?window=7d&tz=UTC");
     const range = usageRangeResponseSchema.parse(JSON.parse(rangeResponse.body));
     for (const [account, rate, usd] of [
-      ["account-a", 0.8, 0.000135],
-      ["account-b", 1, 0.00006],
+      ["Google#2", 0.8, 0.000135],
+      ["Google#3", 1, 0.00006],
     ] as const) {
       const series = range.series.find((item) => item.source === "agy" && item.account === account);
       expect(range.rows.find((row) => row.account === account)).toMatchObject({
         model: "gemini-4-neon",
-        effort: account === "account-a" ? "medium" : "high",
+        effort: account === "Google#2" ? "medium" : "high",
       });
       expect(series?.totals.cache_hit_rate).toBe(rate);
       expect(series?.points[0]?.cache_hit_rate).toBe(rate);

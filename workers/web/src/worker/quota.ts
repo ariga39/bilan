@@ -10,7 +10,7 @@ import type {
 } from "@bilan/shared";
 import { Hono } from "hono";
 
-import { dashboardAccountLabels, publicCodexQuotaHashes } from "./dashboard-accounts";
+import { dashboardAccountLabels, projectQuotaOverview } from "./dashboard-accounts";
 import type { Env } from "./types";
 
 interface LatestValidRow {
@@ -341,5 +341,5 @@ quotaRoutes.get("/api/v1/quotas", async (context) => {
     dashboardAccountLabels(db),
   ]);
   context.header("cache-control", "no-store");
-  return context.json({ ...quota, subjects: publicCodexQuotaHashes(quota.subjects, now, labels) });
+  return context.json(projectQuotaOverview(quota, now, labels));
 });

@@ -24,7 +24,11 @@ function DashboardLayout() {
     enabled: false,
   });
   const quotas = useQuery({
-    ...quotaHistoryQueryOptions(dataSource, quotaSearch.range),
+    ...quotaHistoryQueryOptions(dataSource, {
+      source: "agy",
+      range: quotaSearch.range,
+      window: "7d",
+    }),
     enabled: false,
   });
   const quotasFetching =

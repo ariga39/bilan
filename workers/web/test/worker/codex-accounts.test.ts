@@ -1,7 +1,6 @@
 import {
   overviewResponseSchema,
   quotaResponseSchema,
-  usageDailyResponseSchema,
   usageRangeResponseSchema,
 } from "@bilan/shared/schemas";
 import { env } from "cloudflare:test";
@@ -61,14 +60,13 @@ it("shares anonymous Codex labels across usage and quota without attributing leg
       return schema.parse(JSON.parse(raw));
     }
 
-    const [overview, daily, range, quota, weekly] = await Promise.all([
+    const [overview, range, quota, weekly] = await Promise.all([
       get("overview?tz=UTC&month=2026-12", overviewResponseSchema),
-      get("usage/daily?tz=UTC&month=2026-12", usageDailyResponseSchema),
       get("usage/range?tz=UTC&window=24h", usageRangeResponseSchema),
       get("quotas", quotaResponseSchema),
-      get("quotas/weekly-value", { parse: (value) => value }),
+      get("quotas/weekly-value?source=codex", { parse: (value) => value }),
     ]);
-    for (const rows of [overview.usage.rows, daily.rows, range.rows]) {
+    for (const rows of [overview.usage.rows, range.rows]) {
       expect(new Map(rows.map((row) => [row.account, row.unit_count]))).toEqual(
         new Map<string | null, number>([
           ["ChatGPT#1", 2],

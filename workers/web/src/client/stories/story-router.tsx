@@ -5,7 +5,6 @@ import type {
   QuotaHistoryResponse,
   QuotaRange,
   WeeklyQuotaResponse,
-  UsageDailyResponse,
   UsageRangeResponse,
   UsageRangeWindow,
 } from "@bilan/shared";
@@ -22,11 +21,9 @@ import { DashboardPending } from "@/components/dashboard-shell";
 
 import {
   buildAgyMixedRange,
-  buildEmptyDaily,
   buildEmptyHistory,
   buildEmptyOverview,
   buildEmptyRange,
-  buildPopulatedDaily,
   buildPopulatedHistory,
   buildPopulatedOverview,
   buildPopulatedRange,
@@ -85,16 +82,6 @@ function visibleRange(range: UsageRangeResponse): UsageRangeResponse {
   };
 }
 
-function dailyFor(input: UsageInput, scenario: StorybookScenario): UsageDailyResponse {
-  const daily =
-    scenario === "empty"
-      ? buildEmptyDaily(input.timezone, input.month)
-      : buildPopulatedDaily(input.timezone, input.month);
-  return scenario === "usage-sparse"
-    ? { ...daily, rows: daily.rows.filter((row) => row.is_partial) }
-    : daily;
-}
-
 function rangeFor(input: UsageRangeInput, scenario: StorybookScenario): UsageRangeResponse {
   if (scenario === "usage-agy-mixed") {
     return buildAgyMixedRange(input.timezone, input.window);
@@ -124,7 +111,7 @@ function createDataSource(
   if (scenario === "loading") {
     return {
       overview: pending<OverviewResponse>,
-      daily: pending<UsageDailyResponse>,
+
       range: pending<UsageRangeResponse>,
       history: pending<BalanceHistoryResponse>,
       quotaHistory: pending<QuotaHistoryResponse>,
@@ -134,7 +121,7 @@ function createDataSource(
   if (scenario === "failure") {
     return {
       overview: failure,
-      daily: failure,
+
       range: failure,
       history: failure,
       quotaHistory: failure,
@@ -149,20 +136,27 @@ function createDataSource(
     ),
   );
   return {
-    quotaHistory: async (range) => {
-      const history = quotaHistoryFixture(range, quotaStory);
+    quotaHistory: async (input) => {
+      const history = quotaHistoryFixture(input, quotaStory);
       return {
         ...history,
         series: anonymizeUsageAccounts(history.series, quotaLabels),
         resets: anonymizeUsageAccounts(history.resets, quotaLabels),
+        available_windows: anonymizeUsageAccounts(history.available_windows, quotaLabels),
       };
     },
-    weeklyQuota: async (weeks) => {
+    weeklyQuota: async ({ source, weeks }) => {
       const value = weeklyQuotaFixture(weeks, quotaStory);
-      return { ...value, series: anonymizeUsageAccounts(value.series, quotaLabels) };
+      return {
+        ...value,
+        series: anonymizeUsageAccounts(
+          value.series.filter((series) => series.source === source),
+          quotaLabels,
+        ),
+      };
     },
     overview: async (input) => visibleOverview(overviewFor(input, scenario)),
-    daily: async (input) => dailyFor(input, scenario),
+
     range: async (input) => visibleRange(rangeFor(input, scenario)),
     history: async (provider: BalanceProvider) =>
       scenario === "empty" ? buildEmptyHistory(provider) : buildPopulatedHistory(provider),

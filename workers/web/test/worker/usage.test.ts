@@ -1,4 +1,4 @@
-import type { OverviewResponse, UsageDailyResponse, UsageRangeResponse } from "@bilan/shared";
+import type { OverviewResponse, UsageRangeResponse } from "@bilan/shared";
 import { currentMonthInTimeZone } from "@bilan/shared";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,17 +10,6 @@ async function overview(query = ""): Promise<OverviewResponse> {
   const response = await app.request(`https://bilan-web.example/api/v1/overview${query}`, {}, env);
   expect(response.status).toBe(200);
   const body: OverviewResponse = await response.json();
-  return body;
-}
-
-async function daily(query = ""): Promise<UsageDailyResponse> {
-  const response = await app.request(
-    `https://bilan-web.example/api/v1/usage/daily${query}`,
-    {},
-    env,
-  );
-  expect(response.status).toBe(200);
-  const body: UsageDailyResponse = await response.json();
   return body;
 }
 
@@ -85,11 +74,11 @@ describe("GET /api/v1/overview usage", () => {
     expect(hourly.series[0]?.points.map((point) => point.valuation)).toEqual([
       { usd: 1, priced: 1, missing: [] },
       { usd: 4, priced: 1, missing: [] },
-      { usd: 8, priced: 1, missing: ["gpt-unlisted"] },
+      { usd: 4, priced: 1, missing: ["gpt-unlisted"] },
     ]);
     for (const rows of [(await overview("?tz=UTC&month=2026-12")).usage.rows, hourly.rows]) {
       expect(rows.find((row) => row.model.includes("GPT-TEST"))?.valuation).toEqual({
-        usd: 13,
+        usd: 9,
         priced: 3,
         missing: [],
       });
@@ -104,9 +93,8 @@ describe("GET /api/v1/overview usage", () => {
         missing: [],
       });
     }
-    const totals = { usd: 13, priced: 3, missing: ["gpt-unlisted"] };
+    const totals = { usd: 9, priced: 3, missing: ["gpt-unlisted"] };
     expect(hourly.series[0]?.totals).toMatchObject({ valuation: totals });
-    expect((await daily("?tz=UTC&month=2026-12")).rows[0]).toMatchObject({ valuation: totals });
   });
 
   it("keeps the value of metered hours when a later hour has missing output", async () => {
@@ -388,14 +376,6 @@ describe("GET /api/v1/overview usage", () => {
       (source) => source.source === "opencode",
     );
     expect(openCodeFreshness?.latest_bucket_start).toBe("2026-11-26T10:00:00Z");
-
-    const dailyBody = await daily("?tz=UTC&month=2026-11");
-    expect(dailyBody.rows).toHaveLength(1);
-    expect(dailyBody.rows[0]).toMatchObject({
-      source: "opencode",
-      date: "2026-11-26",
-      unit_count: 2,
-    });
   });
 
   it("discloses approximate bucket-start attribution for non-whole-hour offsets", async () => {
@@ -414,11 +394,6 @@ describe("GET /api/v1/overview usage", () => {
     expect(body.usage.bucket_attribution_note).toContain("Asia/Kolkata");
     expect(body.usage.bucket_attribution_note).toContain("bucket_start");
     expect(body.usage.rows.map((row) => row.actor_id)).toEqual(["machine-november"]);
-
-    const dailyBody = await daily("?tz=Asia%2FKolkata&month=2026-11");
-    expect(dailyBody.bucket_attribution).toBe("approximate");
-    expect(dailyBody.bucket_attribution_note).toContain("Asia/Kolkata");
-    expect(dailyBody.rows.map((row) => row.date)).toEqual(["2026-11-01"]);
   });
 
   it("reports per-source freshness so fresh Codex cannot hide stale OpenCode Go", async () => {
@@ -501,105 +476,6 @@ describe("GET /api/v1/overview usage", () => {
       expect(body.usage.rows.some((row) => row.actor_id === "machine-future")).toBe(false);
     } finally {
       vi.useRealTimers();
-    }
-  });
-});
-
-describe("GET /api/v1/usage/daily", () => {
-  it("aggregates by local calendar day without summing incompatible bases", async () => {
-    await seedUsageBucket({
-      bucketStart: "2026-11-01T15:00:00Z", // 2026-11-01 23:00 in UTC+8
-      unitCount: 1,
-      inputTokens: 10,
-      inputCounted: 1,
-      cachedTokens: 4,
-      cachedCounted: 1,
-      uncachedTokens: 6,
-      uncachedCounted: 1,
-      cacheWriteTokens: 0,
-      cacheWriteCounted: 1,
-      outputTokens: 5,
-      outputCounted: 1,
-      reasoningTokens: 1,
-      reasoningCounted: 1,
-    });
-    await seedUsageBucket({
-      bucketStart: "2026-11-01T16:00:00Z", // 2026-11-02 00:00 in UTC+8
-      unitCount: 2,
-      inputTokens: 20,
-      inputCounted: 2,
-      outputTokens: 10,
-      outputCounted: 2,
-    });
-    await seedUsageBucket({
-      bucketStart: "2026-11-01T17:00:00Z", // 2026-11-02 01:00, separate basis
-      accountingBasis: "other-basis-v1",
-      unitCount: 1,
-      inputTokens: 7,
-      inputCounted: 1,
-      outputTokens: 3,
-      outputCounted: 1,
-    });
-    await seedUsageBucket({
-      bucketStart: "2026-11-02T00:00:00Z", // 2026-11-02 08:00, partial output
-      unitCount: 3,
-      inputTokens: 30,
-      inputCounted: 3,
-      outputTokens: 15,
-      outputCounted: 2,
-    });
-
-    const body = await daily("?tz=Asia/Shanghai&month=2026-11");
-
-    expect(body.timezone).toBe("Asia/Shanghai");
-    expect(body.month).toBe("2026-11");
-    expect(body.bucket_attribution).toBe("exact");
-    expect(body.bucket_attribution_note).toBeNull();
-    expect(body.rows).toHaveLength(3);
-
-    const firstDay = body.rows.find((row) => row.date === "2026-11-01");
-    expect(firstDay).toMatchObject({
-      source: "codex",
-      accounting_basis: "debitmetre-audit-v1",
-      unit_count: 1,
-      input_tokens: 10,
-      output_tokens: 5,
-      is_partial: false,
-    });
-
-    const secondDay = body.rows.find(
-      (row) => row.date === "2026-11-02" && row.accounting_basis === "debitmetre-audit-v1",
-    );
-    expect(secondDay).toMatchObject({
-      unit_count: 5,
-      input_tokens: 50,
-      input_counted: 5,
-      output_tokens: 25,
-      output_counted: 4,
-      is_partial: true,
-    });
-    expect(secondDay?.partial_columns).toContain("output_tokens");
-
-    const otherBasis = body.rows.find(
-      (row) => row.date === "2026-11-02" && row.accounting_basis === "other-basis-v1",
-    );
-    expect(otherBasis).toMatchObject({ unit_count: 1, input_tokens: 7, output_tokens: 3 });
-  });
-
-  it("rejects invalid timezone and month inputs", async () => {
-    for (const query of ["?tz=Mars/Base&month=2026-11", "?tz=Asia/Shanghai&month=2026-13"]) {
-      const overviewResponse = await app.request(
-        `https://bilan-web.example/api/v1/overview${query}`,
-        {},
-        env,
-      );
-      const dailyResponse = await app.request(
-        `https://bilan-web.example/api/v1/usage/daily${query}`,
-        {},
-        env,
-      );
-      expect(overviewResponse.status).toBe(400);
-      expect(dailyResponse.status).toBe(400);
     }
   });
 });
@@ -899,3 +775,15 @@ describe("GET /api/v1/usage/range", () => {
     }
   });
 });
+
+it.each(["?tz=Mars/Base&month=2026-11", "?tz=Asia/Shanghai&month=2026-13"])(
+  "rejects invalid Overview inputs %s",
+  async (query) => {
+    const response = await app.request(
+      "https://bilan-web.example/api/v1/overview" + query,
+      {},
+      env,
+    );
+    expect(response.status).toBe(400);
+  },
+);

@@ -2,6 +2,7 @@ import { isWeeklyWindow, QUOTA_RANGES } from "@bilan/shared";
 import type {
   QuotaHistoryResponse,
   QuotaHistorySeries,
+  QuotaHistoryWindow,
   QuotaRange,
   QuotaReset,
   QuotaSeriesIdentity,
@@ -198,13 +199,26 @@ function AccountHistory({
   series,
   resets,
   timezone,
+  windows,
+  shortPending,
+  shortError,
+  onRequestShort,
 }: {
   account: string;
   series: Array<QuotaHistorySeries>;
   resets: Array<QuotaReset>;
   timezone: string;
+  windows: Array<QuotaHistoryWindow>;
+  shortPending: boolean;
+  shortError: boolean;
+  onRequestShort: () => void;
 }) {
-  const [window, setWindow] = useState<"7d" | "5h">("7d");
+  const [selectedWindow, setWindow] = useState<"7d" | "5h">("7d");
+  const window = windows.includes(selectedWindow)
+    ? selectedWindow
+    : windows.includes("5h")
+      ? "5h"
+      : "7d";
   const displayed = series.filter((item) =>
     window === "7d"
       ? isWeeklyWindow(item)
@@ -215,12 +229,23 @@ function AccountHistory({
     <Card className="min-w-0 gap-3 p-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-starlight-parchment">{account}</h3>
-        <SelectPills
-          label={`${account} quota window`}
-          values={["7d", "5h"]}
-          current={window}
-          onChange={setWindow}
-        />
+        {windows.includes("7d") && windows.includes("5h") ? (
+          <SelectPills
+            label={`${account} quota window`}
+            values={["7d", "5h"]}
+            current={window}
+            onChange={(value) => {
+              setWindow(value);
+              if (value === "5h") {
+                onRequestShort();
+              }
+            }}
+          />
+        ) : window === "5h" && displayed.length === 0 && !shortPending && !shortError ? (
+          <button type="button" className={PILL_BUTTON_BASE} onClick={onRequestShort}>
+            Load 5h history
+          </button>
+        ) : null}
       </div>
       {displayed.length ? (
         displayed.map((item) => {
@@ -259,7 +284,13 @@ function AccountHistory({
           );
         })
       ) : (
-        <p className="text-xs text-muted-foreground">No {window} observations.</p>
+        <p className="text-xs text-muted-foreground">
+          {window === "5h" && shortError
+            ? "5h history could not be loaded."
+            : window === "5h" && shortPending
+              ? "Loading 5h history…"
+              : `No ${window} observations.`}
+        </p>
       )}
     </Card>
   );
@@ -371,6 +402,10 @@ export function QuotasDashboard({
   search,
   history,
   weekly,
+  shortHistory,
+  shortPending,
+  shortError,
+  onRequestShort,
   refreshError,
   onRangeChange,
   onTimezoneChange,
@@ -378,20 +413,27 @@ export function QuotasDashboard({
   search: QuotasSearch;
   history: QuotaHistoryResponse;
   weekly: WeeklyQuotaResponse;
+  shortHistory: QuotaHistoryResponse | undefined;
+  shortPending: boolean;
+  shortError: boolean;
+  onRequestShort: () => void;
   refreshError: boolean;
   onRangeChange: (range: QuotaRange) => void;
   onTimezoneChange: (timezone: string) => void;
 }) {
   const [selected, setSelected] = useState("All");
   const accounts = [
-    ...new Set([...weekly.series, ...history.series].map((series) => series.account)),
+    ...new Set([...weekly.series, ...history.available_windows].map((series) => series.account)),
   ].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const account = accounts.includes(selected) ? selected : "All";
-  const matchesAccount = (item: QuotaSeriesIdentity) =>
+  const matchesAccount = (item: { account: string }) =>
     account === "All" || account === item.account;
-  const series = history.series.filter(matchesAccount);
+  const series = [...history.series, ...(shortHistory?.series ?? [])].filter(matchesAccount);
+  const available = history.available_windows.filter(matchesAccount);
   const pools = weekly.series.filter(matchesAccount);
-  const resets = history.resets.filter(matchesAccount);
+  const resets = [...history.resets, ...(shortHistory?.resets ?? [])]
+    .filter(matchesAccount)
+    .sort((a, b) => Date.parse(b.detected_at) - Date.parse(a.detected_at));
 
   return (
     <div className="min-w-0 space-y-5">
@@ -434,12 +476,16 @@ export function QuotasDashboard({
       </section>
       <section aria-label="Quota remaining history">
         <SectionLabel icon={ChartNoAxesCombined} title="Quota remaining history" />
-        {series.length ? (
+        {available.length ? (
           <div className="grid gap-3 lg:grid-cols-2">
-            {[...new Set(series.map((item) => item.account))].map((label) => (
+            {available.map(({ account: label, windows }) => (
               <AccountHistory
                 key={label}
                 account={label}
+                windows={windows}
+                shortPending={shortPending}
+                shortError={shortError}
+                onRequestShort={onRequestShort}
                 series={series.filter((item) => item.account === label)}
                 resets={resets}
                 timezone={search.tz}

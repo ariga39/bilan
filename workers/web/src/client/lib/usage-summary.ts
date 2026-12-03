@@ -1,9 +1,4 @@
-import type {
-  DailyUsageRow,
-  UsageBreakdownRow,
-  UsageCounters,
-  UsageTokenColumn,
-} from "@bilan/shared";
+import type { UsageBreakdownRow, UsageCounters, UsageTokenColumn } from "@bilan/shared";
 
 import { estimateValue } from "./usage-value";
 import { formatCompactNumber, formatNumber } from "./format";
@@ -56,7 +51,6 @@ export interface UsageGroup<Row> extends UsageGroupFields {
 }
 
 export type BreakdownGroup = UsageGroup<UsageBreakdownRow>;
-export type DailyUsageGroup = UsageGroup<DailyUsageRow>;
 
 export function formatMetric(value: number, mode: NumberMode): string {
   return mode === "compact" ? formatCompactNumber(value) : formatNumber(value);
@@ -276,10 +270,6 @@ export function groupBreakdownRows(rows: ReadonlyArray<UsageBreakdownRow>): Arra
       left.actor_id.localeCompare(right.actor_id) ||
       left.model.localeCompare(right.model),
   );
-}
-
-export function groupDailyRows(rows: ReadonlyArray<DailyUsageRow>): Array<DailyUsageGroup> {
-  return groupUsageRows(rows, (left, right) => left.date.localeCompare(right.date));
 }
 
 export interface CoverageSummary {

@@ -7,7 +7,6 @@ import {
   bucketAttributionForRange,
   cacheHitRate,
   currentMonthInTimeZone,
-  localDateInTimeZone,
   monthRangeUtc,
   rollingHourRangeUtc,
   usageRangeHours,
@@ -26,7 +25,6 @@ import type {
   ProducerHealth,
   UsageBreakdownRow,
   UsageCounters,
-  UsageDailyResponse,
   UsageRangePoint,
   UsageRangeResponse,
   UsageRangeSeries,
@@ -419,7 +417,7 @@ function breakdownRows(
 ): Array<UsageBreakdownRow> {
   const groups = new Map<string, UsageAggregateRow & { valuation: UsageValuation }>();
   for (const bucket of buckets) {
-    const key = JSON.stringify([
+    const key = [
       bucket.source,
       bucket.account,
       bucket.actor_kind,
@@ -428,7 +426,7 @@ function breakdownRows(
       bucket.effort,
       bucket.accounting_basis,
       bucket.unit_kind,
-    ]);
+    ].join("\u0000");
     let group = groups.get(key);
     if (!group) {
       const { bucket_start: _start, ...row } = bucket;
@@ -496,80 +494,6 @@ async function loadMonthlyUsage(
     source_freshness: sourceFreshness,
     rows,
   };
-}
-
-async function loadDailyUsage(
-  db: D1Database,
-  timezone: string,
-  month: string,
-): Promise<UsageDailyResponse> {
-  const range = monthRangeUtc(month, timezone);
-  const attribution = bucketAttributionForRange(timezone, range);
-  const [buckets, price] = await Promise.all([loadUsageBuckets(db, range), loadRateBook(db)]);
-  const accumulators = new Map<
-    string,
-    UsageAggregateRow & { date: string; valuation: UsageValuation }
-  >();
-  for (const bucket of buckets) {
-    const date = localDateInTimeZone(bucket.bucket_start, timezone);
-    const key = `${bucket.source}\u0000${bucket.account ?? ""}\u0000${bucket.accounting_basis}\u0000${bucket.unit_kind}\u0000${date}`;
-    let accumulator = accumulators.get(key);
-    if (!accumulator) {
-      accumulator = {
-        account: bucket.account,
-        source: bucket.source,
-        accounting_basis: bucket.accounting_basis,
-        unit_kind: bucket.unit_kind,
-        actor_kind: "",
-        actor_id: "",
-        model: "",
-        effort: "",
-        ...emptyUsageCounters(),
-        valuation: emptyValuation(),
-        date,
-      };
-      accumulators.set(key, accumulator);
-    }
-
-    addUsageCounters(accumulator, bucket);
-    addBucketValue(accumulator.valuation, bucket, price);
-  }
-
-  const rows = [...accumulators.values()]
-    .map((row) => withCompleteness(row))
-    .map((row) => ({
-      account: row.account,
-      source: row.source,
-      accounting_basis: row.accounting_basis,
-      unit_kind: row.unit_kind,
-      date: row.date,
-      valuation: row.valuation,
-      unit_count: row.unit_count,
-      coverage_gaps: row.coverage_gaps,
-      input_tokens: row.input_tokens,
-      input_counted: row.input_counted,
-      cached_tokens: row.cached_tokens,
-      cached_counted: row.cached_counted,
-      uncached_tokens: row.uncached_tokens,
-      uncached_counted: row.uncached_counted,
-      cache_write_tokens: row.cache_write_tokens,
-      cache_write_counted: row.cache_write_counted,
-      output_tokens: row.output_tokens,
-      output_counted: row.output_counted,
-      reasoning_tokens: row.reasoning_tokens,
-      reasoning_counted: row.reasoning_counted,
-      is_partial: row.is_partial,
-      partial_columns: row.partial_columns,
-    }))
-    .sort(
-      (left, right) =>
-        left.date.localeCompare(right.date) ||
-        left.source.localeCompare(right.source) ||
-        left.accounting_basis.localeCompare(right.accounting_basis) ||
-        left.unit_kind.localeCompare(right.unit_kind),
-    );
-
-  return { timezone, month, ...attribution, rows };
 }
 
 async function loadRangeUsage(
@@ -790,13 +714,6 @@ export async function getOverview(
     usage,
     quotas,
   };
-}
-
-export async function getUsageDaily(
-  db: D1Database,
-  options: { timezone: string; month: string },
-): Promise<UsageDailyResponse> {
-  return loadDailyUsage(db, options.timezone, options.month);
 }
 
 export async function getBalanceHistory(

@@ -8,7 +8,9 @@ import {
 import type { EffectiveRate, ValuationCounters } from "@bilan/shared/valuation";
 import type { D1Database } from "@cloudflare/workers-types";
 
-export type ValueBucket = (bucket: ValuationCounters & { model: string; bucket_start: string }) => {
+export type ValueBucket = (
+  bucket: ValuationCounters & { model: string; bucket_start: string; priceable_flag?: number },
+) => {
   usd: number | null;
   missing: boolean;
 };
@@ -62,6 +64,20 @@ export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
     const { provider, model } = lookup;
     const canonical = canonicalModels.get(provider + "/" + model) ?? model;
     const rate = resolveRate(versions.get(provider + "/" + canonical) ?? [], bucket.bucket_start);
-    return rate ? { usd: bucketValue(bucket, rate), missing: false } : { usd: null, missing: true };
+    if (!rate) {
+      return { usd: null, missing: true };
+    }
+    if (bucket.priceable_flag !== undefined) {
+      const read = Number(
+        (rate.cache_read_per_mtok ?? rate.input_per_mtok) !== rate.input_per_mtok,
+      );
+      const write = Number(
+        (rate.cache_write_per_mtok ?? rate.input_per_mtok) !== rate.input_per_mtok,
+      );
+      if ((bucket.priceable_flag & (1 << (read + 2 * write))) === 0) {
+        return { usd: null, missing: false };
+      }
+    }
+    return { usd: bucketValue(bucket, rate), missing: false };
   };
 }

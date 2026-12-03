@@ -70,6 +70,7 @@ function publicAttempt(attempt: QuotaAttempt, fingerprint: string, label: string
   return {
     ...attempt,
     sample_id: withoutFingerprint(attempt.sample_id, fingerprint, label),
+    observer_machine: withoutFingerprint(attempt.observer_machine, fingerprint, label),
     error_summary: publicErrorSummary(attempt.error_summary, fingerprint, label),
   };
 }
@@ -110,12 +111,21 @@ function publicQuotaSubject(
               subject.account,
               label,
             ),
+            observer_machine: withoutFingerprint(
+              subject.latest_valid.observer_machine,
+              subject.account,
+              label,
+            ),
             windows: subject.latest_valid.windows.map((window) => ({
               ...window,
               bucket_id: withoutFingerprint(window.bucket_id, subject.account, label),
               // Upstream OpenCode key aliases are not a verified public label,
               // so they never reach the dashboard surface.
-              label: stripWindowLabel ? null : window.label,
+              label:
+                stripWindowLabel || window.label === null
+                  ? null
+                  : withoutFingerprint(window.label, subject.account, label),
+              slot: withoutFingerprint(window.slot, subject.account, label),
             })),
           },
     latest_attempt:

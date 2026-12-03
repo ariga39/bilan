@@ -50,7 +50,7 @@ async function sample(
   ]);
 }
 
-it("returns anonymous history, compresses plateaus and reports actual rollover and mid-cycle drops", async () => {
+it("returns anonymous history, preserves hourly samples and reports actual rollover and mid-cycle drops", async () => {
   await sample(-500, 5, 0, { account: "older-private-account" });
   await sample(1, 20, 20);
   await sample(2, null, 20, { remaining: 80 });
@@ -79,6 +79,7 @@ it("returns anonymous history, compresses plateaus and reports actual rollover a
         account: "ChatGPT#2",
         points: [
           { sampled_at: at(1), reset_before: false },
+          { sampled_at: at(2), reset_before: false },
           { sampled_at: at(3), reset_before: false },
           { sampled_at: at(4), reset_before: false },
           { sampled_at: at(5), used_percent: null, remaining_percent: null },
@@ -143,7 +144,11 @@ it("values only clean, attributed hours and applies pricing and consumption thre
   await usage(25, "gpt-5.1-codex", 7);
   await usage(26, "unpriced-next-cycle", 3);
 
-  const response = await app.request("https://bilan.example/api/v1/quotas/weekly-value", {}, env);
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   const body: unknown = await response.json();
@@ -163,10 +168,7 @@ it("values only clean, attributed hours and applies pricing and consumption thre
             observed_usd: 2.5,
             priced_ratio: 0.8,
             unpriced_models: ["unknown-fixture"],
-            top_models: [
-              { model: "gpt-5.1-codex", share: 0.8 },
-              { model: "unknown-fixture", share: 0.2 },
-            ],
+            top_models: [{ model: "gpt-5.1-codex", share: 1 }],
           },
           {
             started_at: at(25),
@@ -188,57 +190,6 @@ it("values only clean, attributed hours and applies pricing and consumption thre
     ],
   });
 });
-
-it("keeps reset neighbors and missing boundaries across a production-sized OpenCode plateau", async () => {
-  const count = 228_069;
-  const end = new Date(base).toISOString();
-  const reset = new Date(base - 900_000).toISOString();
-  const first = new Date(base - (count - 1) * 30_000).toISOString();
-  await env.DB.batch([
-    env.DB.prepare(`WITH RECURSIVE samples(n) AS (
-        VALUES (0) UNION ALL SELECT n + 1 FROM samples WHERE n < ?
-      )
-      INSERT INTO quota_observations
-        (producer_id, sample_id, source, account, sampled_at, status, ingested_at)
-      SELECT 'large-fixture', printf('%06d', n), 'opencode', 'key-fp-test',
-        strftime('%Y-%m-%dT%H:%M:%fZ', ?, printf('-%d seconds', n * 30)), 'ok', ?
-      FROM samples`).bind(count - 1, end, end),
-    env.DB.prepare(`INSERT INTO quota_windows
-        (producer_id, sample_id, bucket_id, slot, remaining_percent, resets_at)
-      SELECT producer_id, sample_id, 'key-fp-test', 'weekly',
-        CASE WHEN CAST(sample_id AS INTEGER) BETWEEN 10 AND 15 THEN NULL ELSE 80 END, ?
-      FROM quota_observations WHERE producer_id = 'large-fixture'`).bind(reset),
-  ]);
-
-  const response = await app.request(
-    "https://bilan.example/api/v1/quotas/history?source=opencode&range=90d",
-    {},
-    env,
-  );
-  expect(response.status).toBe(200);
-  const body: unknown = await response.json();
-  const stamp = (seconds: number) => new Date(base - seconds * 1000).toISOString();
-  expect(JSON.stringify(body)).not.toContain("key-fp-test");
-  expect(body).toMatchObject({
-    series: [
-      {
-        account: "Go#1",
-        bucket_id: "Go#1",
-        points: [
-          { sampled_at: first, remaining_percent: 80, reset_before: false },
-          { sampled_at: stamp(930), remaining_percent: 80, reset_before: false },
-          { sampled_at: reset, remaining_percent: 80, reset_before: true },
-          { sampled_at: stamp(480), remaining_percent: 80, reset_before: false },
-          { sampled_at: stamp(450), remaining_percent: null, reset_before: false },
-          { sampled_at: stamp(300), remaining_percent: null, reset_before: false },
-          { sampled_at: stamp(270), remaining_percent: 80, reset_before: false },
-          { sampled_at: end, remaining_percent: 80, reset_before: false },
-        ],
-      },
-    ],
-    resets: [{ kind: "scheduled_reset", window_start: stamp(930), detected_at: reset }],
-  });
-}, 30_000);
 
 it("prices each attributed AGY model pool separately and prioritizes a known window duration", async () => {
   const owner = "agy-private-fixture";
@@ -278,7 +229,7 @@ it("prices each attributed AGY model pool separately and prioritizes a known win
   await usage(5, "gemini-fixture", 4, owner, "agy"); // Exactly at the final observation.
 
   const response = await app.request(
-    "https://bilan.example/api/v1/quotas/weekly-value?weeks=1",
+    "https://bilan.example/api/v1/quotas/weekly-value?source=agy&weeks=1",
     {},
     env,
   );
@@ -320,4 +271,152 @@ it("prices each attributed AGY model pool separately and prioritizes a known win
     ]),
   });
   expect(body).toMatchObject({ series: [expect.anything(), expect.anything()] });
+});
+
+it("prices an observed single-hour segment once, keeping incomplete rows separate and ranking models by USD", async () => {
+  await sample(10 + 10 / 60, 5, 100);
+  await sample(10 + 50 / 60, 20, 100);
+  const stamp = at(10);
+  const fixtures = [
+    ["machine-a", "gpt-5.1-codex", 1000, 1_000_000, 1000, "fixture-v1"],
+    ["machine-b", "gpt-5.1-codex", 1, null, 0, "fixture-v1"],
+    ["machine-c", "gpt-5.1-codex", 1, null, 0, "fixture-v2"],
+    ["machine-d", "gpt-5.1-codex", 1, 1_000_000, 1, "fixture-v1"],
+    ["machine-e", "gpt-5", 1, 3_000_000, 1, "fixture-v1"],
+  ] as const;
+  await env.DB.batch(
+    fixtures.map(([actor, model, units, tokens, counted, basis]) =>
+      env.DB.prepare(`INSERT INTO usage_buckets
+      (producer_id, source, account, actor_id, actor_kind, model, bucket_start, unit_kind,
+      unit_count, input_tokens, input_counted, cached_tokens, cached_counted, output_tokens,
+      output_counted, accounting_basis, updated_at)
+      VALUES ('fixture', 'codex', ?, ?, 'machine', ?, ?, 'request', ?, ?, ?, 0, ?, 0, ?, ?, ?)`).bind(
+        account,
+        actor,
+        model,
+        stamp,
+        units,
+        tokens,
+        counted,
+        units,
+        units,
+        basis,
+        stamp,
+      ),
+    ),
+  );
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        account: "ChatGPT#1",
+        cycles: [
+          {
+            status: "partial",
+            used_percent: 15,
+            observed_usd: 6.25,
+            priced_ratio: 1002 / 1004,
+            top_models: [
+              { model: "gpt-5", share: 0.6 },
+              { model: "gpt-5.1-codex", share: 0.4 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("uses the latest effective manual rate, lets earlier non-manual rates stand, and breaks earliest ties by priority", async () => {
+  await sample(0, 2, 100);
+  await sample(10, 20, 100);
+  for (const time of [1, 4, 8]) {
+    await usage(time, "gpt-rate-fixture", 1);
+  }
+  await env.DB.batch(
+    [
+      [2, "seed", 1],
+      [2, "models.dev", 2],
+      [2, "manual", 3],
+      [3, "models.dev", 4],
+      [6, "manual", 5],
+      [7, "models.dev", 6],
+    ].map(([hour, source, rate]) =>
+      env.DB.prepare(`INSERT INTO model_rates
+    (provider, model, effective_from, source, input_per_mtok, output_per_mtok, updated_at)
+    VALUES ('openai', 'gpt-rate-fixture', ?, ?, ?, 0, ?)`).bind(
+        at(Number(hour)),
+        source,
+        rate,
+        at(0),
+      ),
+    ),
+  );
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO model_rates (provider, model, effective_from, source, input_per_mtok, output_per_mtok, updated_at)
+      VALUES ('openai', 'gpt-rate-late-fixture', ?, 'seed', 7, 0, ?),
+             ('openai', 'gpt-rate-late-fixture', ?, 'manual', 100, 0, ?)`).bind(
+      at(2),
+      at(0),
+      at(6),
+      at(0),
+    ),
+  ]);
+  await usage(4, "gpt-rate-late-fixture", 1);
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          {
+            status: "ok",
+            observed_usd: 18,
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("excludes a zero-delta aligned hour, a single-sample cycle, and a same-hour reset-gap intersection", async () => {
+  await sample(0, 5, 1);
+  await sample(0.5, 5, 1);
+  await sample(1.1, 0, 2); // One sample in this cycle.
+  await sample(2.1, 5, 3);
+  await sample(2.8, 25, 3); // Positive same-hour consumption, but the preceding reset gap intersects it.
+  await sample(3.1, 0, 4);
+  await sample(4, 0, 100);
+  await sample(4.5, 0, 100);
+  for (const hour of [0, 1, 2, 3, 4]) {
+    await usage(hour, "gpt-5.1-codex", 1);
+  }
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          { used_percent: 0, observed_usd: null },
+          { used_percent: 0, observed_usd: null },
+          { used_percent: 20, observed_usd: null, status: "incomplete_pricing" },
+          { used_percent: 0, observed_usd: null },
+          { used_percent: 0, observed_usd: null },
+        ],
+      },
+    ],
+  });
 });

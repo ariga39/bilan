@@ -74,7 +74,7 @@ No changes are required to `quota_observations`, `quota_windows`, or `usage_buck
 
 ## 4. Privacy & Public Projection Boundary
 
-All new read responses returned to the dashboard (via `workers/web/src/query/server.ts` and Storybook `story-router.tsx`) pass through `buildDashboardAccountLabels`:
+Public HTTP and dashboard SSR reads use the same account projection and label numbering. Storybook applies that numbering to synthetic fixtures.
 - Accounts are exposed only as anonymous per-source labels (`Google#1`, `ChatGPT#1`, `Go#1`, …).
 - Raw account hashes and key fingerprints never reach browser payloads or UI strings.
 
@@ -90,14 +90,16 @@ All new read responses returned to the dashboard (via `workers/web/src/query/ser
 
 ### 5.2 Quota History & Reset Log (`GET /api/v1/quotas/history`)
 
-- **Query parameters**: `range=7d|30d|90d`, optional `source=codex|agy|opencode`.
+- **Query parameters** include required `source=codex|agy|opencode`, `range=7d|30d|90d` (default `30d`), and `window=7d|5h|rolling|monthly` (default `7d`).
 - **Filtering**:
   - Only `status = 'ok'` observations.
   - Exclude anomalous clocks (`time_anomaly IS NOT NULL` or `sampled_at > ingested_at + 5 min`), matching `workers/web/src/worker/quota.ts`.
   - Ignore epoch reset sentinels (`resets_at <= 1970-01-01T00:00:00Z`) when evaluating reset timestamps.
+  - OpenCode Go history uses Overview's seven-day active-key rule and keeps the same labels.
 - **Grouping**: Return `series` keyed by `(source, account, bucket_id, slot)` plus a top-level `resets` array (sorted by `detected_at DESC`, derived in the same pass with zero extra D1 tables):
   - Series point fields: `sampled_at`, `remaining_percent`, `used_percent`, `resets_at`, `status`, `reset_before`.
-- **Lossless plateau compression**: For consecutive points within the same continuous segment where `effectiveRemaining` and `resets_at` are unchanged, retain only the first and last endpoints.
+- `available_windows` lists distinct window kinds per anonymous account independently of the selected series.
+- **Downsampling** keeps the latest observed point within each UTC hour (7d), four-hour block (30d), or day (90d) in each uninterrupted run. It also keeps the first and last points of each run and the exact observations around resets and missing percentages.
 - **Reset & mid-cycle drop detection** (between consecutive valid samples `prev -> curr` with non-null `effectiveUsed`):
   1. `scheduled_reset`: Recorded **only** when `prev.sampled_at < prev.resets_at <= curr.sampled_at` (with valid non-epoch `prev.resets_at`). This triggers once per passed rollover even if `curr` already climbed above `prev`'s `used%`.
   2. `mid_cycle_reset`: Recorded when not a `scheduled_reset` and `effectiveUsed` drops by at least 5 percentage points (`currUsed <= prevUsed - 5`). Objectively classified by post-reset level:
@@ -113,10 +115,11 @@ All new read responses returned to the dashboard (via `workers/web/src/query/ser
   - `before_remaining_percent`, `after_remaining_percent`
   - `before_resets_at`, `after_resets_at`
 - **Chart discontinuity**: Insert a `null` gap before every `scheduled_reset` / `mid_cycle_reset` so lines never bridge across resets, and render distinct vertical markers for scheduled vs. mid-cycle resets.
+- **Reset log** at `GET /api/v1/quotas/resets` defaults to the last 7 days of weekly rollovers and mid-cycle resets across windows. It accepts optional `source`, `window`, and `midCycleOnly=true` filters and returns the newest events first, with a default limit of 50 and a maximum of 200.
 
 ### 5.3 Implied Weekly Value & Cycle History (`GET /api/v1/quotas/weekly-value`)
 
-- **Query parameters**: `weeks=12` (default `12`, max `26`).
+- **Query parameters** include required `source=codex|agy` and `weeks=12` (default `12`, max `26`).
 - **Eligible series**: Weekly windows (`window_duration_mins === 10080` or weekly `slot` fallback) for `codex` and `agy` (per `bucket_id` pool), excluding unattributed usage buckets (`default` / `unattributed`).
 - **Monotonic consumption segmenting (reset-safe foundation)**:
   - Split ordered valid observations (skipping missing-percentage points where both `used_percent` and `remaining_percent` are `null`) into monotonic consumption segments `S_1, S_2, ...`:
@@ -126,6 +129,7 @@ All new read responses returned to the dashboard (via `workers/web/src/query/ser
   - **Reset-gap hour exclusion & half-open bucket alignment**:
     - Any hourly `usage_buckets` bucket `[h, h + 1h)` that intersects a reset gap `(prev.sampled_at, curr.sampled_at)` is **skipped whole** so pre-reset and post-reset usage never bleed into the same bucket.
     - Within each clean segment `[t_start, t_end)`, select matching attributed hourly usage buckets whose `bucket_start` falls inside the half-open interval `[t_start, t_end)` and does not intersect any reset gap.
+    - When two or more valid samples in one hour show positive consumption, include that hour once per cycle if it intersects neither adjacent reset gap.
     - Compute segment net consumption `Δu_i = max(0, u_end - u_start)` and observed API value `V_i` using D1 `model_rates` active at each bucket's `bucket_start`.
 - **Cycle aggregation**:
   - A new weekly cycle starts only on a `scheduled_reset` (schedule-only `resets_at` drift keeps the current cycle continuous; `mid_cycle_reset` starts a new segment within the same weekly cycle).
@@ -140,10 +144,11 @@ All new read responses returned to the dashboard (via `workers/web/src/query/ser
 - **Accounting integrity guardrails**:
   - **Minimum consumption threshold**: Applied to the cycle's total net consumption across valid segments (`Δu_cycle`). If `Δu_cycle < 10%`, return `status = "insufficient_sample"` and `implied_weekly_usd = null` (plot as empty gap, never `$0`).
   - **Pricing coverage threshold**:
+    - `priced_ratio` divides priced units by total units within compatible unit kinds. If kinds differ, use the lowest coverage among them.
     - `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`.
     - `0.8 <= priced_ratio < 1.0`: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names.
     - `priced_ratio === 1.0`: `status = "ok"`, display whole-dollar `$X`.
-  - **Model-mix context**: Return `top_models` (top 2–3 models by share) per cycle so changes in implied value can be read alongside model mix.
+  - **Model-mix context**: Return up to three `top_models` by estimated USD share. When observed USD is unavailable, use unit-count share within compatible units.
 
 ## 6. `/quotas` Page Layout
 
