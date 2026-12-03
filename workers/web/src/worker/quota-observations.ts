@@ -1,19 +1,20 @@
-import { QUOTA_SOURCES, effectiveRemaining, effectiveUsed } from "@bilan/shared";
+import { effectiveRemaining, effectiveUsed } from "@bilan/shared";
 import type {
   QuotaHistoryPoint,
   QuotaHistoryWindow,
   QuotaReset,
   QuotaSeriesIdentity,
-  QuotaSource,
 } from "@bilan/shared";
 import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
 import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+
+import { QUOTA_SOURCES } from "../plugins";
 
 export const DAY_MS = 86_400_000;
 export type QuotaSample = Omit<QuotaHistoryPoint, "reset_before">;
 
 export const observationIdentity = {
-  source: sql<QuotaSource>`${observations.source}`,
+  source: sql<string>`${observations.source}`,
   account: observations.account,
   bucket_id: windows.bucketId,
   slot: windows.slot,
@@ -53,7 +54,7 @@ export function sampledBetween(start: Date, end: Date) {
   );
 }
 
-export function validObservations(start: Date, now: Date, source?: QuotaSource) {
+export function validObservations(start: Date, now: Date, source?: string) {
   return and(
     source === undefined
       ? inArray(observations.source, [...QUOTA_SOURCES])

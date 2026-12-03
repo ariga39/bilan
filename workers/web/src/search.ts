@@ -4,9 +4,10 @@ import {
   isUsageRangeWindow,
   isValidTimeZone,
 } from "@bilan/shared";
-import type { QuotaSource, UsageRangeWindow } from "@bilan/shared";
+import type { UsageRangeWindow } from "@bilan/shared";
 
-import { quotaTabDescriptors } from "./client/plugins/subscriptions-meta";
+import { quotaTabDescriptors } from "./client-plugins";
+import type { QuotaSource } from "./plugins";
 
 export type DashboardView = "overview" | "usage" | "quotas";
 

@@ -1,9 +1,11 @@
-import type { BalanceHistoryResponse, BalanceProvider } from "@bilan/shared";
+import type { BalanceHistoryResponse } from "@bilan/shared";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 
 import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
 import { OverviewDashboard } from "@/overview";
+import { isBalanceProvider } from "../../plugins";
+import type { BalanceProvider } from "../../plugins";
 import { historyQueryOptions, overviewQueryOptions } from "../../query/dashboard";
 
 import { legacyUsageWindow, overviewInput, validateTimezoneSearch } from "../../search";
@@ -44,7 +46,9 @@ function OverviewRoute() {
     refetchInterval: 60_000,
   });
   const historyProviders: Array<BalanceProvider> = overview.data
-    ? [...new Set(overview.data.balances.map((balance) => balance.provider))]
+    ? [...new Set(overview.data.balances.map((balance) => balance.provider))].filter(
+        isBalanceProvider,
+      )
     : [];
   const historyQueries = useQueries({
     queries: historyProviders.map((provider) => ({

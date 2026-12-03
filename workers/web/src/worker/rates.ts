@@ -1,8 +1,9 @@
-import { subscriptionPlugin } from "@bilan/shared";
 import { modelRates, modelRateAliases } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { bucketValue, rateSourcePriority, resolveRate } from "@bilan/shared/valuation";
 import type { EffectiveRate, ValuationCounters } from "@bilan/shared/valuation";
+
+import { subscriptionPlugin } from "../plugins";
 
 export type ValueBucket = (
   bucket: ValuationCounters & { model: string; bucket_start: string; priceable_flag?: number },
@@ -79,6 +80,6 @@ export async function loadRateBook(database: BilanDb): Promise<ValueBucket> {
         return { usd: null, missing: false };
       }
     }
-    return { usd: bucketValue(bucket, rate), missing: false };
+    return { usd: bucketValue(bucket, rate, plugin), missing: false };
   };
 }

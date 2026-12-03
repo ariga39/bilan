@@ -1,10 +1,14 @@
-import { BALANCE_PROVIDERS, QUOTA_SOURCES } from "@bilan/shared";
 import { overallCoverageBasis, sourceAccent, sourceLabel } from "@bilan/ui";
 import { describe, expect, it } from "vitest";
 
-import { BALANCE_CLIENT_DESCRIPTORS } from "@/plugins/balances";
-import { SUBSCRIPTION_CLIENT_DESCRIPTORS, overviewQuotaDescriptors } from "@/plugins/subscriptions";
-import { quotaTabDescriptors, usagePresentation } from "@/plugins/subscriptions-meta";
+import {
+  BALANCE_CLIENT_DESCRIPTORS,
+  SUBSCRIPTION_CLIENT_DESCRIPTORS,
+  overviewQuotaDescriptors,
+  quotaTabDescriptors,
+  usagePresentation,
+} from "../../src/client-plugins";
+import { BALANCE_PROVIDERS, QUOTA_SOURCES } from "../../src/plugins";
 
 describe("client provider descriptors", () => {
   it("registers exactly one descriptor for every domain provider", () => {

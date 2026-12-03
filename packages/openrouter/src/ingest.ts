@@ -1,13 +1,8 @@
-import { balancePlugin } from "@bilan/shared";
+import { requestJson } from "@bilan/shared/pull";
+import type { PullAdapter } from "@bilan/shared/pull";
 import { z } from "zod";
 
-import { requestJson } from "./http";
-import type { PullAdapter } from "./registry";
-
-const plugin = balancePlugin("openrouter");
-if (plugin === undefined) {
-  throw new Error("OpenRouter balance plugin is not registered");
-}
+import { openrouterPlugin } from "./index";
 
 const OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits";
 
@@ -18,19 +13,17 @@ const creditsSchema = z.object({
   }),
 });
 
-export const openRouterAdapter: PullAdapter = {
-  producerId: plugin.producerId,
+export const openRouterPullAdapter: PullAdapter = {
+  producerId: openrouterPlugin.producerId,
   provider: "openrouter",
-  providerLabel: plugin.label,
-  displayName: plugin.displayName,
-  expectedIntervalSeconds: plugin.expectedIntervalSeconds,
-  isEnabled: (env) => (env.OPENROUTER_API_KEY ?? "") !== "",
-  async pull(env, sampledAt, fetchImpl = fetch) {
-    const apiKey = env.OPENROUTER_API_KEY ?? "";
+  providerLabel: openrouterPlugin.label,
+  displayName: openrouterPlugin.displayName,
+  expectedIntervalSeconds: openrouterPlugin.expectedIntervalSeconds,
+  async pull(apiKey, sampledAt, fetchImpl = fetch) {
     const credits = await requestJson(
       OPENROUTER_CREDITS_URL,
       apiKey,
-      plugin.label,
+      openrouterPlugin.label,
       creditsSchema,
       "OpenRouter response missing credit fields",
       fetchImpl,

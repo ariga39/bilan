@@ -3,7 +3,7 @@ import { BalanceCard } from "@bilan/ui";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { balancePresentation } from "@/plugins/balances";
+import { balancePresentation } from "../../src/client-plugins";
 
 afterEach(cleanup);
 

@@ -1,37 +1,16 @@
-import { BALANCE_PLUGINS, subscriptionPlugin } from "./plugins";
-import type { BalancePlugin, BalanceProvider } from "./plugins";
 import type { BucketAttribution } from "./time";
+import type { TokenAccountingMode } from "./plugin-types";
 
 export * from "./time";
 export * from "./quota-visibility";
-export * from "./plugins";
+export * from "./plugin-types";
+export * from "./registry";
 
 export const DELTA_WINDOW_DAYS = [7, 30] as const;
 export type DeltaWindowDays = (typeof DELTA_WINDOW_DAYS)[number];
 
-interface PullProducerConfig {
-  producerId: string;
-  displayName: string;
-  expectedIntervalSeconds: number;
-}
-
-function pullProducerConfig(plugin: BalancePlugin): PullProducerConfig {
-  return {
-    producerId: plugin.producerId,
-    displayName: plugin.displayName,
-    expectedIntervalSeconds: plugin.expectedIntervalSeconds,
-  };
-}
-
-const [openrouterBalance, deepseekBalance] = BALANCE_PLUGINS;
-
-export const PULL_PRODUCER_CONFIG: Record<BalanceProvider, PullProducerConfig> = {
-  [openrouterBalance.id]: pullProducerConfig(openrouterBalance),
-  [deepseekBalance.id]: pullProducerConfig(deepseekBalance),
-};
-
 export interface BalanceSnapshotInput {
-  provider: BalanceProvider;
+  provider: string;
   account: string;
   currency: string;
   sampled_at: string;
@@ -81,7 +60,7 @@ export interface BalanceWindowDelta {
 
 export interface BalanceView {
   producer_id: string;
-  provider: BalanceProvider;
+  provider: string;
   account: string;
   currency: string;
   sampled_at: string;
@@ -172,7 +151,7 @@ export interface BalanceHistorySeries {
 }
 
 export interface BalanceHistoryResponse {
-  provider: BalanceProvider;
+  provider: string;
   days: number;
   series: Array<BalanceHistorySeries>;
 }
@@ -310,14 +289,13 @@ export interface UsageRangeResponse {
   series: Array<UsageRangeSeries>;
 }
 
-/** AGY transcripts report fresh input and cache reads as separate counters. */
+/** Sources with cache-separate accounting report input and cache reads separately. */
 export function inputIncludingCache(
-  source: string,
   input: number | null,
   cached: number | null,
+  tokenAccounting: TokenAccountingMode = "cache-included",
 ): number | null {
-  const plugin = subscriptionPlugin(source);
-  if (plugin?.usage.tokenAccounting !== "cache-separate" || input === null) {
+  if (tokenAccounting !== "cache-separate" || input === null) {
     return input;
   }
   return cached === null ? null : input + cached;
@@ -338,9 +316,13 @@ export function cacheHitRate(
     | "cached_tokens"
     | "cached_counted"
   >,
-  source = "",
+  tokenAccounting: TokenAccountingMode = "cache-included",
 ): number | null {
-  const totalInput = inputIncludingCache(source, counters.input_tokens, counters.cached_tokens);
+  const totalInput = inputIncludingCache(
+    counters.input_tokens,
+    counters.cached_tokens,
+    tokenAccounting,
+  );
   if (
     totalInput === null ||
     counters.cached_tokens === null ||

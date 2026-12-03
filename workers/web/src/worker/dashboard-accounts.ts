@@ -2,19 +2,18 @@ import {
   anonymizeUsageAccounts,
   buildDashboardAccountLabels,
   dashboardQuotaSubjects,
-  subscriptionPlugin,
 } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
   OverviewResponse,
   QuotaResponse,
-  QuotaSource,
   UsageRangeResponse,
 } from "@bilan/shared";
 import { balanceSnapshots, quotaObservations, usageBuckets } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, eq, gt } from "drizzle-orm";
 
+import { subscriptionPlugin } from "../plugins";
 import { accountUsageFilter } from "./account-attribution";
 
 function isLegacyUnattributedAccount(row: { source: string; account: string }): number {
@@ -24,7 +23,7 @@ function isLegacyUnattributedAccount(row: { source: string; account: string }): 
   );
 }
 
-export async function dashboardAccountLabels(database: BilanDb, source?: QuotaSource) {
+export async function dashboardAccountLabels(database: BilanDb, source?: string) {
   const quotaAndUsage = database
     .select({ source: quotaObservations.source, account: quotaObservations.account })
     .from(quotaObservations)
@@ -55,7 +54,7 @@ export async function dashboardAccountLabels(database: BilanDb, source?: QuotaSo
       isLegacyUnattributedAccount(a) - isLegacyUnattributedAccount(b) ||
       a.account.localeCompare(b.account),
   );
-  return buildDashboardAccountLabels(accounts);
+  return buildDashboardAccountLabels(accounts, subscriptionPlugin);
 }
 
 export function projectQuotaOverview(
@@ -63,7 +62,10 @@ export function projectQuotaOverview(
   now: Date,
   labels: ReadonlyMap<string, string>,
 ): QuotaResponse {
-  return { ...quota, subjects: dashboardQuotaSubjects(quota.subjects, now, labels) };
+  return {
+    ...quota,
+    subjects: dashboardQuotaSubjects(quota.subjects, now, subscriptionPlugin, labels),
+  };
 }
 
 export function projectOverview(
@@ -74,11 +76,15 @@ export function projectOverview(
   const balances = anonymizeUsageAccounts(
     overview.balances.map((balance) => ({ source: balance.provider, ...balance })),
     labels,
+    subscriptionPlugin,
   );
   return {
     ...overview,
     balances: balances.map(({ source: _source, ...balance }) => balance),
-    usage: { ...overview.usage, rows: anonymizeUsageAccounts(overview.usage.rows, labels) },
+    usage: {
+      ...overview.usage,
+      rows: anonymizeUsageAccounts(overview.usage.rows, labels, subscriptionPlugin),
+    },
     quotas: projectQuotaOverview(overview.quotas, now, labels),
   };
 }
@@ -89,8 +95,8 @@ export function projectUsageRange(
 ): UsageRangeResponse {
   return {
     ...range,
-    rows: anonymizeUsageAccounts(range.rows, labels),
-    series: anonymizeUsageAccounts(range.series, labels),
+    rows: anonymizeUsageAccounts(range.rows, labels, subscriptionPlugin),
+    series: anonymizeUsageAccounts(range.series, labels, subscriptionPlugin),
   };
 }
 
@@ -101,6 +107,7 @@ export function projectBalanceHistory(
   const series = anonymizeUsageAccounts(
     history.series.map((item) => ({ source: history.provider, ...item })),
     labels,
+    subscriptionPlugin,
   );
   return { ...history, series: series.map(({ source: _source, ...item }) => item) };
 }
@@ -108,7 +115,7 @@ export function projectBalanceHistory(
 export function publicQuotaSeries<
   T extends { source: string; account: string; bucket_id: string; slot: string },
 >(rows: ReadonlyArray<T>, labels: ReadonlyMap<string, string>): Array<T> {
-  return anonymizeUsageAccounts(rows, labels).map((row, index) => {
+  return anonymizeUsageAccounts(rows, labels, subscriptionPlugin).map((row, index) => {
     const raw = rows[index]?.account;
     const scrub = (value: string) => (raw ? value.replaceAll(raw, () => row.account) : value);
     return { ...row, bucket_id: scrub(row.bucket_id), slot: scrub(row.slot) };

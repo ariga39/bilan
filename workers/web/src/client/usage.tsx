@@ -1,7 +1,7 @@
 import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
 import { UsageSection } from "@bilan/ui";
 
-import { usagePresentation } from "@/plugins/subscriptions-meta";
+import { usagePresentation } from "../client-plugins";
 
 export function UsageDashboard({
   window,

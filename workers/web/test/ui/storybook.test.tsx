@@ -1,4 +1,5 @@
 import { dashboardQuotaSubjects } from "@bilan/shared";
+import { subscriptionPlugin } from "../../src/plugins";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -73,7 +74,7 @@ describe("Storybook fixtures", () => {
 
   it("keeps the nine-key fixture to the three recently reporting OpenCode keys", () => {
     const subjects = buildPopulatedOverview("UTC", FIXTURE_MONTH).quotas.subjects;
-    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW));
+    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW), subscriptionPlugin);
     const visible = projected.filter((subject) => subject.source === "opencode");
     expect(subjects.filter((subject) => subject.source === "opencode")).toHaveLength(9);
     expect(visible.map((subject) => subject.account)).toEqual(["Go#1", "Go#2", "Go#3"]);

@@ -1,6 +1,7 @@
-import { SUBSCRIPTION_PLUGINS } from "@bilan/shared";
 import { usageBuckets } from "@bilan/shared/db";
 import { and, eq, notInArray, or } from "drizzle-orm";
+
+import { SUBSCRIPTION_PLUGINS } from "../plugins";
 
 function legacyExclusions(plugin: (typeof SUBSCRIPTION_PLUGINS)[number]): ReadonlyArray<string> {
   return "legacyUnattributedAccounts" in plugin.usage

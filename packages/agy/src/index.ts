@@ -1,4 +1,4 @@
-import type { RateModelLookup, SubscriptionPlugin } from "../types";
+import type { RateModelLookup, SubscriptionPlugin } from "@bilan/shared";
 
 type AgyQuotaPool = "Gemini Models" | "Claude and GPT models";
 

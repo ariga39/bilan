@@ -49,7 +49,13 @@ function seriesHasTokenMetrics(series: UsageRangeSeries): boolean {
   );
 }
 
-function CacheRate({ series }: { series: UsageRangeSeries }) {
+function CacheRate({
+  series,
+  presentations,
+}: {
+  series: UsageRangeSeries;
+  presentations?: UsagePresentationResolver | undefined;
+}) {
   const { totals } = series;
   if (totals.cache_hit_rate === null) {
     return (
@@ -68,7 +74,11 @@ function CacheRate({ series }: { series: UsageRangeSeries }) {
     <span
       aria-label={`Cache hit rate ${formatCacheHitRate(totals.cache_hit_rate)}`}
       title={`${formatNumber(totals.cached_tokens ?? 0)} cached input tokens / ${formatNumber(
-        inputIncludingCache(series.source, totals.input_tokens, totals.cached_tokens) ?? 0,
+        inputIncludingCache(
+          totals.input_tokens,
+          totals.cached_tokens,
+          presentations?.(series.source)?.tokenAccounting,
+        ) ?? 0,
       )} input tokens · ${formatNumber(totals.cached_counted)}/${formatNumber(
         totals.unit_count,
       )} ${unitLabel(series.unit_kind).toLowerCase()} measured`}
@@ -540,7 +550,7 @@ function RangeSeriesPanel({
                 Cache hit rate
               </dt>
               <dd className="mt-0.5 wrap-anywhere text-lg font-semibold text-starlight-teal-soft sm:text-xl">
-                <CacheRate series={series} />
+                <CacheRate series={series} presentations={presentations} />
               </dd>
             </div>
           </dl>

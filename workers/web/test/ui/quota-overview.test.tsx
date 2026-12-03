@@ -3,10 +3,33 @@ import { dashboardQuotaSubjects } from "@bilan/shared";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { QuotaOverview } from "@/components/quota-overview";
+import { overviewQuotaDescriptors } from "../../src/client-plugins";
+import { subscriptionPlugin } from "../../src/plugins";
 import { buildPopulatedOverview, FIXED_NOW, FIXTURE_MONTH } from "@/stories/fixtures";
 
 afterEach(cleanup);
+
+function QuotaOverview({ quota }: { quota: { subjects: Array<QuotaSubject> } }) {
+  const heroes = overviewQuotaDescriptors("quota-hero");
+  const wides = overviewQuotaDescriptors("quota-wide");
+  const renderCard = (descriptor: ReturnType<typeof overviewQuotaDescriptors>[number]) => {
+    const { Component } = descriptor.overviewQuota;
+    return (
+      <Component
+        key={descriptor.plugin.id}
+        subjects={quota.subjects.filter((subject) => subject.source === descriptor.plugin.id)}
+      />
+    );
+  };
+  return (
+    <div className="space-y-3.5">
+      <div className="mt-14 grid gap-x-4 gap-y-16 sm:mt-16 lg:grid-cols-2 lg:gap-y-4">
+        {heroes.map(renderCard)}
+      </div>
+      {wides.map(renderCard)}
+    </div>
+  );
+}
 
 function subject(overrides: Partial<QuotaSubject> = {}): QuotaSubject {
   return {
@@ -209,7 +232,11 @@ describe("QuotaOverview display", () => {
     const overview = buildPopulatedOverview("UTC", FIXTURE_MONTH);
     const visibleQuota = {
       ...overview.quotas,
-      subjects: dashboardQuotaSubjects(overview.quotas.subjects, new Date(FIXED_NOW)),
+      subjects: dashboardQuotaSubjects(
+        overview.quotas.subjects,
+        new Date(FIXED_NOW),
+        subscriptionPlugin,
+      ),
     };
     render(<QuotaOverview quota={visibleQuota} />);
 
@@ -257,7 +284,7 @@ describe("QuotaOverview display", () => {
     });
     const fresh = subject({ source: "opencode", account: "key-fp-new" });
 
-    const visible = dashboardQuotaSubjects([stale, fresh], new Date(FIXED_NOW));
+    const visible = dashboardQuotaSubjects([stale, fresh], new Date(FIXED_NOW), subscriptionPlugin);
 
     render(<QuotaOverview quota={quota(visible)} />);
     expect(screen.getByText("Go#2")).toBeTruthy();
@@ -325,7 +352,11 @@ describe("QuotaOverview display", () => {
       ],
     });
 
-    const visible = dashboardQuotaSubjects([emptyAttempt, failedOnly], new Date(FIXED_NOW));
+    const visible = dashboardQuotaSubjects(
+      [emptyAttempt, failedOnly],
+      new Date(FIXED_NOW),
+      subscriptionPlugin,
+    );
     render(<QuotaOverview quota={quota(visible)} />);
 
     expect(screen.getByText("Go#1")).toBeTruthy();
@@ -347,7 +378,12 @@ describe("QuotaOverview display", () => {
       subject({ source: "codex", account: "codex-hash-a" }),
       subject({ source: "codex", account: "codex-hash-b" }),
     ];
-    const projected = dashboardQuotaSubjects(subjects, new Date(FIXED_NOW), new Map());
+    const projected = dashboardQuotaSubjects(
+      subjects,
+      new Date(FIXED_NOW),
+      subscriptionPlugin,
+      new Map(),
+    );
     expect(projected.map((item) => item.account)).toEqual([
       "Google#1",
       "Google#2",

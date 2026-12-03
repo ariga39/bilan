@@ -1,4 +1,4 @@
-import type { BalanceHistoryResponse, BalanceProvider, OverviewResponse } from "@bilan/shared";
+import type { BalanceHistoryResponse, OverviewResponse } from "@bilan/shared";
 import {
   BalanceCard,
   BalanceHistoryChart,
@@ -10,11 +10,39 @@ import {
 } from "@bilan/ui";
 import { Activity, AlertTriangle, CircleDollarSign, History } from "lucide-react";
 
-import { balanceClientDescriptor, balancePresentation } from "@/plugins/balances";
-import { usagePresentation } from "@/plugins/subscriptions-meta";
+import {
+  balanceClientDescriptor,
+  balancePresentation,
+  overviewQuotaDescriptors,
+  usagePresentation,
+} from "../client-plugins";
+import { isBalanceProvider } from "../plugins";
+import type { BalanceProvider } from "../plugins";
 import type { TimezoneSearch } from "../search";
 import { usageHref } from "../search";
-import { QuotaOverview } from "./components/quota-overview";
+
+function QuotaCards({ quota }: { quota: OverviewResponse["quotas"] }) {
+  const heroes = overviewQuotaDescriptors("quota-hero");
+  const wides = overviewQuotaDescriptors("quota-wide");
+  const renderCard = (descriptor: ReturnType<typeof overviewQuotaDescriptors>[number]) => {
+    const { Component } = descriptor.overviewQuota;
+    return (
+      <Component
+        key={descriptor.plugin.id}
+        subjects={quota.subjects.filter((subject) => subject.source === descriptor.plugin.id)}
+      />
+    );
+  };
+
+  return (
+    <div className="space-y-3.5">
+      <div className="mt-14 grid gap-x-4 gap-y-16 sm:mt-16 lg:grid-cols-2 lg:gap-y-4">
+        {heroes.map(renderCard)}
+      </div>
+      {wides.map(renderCard)}
+    </div>
+  );
+}
 
 function HistorySection({
   providers,
@@ -88,7 +116,9 @@ export function OverviewDashboard({
   refreshError?: string | null;
   onOpenUsage: () => void;
 }) {
-  const historyProviders = [...new Set(overview.balances.map((balance) => balance.provider))];
+  const historyProviders: Array<BalanceProvider> = [
+    ...new Set(overview.balances.map((balance) => balance.provider)),
+  ].filter(isBalanceProvider);
 
   return (
     <>
@@ -102,7 +132,7 @@ export function OverviewDashboard({
       ) : null}
 
       <section className="min-w-0">
-        <QuotaOverview quota={overview.quotas} />
+        <QuotaCards quota={overview.quotas} />
       </section>
 
       <UsageEntry

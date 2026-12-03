@@ -1,5 +1,3 @@
-import type { QuotaSource, WeeklyQuotaSource } from "./plugins";
-
 export const QUOTA_RANGES = ["7d", "30d", "90d"] as const;
 export type QuotaRange = (typeof QUOTA_RANGES)[number];
 
@@ -19,13 +17,13 @@ export function isQuotaHistoryWindow(value: unknown): value is QuotaHistoryWindo
 }
 
 export interface QuotaHistoryInput {
-  source: QuotaSource;
+  source: string;
   range: QuotaRange;
   window: QuotaHistoryWindow;
 }
 
 export interface WeeklyQuotaInput {
-  source: WeeklyQuotaSource;
+  source: string;
   weeks: number;
 }
 
@@ -35,7 +33,7 @@ export function isQuotaResetLimit(value: number): boolean {
 }
 
 export interface QuotaResetsInput {
-  source?: QuotaSource | undefined;
+  source?: string | undefined;
   range: QuotaRange;
   window?: QuotaHistoryWindow | undefined;
   midCycleOnly?: boolean | undefined;
@@ -47,7 +45,7 @@ export interface QuotaResetsResponse {
   resets: Array<QuotaReset>;
 }
 export interface QuotaSeriesIdentity {
-  source: QuotaSource;
+  source: string;
   account: string;
   bucket_id: string;
   slot: string;
@@ -129,7 +127,7 @@ export interface QuotaReset extends QuotaSeriesIdentity {
 export interface QuotaHistoryResponse extends QuotaResetsResponse {
   series: Array<QuotaHistorySeries>;
   available_windows: Array<{
-    source: QuotaSource;
+    source: string;
     account: string;
     windows: Array<QuotaHistoryWindow>;
   }>;

@@ -1,19 +1,20 @@
-import {
-  BALANCE_PLUGINS,
-  SUBSCRIPTION_PLUGINS,
-  WEEKLY_VALUE_SOURCES,
-  isQuotaSubjectVisible,
-  isQuotaSource,
-  isWeeklyQuotaSource,
-  subscriptionPlugin,
-} from "@bilan/shared";
-import type { QuotaObservation, QuotaSubject, WeeklyQuotaSource } from "@bilan/shared";
+import { isQuotaSubjectVisible } from "@bilan/shared";
+import type { QuotaObservation, QuotaSubject } from "@bilan/shared";
 import { quotaResponseSchema, usageRangeResponseSchema } from "@bilan/shared/schemas";
 import { bucketValue } from "@bilan/shared/valuation";
 import type { ValuationCounters } from "@bilan/shared/valuation";
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import {
+  BALANCE_PLUGINS,
+  SUBSCRIPTION_PLUGINS,
+  WEEKLY_VALUE_SOURCES,
+  isQuotaSource,
+  isWeeklyQuotaSource,
+  subscriptionPlugin,
+} from "../../src/plugins";
+import type { WeeklyQuotaSource } from "../../src/plugins";
 import { app } from "../../src/worker/app";
 import { clearDatabase, seedUsageBucket } from "./seed";
 
@@ -211,17 +212,21 @@ describe("provider plugin registries", () => {
 
 describe("cache_write valuation policies", () => {
   it("requires complete Codex cache_write counters when the write rate differs", () => {
-    expect(bucketValue(counters("codex"), distinctCacheRate)).toBeNull();
+    expect(
+      bucketValue(counters("codex"), distinctCacheRate, subscriptionPlugin("codex")),
+    ).toBeNull();
     expect(
       bucketValue(
         counters("codex", { cache_write_tokens: 100, cache_write_counted: 0 }),
         distinctCacheRate,
+        subscriptionPlugin("codex"),
       ),
     ).toBeNull();
     expect(
       bucketValue(
         counters("codex", { cache_write_tokens: 100, cache_write_counted: 1 }),
         distinctCacheRate,
+        subscriptionPlugin("codex"),
       ),
     ).toBeCloseTo(0.0011, 10);
   });
@@ -233,12 +238,20 @@ describe("cache_write valuation policies", () => {
       cache_write_tokens: null,
       cache_write_counted: 0,
     });
-    expect(bucketValue(agy, distinctCacheRate)).toBeCloseTo(0.00125, 10);
+    expect(bucketValue(agy, distinctCacheRate, subscriptionPlugin("agy"))).toBeCloseTo(0.00125, 10);
     expect(
-      bucketValue({ ...agy, cache_write_tokens: 100, cache_write_counted: 0 }, distinctCacheRate),
+      bucketValue(
+        { ...agy, cache_write_tokens: 100, cache_write_counted: 0 },
+        distinctCacheRate,
+        subscriptionPlugin("agy"),
+      ),
     ).toBeNull();
     expect(
-      bucketValue({ ...agy, cache_write_tokens: 100, cache_write_counted: 1 }, distinctCacheRate),
+      bucketValue(
+        { ...agy, cache_write_tokens: 100, cache_write_counted: 1 },
+        distinctCacheRate,
+        subscriptionPlugin("agy"),
+      ),
     ).toBeCloseTo(0.00135, 10);
   });
 
@@ -248,15 +261,22 @@ describe("cache_write valuation policies", () => {
       cache_write_tokens: 100,
       cache_write_counted: 0,
     });
-    expect(bucketValue(opencode, distinctCacheRate)).toBeCloseTo(0.00105, 10);
-    expect(bucketValue({ ...opencode, cache_write_tokens: null }, distinctCacheRate)).toBeCloseTo(
-      0.00095,
+    expect(bucketValue(opencode, distinctCacheRate, subscriptionPlugin("opencode"))).toBeCloseTo(
+      0.00105,
       10,
     );
     expect(
       bucketValue(
+        { ...opencode, cache_write_tokens: null },
+        distinctCacheRate,
+        subscriptionPlugin("opencode"),
+      ),
+    ).toBeCloseTo(0.00095, 10);
+    expect(
+      bucketValue(
         counters("opencode", { input_tokens: 100, cached_tokens: 100, cache_write_tokens: 100 }),
         distinctCacheRate,
+        subscriptionPlugin("opencode"),
       ),
     ).toBeNull();
   });
@@ -326,9 +346,9 @@ describe("protocol and quota visibility invariants", () => {
     const now = new Date("2026-12-03T12:00:00Z");
     const stale = new Date(now.getTime() - 8 * 86_400_000).toISOString();
     const fresh = new Date(now.getTime() - 6 * 86_400_000).toISOString();
-    expect(isQuotaSubjectVisible(subject("opencode", stale), now)).toBe(false);
-    expect(isQuotaSubjectVisible(subject("opencode", fresh), now)).toBe(true);
-    expect(isQuotaSubjectVisible(subject("codex", stale), now)).toBe(true);
+    expect(isQuotaSubjectVisible(subject("opencode", stale), now, subscriptionPlugin)).toBe(false);
+    expect(isQuotaSubjectVisible(subject("opencode", fresh), now, subscriptionPlugin)).toBe(true);
+    expect(isQuotaSubjectVisible(subject("codex", stale), now, subscriptionPlugin)).toBe(true);
   });
 
   it("keeps AGY placeholder usage inside dashboard identity numbering", async () => {

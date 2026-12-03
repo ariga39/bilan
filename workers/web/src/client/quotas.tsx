@@ -1,4 +1,4 @@
-import { quotaHistoryWindowLabel, QUOTA_RANGES, subscriptionPlugin } from "@bilan/shared";
+import { quotaHistoryWindowLabel, QUOTA_RANGES } from "@bilan/shared";
 import type {
   QuotaHistoryResponse,
   QuotaHistorySeries,
@@ -29,6 +29,8 @@ import {
   impliedValue,
   resetLabel,
 } from "@bilan/ui";
+
+import { subscriptionPlugin } from "../plugins";
 
 const TABLE_ROW =
   "border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10";
