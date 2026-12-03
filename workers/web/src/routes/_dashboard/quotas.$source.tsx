@@ -1,4 +1,10 @@
-import { isQuotaRange, isWeeklyQuotaSource, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
+import {
+  isQuotaRange,
+  isQuotaSource,
+  isWeeklyQuotaSource,
+  QUOTA_HISTORY_WINDOWS,
+  subscriptionPluginBySlug,
+} from "@bilan/shared";
 import type { QuotaHistoryWindow, QuotaRange, QuotaSource } from "@bilan/shared";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useMatches } from "@tanstack/react-router";
@@ -12,16 +18,16 @@ import {
   quotaHistoryQueryOptions,
   weeklyQuotaQueryOptions,
 } from "../../query/dashboard";
-import { displayTimezone, quotaPlatform } from "../../search";
+import { displayTimezone } from "../../search";
 
 export const Route = createFileRoute("/_dashboard/quotas/$source")({
   beforeLoad: ({ params }) => {
-    const platform = quotaPlatform(params.source);
-    if (!platform) {
+    const plugin = subscriptionPluginBySlug(params.source);
+    if (!plugin || !isQuotaSource(plugin.id)) {
       // oxlint-disable-next-line typescript/only-throw-error -- TanStack Router control-flow signal
       throw notFound();
     }
-    return { platform };
+    return { platform: { source: plugin.id, slug: plugin.slug } };
   },
   loader: ({ context, location }) => {
     // The nested range route loads its own range instead of also loading 30d.

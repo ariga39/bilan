@@ -12,6 +12,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { balanceClientDescriptor } from "@/plugins/balances";
 import {
   formatChartDateMs,
   formatCompactCurrency,
@@ -20,11 +21,6 @@ import {
 } from "@/lib/format";
 import { buildBalanceChartPoints } from "@/lib/chart";
 
-const PROVIDER_LABEL: Record<BalanceProvider, string> = {
-  openrouter: "OpenRouter",
-  deepseek: "DeepSeek",
-};
-
 export function BalanceHistoryChart({
   provider,
   series,
@@ -32,6 +28,9 @@ export function BalanceHistoryChart({
   provider: BalanceProvider;
   series: BalanceHistorySeries;
 }) {
+  const descriptor = balanceClientDescriptor(provider);
+  const label = descriptor?.plugin.label ?? provider;
+  const lineColor = descriptor?.accent.line ?? "var(--chart-1)";
   const points = buildBalanceChartPoints(series);
 
   if (points.length === 0) {
@@ -39,7 +38,7 @@ export function BalanceHistoryChart({
       <Card className="border-dashed">
         <CardHeader>
           <CardTitle className="text-base">
-            {PROVIDER_LABEL[provider]} · {series.currency}
+            {label} · {series.currency}
           </CardTitle>
           <CardDescription>No balance points in this window.</CardDescription>
         </CardHeader>
@@ -54,7 +53,7 @@ export function BalanceHistoryChart({
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <ChartLine className="size-4 text-muted-foreground" />
-              {PROVIDER_LABEL[provider]}
+              {label}
             </CardTitle>
             <CardDescription>
               Account {series.account} · {points.length} samples
@@ -103,7 +102,7 @@ export function BalanceHistoryChart({
                 type="monotone"
                 dataKey="total_balance"
                 name="Remaining balance"
-                stroke="var(--chart-1)"
+                stroke={lineColor}
                 strokeWidth={2}
                 dot={points.length === 1 ? { r: 3 } : false}
                 activeDot={{ r: 4 }}

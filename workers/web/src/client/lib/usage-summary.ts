@@ -1,4 +1,7 @@
+import { subscriptionPlugin } from "@bilan/shared";
 import type { UsageBreakdownRow, UsageCounters, UsageTokenColumn } from "@bilan/shared";
+
+import { subscriptionPresentation } from "@/plugins/subscriptions-meta";
 
 import { estimateValue } from "./usage-value";
 import { formatCompactNumber, formatNumber } from "./format";
@@ -210,10 +213,16 @@ function populateMetrics<Row extends UsageCounters & { coverage_gaps: number }>(
   group.reasoning = aggregateToken(group.rows, "reasoning_tokens", "reasoning_counted");
 }
 
+function compareSources(left: string, right: string): number {
+  const leftOrder = subscriptionPresentation(left)?.usage.order ?? Number.MAX_SAFE_INTEGER;
+  const rightOrder = subscriptionPresentation(right)?.usage.order ?? Number.MAX_SAFE_INTEGER;
+  return leftOrder - rightOrder || left.localeCompare(right);
+}
+
 function sortGroups<Row>(groups: Array<UsageGroup<Row>>): Array<UsageGroup<Row>> {
   return [...groups].sort(
     (left, right) =>
-      left.source.localeCompare(right.source) ||
+      compareSources(left.source, right.source) ||
       left.accountingBasis.localeCompare(right.accountingBasis) ||
       left.unitKind.localeCompare(right.unitKind),
   );
@@ -258,7 +267,7 @@ export function summarizeUsageRows<
     coverage_gaps: number;
   },
 >(rows: ReadonlyArray<Row>): Array<UsageGroup<Row>> {
-  return groupUsageRows(rows).sort((left, right) => left.source.localeCompare(right.source));
+  return groupUsageRows(rows).sort((left, right) => compareSources(left.source, right.source));
 }
 
 export function groupBreakdownRows(rows: ReadonlyArray<UsageBreakdownRow>): Array<BreakdownGroup> {
@@ -283,12 +292,11 @@ export interface CoverageSummary {
 export type CoverageBasis = "columns" | "gaps";
 
 /**
- * OpenCode Go measures completeness using `coverage_gaps` because optional
- * upstream counters are not expected on every inference. Other sources keep
- * their per-column basis.
+ * Sources with optional upstream counters use `coverage_gaps`; the rest keep
+ * their per-column basis. Unknown sources fall back to the column basis.
  */
 export function overallCoverageBasis(source: string): CoverageBasis {
-  return source === "opencode" ? "gaps" : "columns";
+  return subscriptionPlugin(source)?.usage.coverageBasis ?? "columns";
 }
 
 /**

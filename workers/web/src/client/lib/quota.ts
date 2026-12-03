@@ -3,30 +3,7 @@ import type { QuotaSubject, QuotaWindow } from "@bilan/shared";
 
 import { formatDateTime, formatNumber, formatSpan } from "./format";
 
-export interface SourceMeta {
-  label: string;
-}
-
-export const SOURCE_META = {
-  opencode: { label: "OpenCode Go" },
-  codex: { label: "ChatGPT Subs" },
-  agy: { label: "Google AI Subs" },
-} satisfies Record<string, SourceMeta>;
-
 const EPOCH_RESET_MS = 0;
-
-export function sourceMeta(source: string): SourceMeta {
-  switch (source) {
-    case "opencode":
-      return SOURCE_META.opencode;
-    case "codex":
-      return SOURCE_META.codex;
-    case "agy":
-      return SOURCE_META.agy;
-    default:
-      return { label: source };
-  }
-}
 
 export function primaryPercent(value: number | null): string {
   return value === null ? "—" : `${Math.round(value)}%`;

@@ -40,28 +40,11 @@ import {
 } from "@/lib/usage-summary";
 import { estimateLabel, estimateValue } from "@/lib/usage-value";
 import { SelectPills } from "@/components/ui/select-pills";
+import { FALLBACK_USAGE_ACCENT, subscriptionPresentation } from "@/plugins/subscriptions-meta";
 import { cn } from "@/lib/utils";
 
 export function sourceAccent(source: string) {
-  if (source === "codex") {
-    return {
-      dot: "bg-starlight-blush shadow-[0_0_8px_rgba(244,114,182,0.75)]",
-      title: "text-starlight-codex",
-      accentLine: "from-starlight-rose/60 via-starlight-violet/45 to-transparent",
-    };
-  }
-  if (source === "opencode") {
-    return {
-      dot: "bg-starlight-amber shadow-[0_0_8px_rgba(252,211,77,0.75)]",
-      title: "text-starlight-opencode",
-      accentLine: "from-starlight-amber/60 via-starlight-opencode/45 to-transparent",
-    };
-  }
-  return {
-    dot: "bg-starlight-arcane shadow-[0_0_8px_rgba(192,132,252,0.75)]",
-    title: "text-starlight-lilac",
-    accentLine: "from-starlight-arcane/60 via-starlight-violet/40 to-transparent",
-  };
+  return subscriptionPresentation(source)?.usage.accent ?? FALLBACK_USAGE_ACCENT;
 }
 
 function actorLabel(actorKind: string): string {

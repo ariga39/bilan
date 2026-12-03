@@ -6,6 +6,8 @@ import {
 } from "@bilan/shared";
 import type { QuotaSource, UsageRangeWindow } from "@bilan/shared";
 
+import { quotaTabDescriptors } from "./client/plugins/subscriptions-meta";
+
 export type DashboardView = "overview" | "usage" | "quotas";
 
 export interface TimezoneSearch {
@@ -32,15 +34,11 @@ export function legacyUsageWindow(search: URLSearchParams): UsageRangeWindow {
   return isUsageRangeWindow(range) ? range : "24h";
 }
 
-export const QUOTA_PLATFORMS = [
-  { slug: "google", source: "agy", label: "Google" },
-  { slug: "chatgpt", source: "codex", label: "ChatGPT" },
-  { slug: "opencode", source: "opencode", label: "OpenCode Go" },
-] as const satisfies ReadonlyArray<{ slug: string; source: QuotaSource; label: string }>;
-
-export function quotaPlatform(slug: string | undefined) {
-  return QUOTA_PLATFORMS.find((platform) => platform.slug === slug);
-}
+export const QUOTA_PLATFORMS = quotaTabDescriptors().map((descriptor) => ({
+  slug: descriptor.plugin.slug,
+  source: descriptor.plugin.id,
+  label: descriptor.quotas.tabLabel,
+})) satisfies ReadonlyArray<{ slug: string; source: QuotaSource; label: string }>;
 
 export function usageHref(search: TimezoneSearch, window: UsageRangeWindow = "24h"): string {
   return `/usage/${window}${search.tz ? "?tz=" + encodeURIComponent(search.tz) : ""}`;

@@ -3,6 +3,7 @@ import {
   currentMonthInTimeZone,
   localDateInTimeZone,
   monthRangeUtc,
+  subscriptionPlugin,
   usageRangeHours,
   utcSecondIso,
 } from "@bilan/shared";
@@ -49,16 +50,13 @@ export function unitLabel(kind: string) {
 }
 
 export function sourceLabel(source: string, account?: string | null): string {
-  if (source === "codex") {
-    return account ? "Codex · " + account : "Codex";
+  const plugin = subscriptionPlugin(source);
+  if (!plugin) {
+    return source;
   }
-  if (source === "opencode") {
-    return "OpenCode Go";
-  }
-  if (source === "agy") {
-    return account ? "AGY · " + account : "AGY";
-  }
-  return source;
+  return account && plugin.usage.hasPerAccountUsage
+    ? `${plugin.usageLabel} · ${account}`
+    : plugin.usageLabel;
 }
 
 export const RANGE_WINDOW_OPTIONS: ReadonlyArray<{

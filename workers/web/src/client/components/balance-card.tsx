@@ -1,9 +1,9 @@
-import type { BalanceProvider, BalanceView, BalanceWindowDelta } from "@bilan/shared";
-import { CircleDollarSign, Clock3, Sparkles, TriangleAlert, Waves } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import type { BalanceView, BalanceWindowDelta } from "@bilan/shared";
+import { CircleDollarSign, Clock3, TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { balanceClientDescriptor } from "@/plugins/balances";
 import {
   formatAge,
   formatCurrency,
@@ -12,22 +12,6 @@ import {
   formatSpan,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-
-const PROVIDER_META: Record<
-  BalanceProvider,
-  { label: string; icon: LucideIcon; iconClassName: string }
-> = {
-  openrouter: {
-    label: "OpenRouter",
-    icon: Sparkles,
-    iconClassName: "border-violet-400/35 bg-violet-500/15 text-violet-200",
-  },
-  deepseek: {
-    label: "DeepSeek",
-    icon: Waves,
-    iconClassName: "border-sky-400/35 bg-sky-500/15 text-sky-200",
-  },
-};
 
 function deltaFor(balance: BalanceView, days: 7 | 30): BalanceWindowDelta | undefined {
   return balance.deltas.find((delta) => delta.window_days === days);
@@ -87,8 +71,11 @@ function DeltaMetric({
 }
 
 export function BalanceCard({ balance }: { balance: BalanceView }) {
-  const meta = PROVIDER_META[balance.provider];
-  const Icon = meta.icon;
+  const descriptor = balanceClientDescriptor(balance.provider);
+  const label = descriptor?.plugin.label ?? balance.provider;
+  const reportsCumulativeUsage = descriptor?.plugin.reportsCumulativeUsage ?? false;
+  const accent = descriptor?.accent;
+  const Icon = accent?.Icon ?? CircleDollarSign;
   const delta7 = deltaFor(balance, 7);
   const delta30 = deltaFor(balance, 30);
 
@@ -111,13 +98,14 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
             <div
               className={cn(
                 "flex size-10 shrink-0 items-center justify-center rounded-lg border",
-                meta.iconClassName,
+                accent?.icon,
+                accent?.title,
               )}
             >
               <Icon className="size-5" aria-hidden="true" />
             </div>
             <div>
-              <CardTitle className="text-base">{meta.label}</CardTitle>
+              <CardTitle className="text-base">{label}</CardTitle>
               <CardDescription>
                 Account {balance.account} · {balance.currency}
               </CardDescription>
@@ -204,7 +192,7 @@ export function BalanceCard({ balance }: { balance: BalanceView }) {
             coverage={delta30?.coverage ?? "unavailable"}
             actualIntervalSeconds={delta30?.actual_interval_seconds ?? null}
           />
-          {balance.provider === "openrouter" ? (
+          {reportsCumulativeUsage ? (
             <>
               <DeltaMetric
                 label="Reported usage delta (7d)"

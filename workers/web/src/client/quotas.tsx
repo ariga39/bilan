@@ -1,4 +1,4 @@
-import { quotaHistoryWindowLabel, QUOTA_RANGES } from "@bilan/shared";
+import { quotaHistoryWindowLabel, QUOTA_RANGES, subscriptionPlugin } from "@bilan/shared";
 import type {
   QuotaHistoryResponse,
   QuotaHistorySeries,
@@ -56,8 +56,8 @@ function QuotaState({ label, status = false }: { label: string; status?: boolean
 }
 
 function WeeklyValueCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: string }) {
-  const label =
-    series.source === "agy" ? `${series.account} · ${series.bucket_id}` : series.account;
+  const pooled = subscriptionPlugin(series.source)?.quota.quotaPoolForModel !== undefined;
+  const label = pooled ? `${series.account} · ${series.bucket_id}` : series.account;
   const latest = series.cycles.at(-1);
   const current = latest?.in_progress ? latest : null;
   const date = new Intl.DateTimeFormat("en-US", {
