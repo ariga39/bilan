@@ -51,7 +51,7 @@ export function unitLabel(kind: string) {
 
 export function sourceLabel(source: string, account?: string | null): string {
   if (source === "codex") {
-    return "Codex";
+    return account ? "Codex · " + account : "Codex";
   }
   if (source === "opencode") {
     return "OpenCode Go";

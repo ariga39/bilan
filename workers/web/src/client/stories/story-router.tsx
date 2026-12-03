@@ -2,6 +2,9 @@ import type {
   BalanceHistoryResponse,
   BalanceProvider,
   OverviewResponse,
+  QuotaHistoryResponse,
+  QuotaRange,
+  WeeklyQuotaResponse,
   UsageDailyResponse,
   UsageRangeResponse,
   UsageRangeWindow,
@@ -31,10 +34,12 @@ import {
   FIXTURE_MONTH,
   FIXTURE_TIMEZONE,
 } from "./fixtures";
+import { quotaHistoryFixture, weeklyQuotaFixture } from "./quota-fixtures";
+import type { QuotaStory } from "./quota-fixtures";
 import type { StorybookScenario } from "./scenarios";
 import { buildScenarioOverview } from "./scenarios";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
-import { usageHref } from "../../search";
+import { usageHref, validateQuotasSearch } from "../../search";
 import { routeTree } from "../../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
@@ -112,13 +117,18 @@ function failure(): Promise<never> {
   return Promise.reject(new Error("The read API is unavailable."));
 }
 
-function createDataSource(scenario: StorybookScenario): DashboardDataSource {
+function createDataSource(
+  scenario: StorybookScenario,
+  quotaStory: QuotaStory,
+): DashboardDataSource {
   if (scenario === "loading") {
     return {
       overview: pending<OverviewResponse>,
       daily: pending<UsageDailyResponse>,
       range: pending<UsageRangeResponse>,
       history: pending<BalanceHistoryResponse>,
+      quotaHistory: pending<QuotaHistoryResponse>,
+      weeklyQuota: pending<WeeklyQuotaResponse>,
     };
   }
   if (scenario === "failure") {
@@ -127,9 +137,30 @@ function createDataSource(scenario: StorybookScenario): DashboardDataSource {
       daily: failure,
       range: failure,
       history: failure,
+      quotaHistory: failure,
+      weeklyQuota: failure,
     };
   }
+  const accounts = overviewFor({ timezone: FIXTURE_TIMEZONE, month: FIXTURE_MONTH }, scenario)
+    .quotas.subjects;
+  const quotaLabels = buildDashboardAccountLabels(
+    [...accounts, ...weeklyQuotaFixture(12, quotaStory).series].sort(
+      (a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account),
+    ),
+  );
   return {
+    quotaHistory: async (range) => {
+      const history = quotaHistoryFixture(range, quotaStory);
+      return {
+        ...history,
+        series: anonymizeUsageAccounts(history.series, quotaLabels),
+        resets: anonymizeUsageAccounts(history.resets, quotaLabels),
+      };
+    },
+    weeklyQuota: async (weeks) => {
+      const value = weeklyQuotaFixture(weeks, quotaStory);
+      return { ...value, series: anonymizeUsageAccounts(value.series, quotaLabels) };
+    },
     overview: async (input) => visibleOverview(overviewFor(input, scenario)),
     daily: async (input) => dailyFor(input, scenario),
     range: async (input) => visibleRange(rangeFor(input, scenario)),
@@ -140,13 +171,23 @@ function createDataSource(scenario: StorybookScenario): DashboardDataSource {
 
 export interface StoryArgs {
   scenario: StorybookScenario;
-  view?: "overview" | "usage";
+  view?: "overview" | "usage" | "quotas";
+  quotaStory?: QuotaStory;
+  quotaRange?: QuotaRange;
   timezone?: string;
   month?: string;
   range?: UsageRangeWindow;
 }
 
-export function StoryRouter({ scenario, view, timezone, month, range }: StoryArgs) {
+export function StoryRouter({
+  scenario,
+  view,
+  timezone,
+  month,
+  range,
+  quotaStory = scenario === "empty" ? "empty" : "default",
+  quotaRange,
+}: StoryArgs) {
   const queryClient = useMemo(
     () =>
       new QueryClient({
@@ -160,18 +201,20 @@ export function StoryRouter({ scenario, view, timezone, month, range }: StoryArg
     () =>
       createRouter({
         routeTree,
-        context: { queryClient, dataSource: createDataSource(scenario) },
+        context: { queryClient, dataSource: createDataSource(scenario, quotaStory) },
         history: createMemoryHistory({
           initialEntries: [
             view === "usage"
               ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE, range })
-              : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}&month=${month ?? FIXTURE_MONTH}`,
+              : view === "quotas"
+                ? `/quotas?${new URLSearchParams({ ...validateQuotasSearch({ tz: timezone ?? FIXTURE_TIMEZONE, range: quotaRange }) })}`
+                : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}&month=${month ?? FIXTURE_MONTH}`,
           ],
         }),
         defaultPreload: "intent",
         defaultPreloadStaleTime: 0,
       }),
-    [month, queryClient, range, scenario, timezone, view],
+    [month, queryClient, quotaRange, quotaStory, range, scenario, timezone, view],
   );
 
   if (scenario === "loading") {

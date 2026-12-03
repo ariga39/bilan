@@ -1,14 +1,15 @@
 import {
   DEFAULT_TIMEZONE,
   currentMonthInTimeZone,
+  isQuotaRange,
   isUsageRangeWindow,
   isValidMonth,
   isValidTimeZone,
 } from "@bilan/shared";
-import type { UsageRangeWindow } from "@bilan/shared";
+import type { QuotaRange, UsageRangeWindow } from "@bilan/shared";
 import { z } from "zod";
 
-export type DashboardView = "overview" | "usage";
+export type DashboardView = "overview" | "usage" | "quotas";
 
 export interface DashboardSearch {
   tz: string;
@@ -56,4 +57,17 @@ export function usageSearch(search: Pick<DashboardSearch, "tz" | "range">) {
 
 export function usageHref(search: Pick<DashboardSearch, "tz" | "range">): string {
   return `/usage?${new URLSearchParams(usageSearch(search))}`;
+}
+
+export interface QuotasSearch {
+  tz: string;
+  range: QuotaRange;
+}
+
+export function validateQuotasSearch(search: unknown): QuotasSearch {
+  const { tz, range } = rawSearchSchema.parse(search);
+  return {
+    tz: tz !== undefined && isValidTimeZone(tz) ? tz : DEFAULT_TIMEZONE,
+    range: isQuotaRange(range) ? range : "30d",
+  };
 }

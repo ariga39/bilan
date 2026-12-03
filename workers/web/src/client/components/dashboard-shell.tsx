@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { DashboardSearch, DashboardView } from "../../search";
+import type { DashboardSearch, DashboardView, QuotasSearch } from "../../search";
 
 import { usageSearch } from "../../search";
 
@@ -18,15 +18,15 @@ function NavLink({
   label,
   search,
 }: {
-  to: "/" | "/usage";
+  to: "/" | "/usage" | "/quotas";
   active: boolean;
   label: string;
-  search: DashboardSearch;
+  search: ReturnType<typeof usageSearch> | QuotasSearch | Pick<DashboardSearch, "tz" | "month">;
 }) {
   return (
     <Link
       to={to}
-      search={to === "/usage" ? usageSearch(search) : { tz: search.tz, month: search.month }}
+      search={search}
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all",
@@ -46,12 +46,14 @@ function NavLink({
 export function DashboardHeader({
   view,
   search,
+  quotaSearch,
   generatedAt = null,
   refreshing = false,
   onRefresh,
 }: {
   view: DashboardView;
   search: DashboardSearch;
+  quotaSearch: QuotasSearch;
   generatedAt?: string | null;
   refreshing?: boolean;
   onRefresh: () => void;
@@ -59,7 +61,7 @@ export function DashboardHeader({
   return (
     <header className="grimoire-header rounded-2xl border border-starlight-gold/35 px-4 py-3 backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <h1
             style={{ fontFamily: "var(--font-display)" }}
             className="bg-gradient-to-r from-starlight-star via-starlight-blush to-starlight-periwinkle bg-clip-text text-xl font-bold tracking-[0.14em] text-transparent sm:text-2xl"
@@ -68,8 +70,19 @@ export function DashboardHeader({
           </h1>
           <Sparkles className="grimoire-twinkle size-4 text-starlight-amber" aria-hidden="true" />
           <nav aria-label="Dashboard views" className="flex items-center gap-1.5">
-            <NavLink to="/" active={view === "overview"} label="Overview" search={search} />
-            <NavLink to="/usage" active={view === "usage"} label="Usage" search={search} />
+            <NavLink
+              to="/"
+              active={view === "overview"}
+              label="Overview"
+              search={{ tz: search.tz, month: search.month }}
+            />
+            <NavLink
+              to="/usage"
+              active={view === "usage"}
+              label="Usage"
+              search={usageSearch(search)}
+            />
+            <NavLink to="/quotas" active={view === "quotas"} label="Quotas" search={quotaSearch} />
           </nav>
         </div>
 

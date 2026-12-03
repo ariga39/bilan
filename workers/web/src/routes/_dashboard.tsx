@@ -2,8 +2,8 @@ import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, createFileRoute, useRouterState } from "@tanstack/react-router";
 
 import { DashboardHeader } from "@/components/dashboard-shell";
-import { overviewQueryOptions } from "../query/dashboard";
-import { validateDashboardSearch } from "../search";
+import { overviewQueryOptions, quotaHistoryQueryOptions } from "../query/dashboard";
+import { validateDashboardSearch, validateQuotasSearch } from "../search";
 
 export const Route = createFileRoute("/_dashboard")({
   component: DashboardLayout,
@@ -14,7 +14,8 @@ function DashboardLayout() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const rawSearch = useRouterState({ select: (state) => state.location.search });
   const search = validateDashboardSearch(rawSearch);
-  const view = pathname === "/usage" ? "usage" : "overview";
+  const quotaSearch = validateQuotasSearch(pathname === "/quotas" ? rawSearch : { tz: search.tz });
+  const view = pathname === "/usage" ? "usage" : pathname === "/quotas" ? "quotas" : "overview";
   const queryClient = useQueryClient();
   const overview = useQuery({
     ...overviewQueryOptions(dataSource, search),
@@ -22,10 +23,20 @@ function DashboardLayout() {
     // start a second fetch while a route error is on screen.
     enabled: false,
   });
+  const quotas = useQuery({
+    ...quotaHistoryQueryOptions(dataSource, quotaSearch.range),
+    enabled: false,
+  });
+  const quotasFetching =
+    useIsFetching({ queryKey: ["quota-history"] }) +
+    useIsFetching({ queryKey: ["quota-weekly-value"] });
   const overviewFetching = useIsFetching({ queryKey: ["overview"] });
   const rangeFetching = useIsFetching({ queryKey: ["usage-range"] });
   const historyFetching = useIsFetching({ queryKey: ["balance-history"] });
-  const refreshing = overviewFetching + (view === "usage" ? rangeFetching : historyFetching) > 0;
+  const refreshing =
+    view === "quotas"
+      ? quotasFetching > 0
+      : overviewFetching + (view === "usage" ? rangeFetching : historyFetching) > 0;
 
   return (
     <div className="min-h-screen overflow-x-clip">
@@ -33,9 +44,17 @@ function DashboardLayout() {
         <DashboardHeader
           view={view}
           search={search}
-          generatedAt={overview.data?.generated_at ?? null}
+          quotaSearch={quotaSearch}
+          generatedAt={
+            (view === "quotas" ? quotas.data?.generated_at : overview.data?.generated_at) ?? null
+          }
           refreshing={refreshing}
           onRefresh={() => {
+            if (view === "quotas") {
+              void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
+              void queryClient.invalidateQueries({ queryKey: ["quota-weekly-value"] });
+              return;
+            }
             void queryClient.invalidateQueries({ queryKey: ["overview"] });
             if (view === "usage") {
               void queryClient.invalidateQueries({ queryKey: ["usage-range"] });

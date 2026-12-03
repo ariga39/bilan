@@ -6,7 +6,7 @@ request to ``usage.jsonl``. This shipper reads only that append-only file and
 maps its facts onto bilan's unified ``usage_buckets`` Push contract:
 
     source          = "codex"
-    account         = "default"
+    account         = AuditRecord.account_hash (or "default" when unavailable)
     actor_kind      = "machine"
     actor_id        = AuditRecord.machine_id
     model           = AuditRecord.model (or "unknown" when not reported)
@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Any, Dict, Iterable, Iterator, Optional
 
@@ -88,6 +89,8 @@ STATE_VERSION = 2
 DEFAULT_PRODUCER_ID = "debitmetre-main"
 ACCOUNTING_BASIS = "debitmetre-audit-v1"
 MAX_BATCH_SEQ = 2**31 - 1
+ACCOUNT_HASH = re.compile(r"[0-9a-f]{64}")
+BucketKey = tuple[str, str, str, str, str]
 
 # (payload column, AuditRecord usage field, counted column)
 TOKEN_COLUMNS = (
@@ -172,15 +175,19 @@ def _record_hour(record: dict[str, Any]) -> str:
 
 
 def _accumulate_record(
-    groups: Dict[tuple[str, str, str, str], Dict[str, Any]],
+    groups: Dict[BucketKey, Dict[str, Any]],
     hour: str,
     record: dict[str, Any],
+    *,
+    by_account: bool = True,
 ) -> None:
+    account = record.get("account_hash") if by_account else None
     key = (
         hour,
         _machine_id(record.get("machine_id")),
         _label_model(record.get("model")),
         _label_effort(record.get("reasoning_effort")),
+        account if isinstance(account, str) and ACCOUNT_HASH.fullmatch(account) else "default",
     )
     accumulator = groups.get(key)
     if accumulator is None:
@@ -205,13 +212,13 @@ def _accumulate_record(
 
 
 def _rows_from_groups(
-    groups: Dict[tuple[str, str, str, str], Dict[str, Any]],
+    groups: Dict[BucketKey, Dict[str, Any]],
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for (hour, machine, model, effort), accumulator in sorted(groups.items()):
+    for (hour, machine, model, effort, account), accumulator in sorted(groups.items()):
         row: Dict[str, Any] = {
             "source": "codex",
-            "account": "default",
+            "account": account,
             "actor_kind": "machine",
             "actor_id": machine,
             "model": model,
@@ -233,6 +240,8 @@ def _rows_from_groups(
 def aggregate_records(
     records: Iterable[dict[str, Any]],
     touched_hours: Optional[set[str]] = None,
+    *,
+    by_account: bool = True,
 ) -> list[dict[str, Any]]:
     """Aggregate canonical audit records into complete UTC-hour buckets.
 
@@ -241,12 +250,12 @@ def aggregate_records(
     so each pushed bucket is complete rather than a delta.
     """
 
-    groups: Dict[tuple[str, str, str, str], Dict[str, Any]] = {}
+    groups: Dict[BucketKey, Dict[str, Any]] = {}
     for record in records:
         hour = utc_hour_start(parse_utc_timestamp(record.get("timestamp")))
         if touched_hours is not None and hour not in touched_hours:
             continue
-        _accumulate_record(groups, hour, record)
+        _accumulate_record(groups, hour, record, by_account=by_account)
     return _rows_from_groups(groups)
 
 
@@ -274,7 +283,7 @@ def _aggregate_window(
     hour without ever advancing past an existing one.
     """
 
-    groups: Dict[tuple[str, str, str, str], Dict[str, Any]] = {}
+    groups: Dict[BucketKey, Dict[str, Any]] = {}
     first_offsets: Dict[str, int] = {}
     for line_start, _line_end, raw in iter_log_lines(usage_path, start, extent):
         record = _canonical_record(raw)
@@ -437,8 +446,10 @@ def _save_state(state_path: str, state: Dict[str, Any]) -> None:
     atomic_write_json(state_path, state)
 
 
-def _backfill_rows(usage_path: str, extent: int) -> list[dict[str, Any]]:
-    return aggregate_records(_iter_records(usage_path, 0, extent))
+def _backfill_rows(
+    usage_path: str, extent: int, *, by_account: bool = True
+) -> list[dict[str, Any]]:
+    return aggregate_records(_iter_records(usage_path, 0, extent), by_account=by_account)
 
 
 def _run_backfill(
@@ -458,12 +469,14 @@ def _run_backfill(
         state["backfill"] = None
         _save_state(state_path, state)
         return True
+    by_account = backfill.get("by_account", False)
 
     if batches is None:
         # Aggregation is deterministic for a stable extent, so an interrupted
         # multi-batch backfill resumes by rebuilding the same batches. The
         # initial run passes them in to avoid aggregating the log twice.
-        batches = split_payload_rows(_backfill_rows(usage_path, backfill["source_extent"]))
+        rows = _backfill_rows(usage_path, backfill["source_extent"], by_account=by_account)
+        batches = split_payload_rows(rows)
     if len(batches) != backfill["total_batches"]:
         _warn("backfill source changed; dropping the interrupted backfill")
         state["backfill"] = None
@@ -701,6 +714,7 @@ def run_once(
             "next_batch": 0,
             "total_batches": len(batches),
             "file_id": identity,
+            "by_account": True,
         }
         _save_state(state_path, state)
         # A backfill operation is durable: normal periodic runs resume it until

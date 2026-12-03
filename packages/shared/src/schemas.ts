@@ -95,7 +95,11 @@ const usageCountersShape = {
 } as const;
 
 const valuationSchema = z
-  .object({ usd: z.number().nonnegative().nullable(), priced: z.number().int().nonnegative() })
+  .object({
+    usd: z.number().nonnegative().nullable(),
+    priced: z.number().int().nonnegative(),
+    missing: z.array(z.string()),
+  })
   .optional();
 
 const usageBreakdownRowSchema: z.ZodType<UsageBreakdownRow> = z.object({
@@ -134,6 +138,7 @@ const monthlyUsageSchema: z.ZodType<MonthlyUsage> = z.object({
 
 const dailyUsageRowSchema: z.ZodType<DailyUsageRow> = z.object({
   account: z.string().nullish(),
+  valuation: valuationSchema,
   source: z.string(),
   accounting_basis: z.string(),
   unit_kind: z.string(),
@@ -238,6 +243,7 @@ const usageRangePointSchema = z.object({
 });
 
 const usageRangeTotalsSchema = z.object({
+  valuation: valuationSchema,
   cache_hit_rate: z.number().nullable(),
   is_partial: z.boolean(),
   partial_columns: z.array(usageTokenColumnSchema),

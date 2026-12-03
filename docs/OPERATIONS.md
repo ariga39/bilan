@@ -56,6 +56,9 @@ Provisioning order:
 2. Apply the migrations once against that database:
    `pnpm --filter bilan-ingest exec wrangler d1 migrations apply bilan --remote`.
 3. Keep `workers_dev = false` and `preview_urls = false` in both configs.
+   For upgrades, apply migration 0005 before deploying either Worker. Keep both
+   ingest cron triggers in the deployment config: `*/30 * * * *` for balances
+   and `0 0 * * *` for model prices at midnight UTC.
 4. Put `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, and `INGEST_PRODUCERS_JSON`
    only on `bilan-ingest`.
 5. Do not add `[vars]`, upstream keys, ingest tokens, or write routes to
@@ -263,6 +266,50 @@ release the lock, and run the shipper once. The existing retained-archive rescan
 rewrites the absolute hourly buckets and emits zero-unit tombstones for
 metadata-only groups. Leave `batch_seq`, cursors, and every other state field
 unchanged.
+
+### One-time Codex account cutover
+
+1. Quiesce the usage writer at a UTC hour boundary, finish shipping the old
+   complete hours, and drain the old shipper's outbox and any interrupted
+   backfill. Stop its timer and keep the producer state and token. Keep the
+   completed upstream account backfill and a consistent D1 export private.
+   Load the export into an offline SQLite snapshot.
+2. Plan against the last fully shipped boundary. Pass the completed upstream
+   log, offline SQLite snapshot, existing producer ID and exclusive hour
+   boundary to `python shippers/debitmetre_repartition.py --usage-file <log>
+   --snapshot <sqlite> --producer-id <producer> --closed-before <UTC-hour>
+   --sql-out <new-private-sql>`. The planner emits a SQL file for only
+   those legacy keys whose requests, gaps, and every token sum and count match
+   the staged account rows. A remaining hashless share stays in `default`.
+   Unmatched keys and hours at or after the boundary stay as they were.
+3. Rehearse against disposable local D1 with
+   `pnpm --filter bilan-ingest exec wrangler d1 execute bilan --local
+   --persist-to <disposable-state> --file <absolute-private-sql>`.
+   With the producer still paused, use a single Wrangler file import
+   (`--remote` in place of `--local --persist-to <disposable-state>`).
+   D1 manages the transaction. The file checks the old rows before replacing
+   them and fails atomically if the snapshot is stale. After an uncertain
+   result, take a fresh export and run the planner in report mode by omitting
+   `--sql-out`. Verify
+   that each planned key now counts as `verified`, `replace` is zero, and the
+   unmatched count is unchanged. If the import rolled back, replan from the
+   fresh snapshot before retrying. Keep private SQL and exports out of Git.
+4. Start the new v1 shipper against a successor log containing **only hours
+   that have no v1 legacy buckets**, with the same state and sequence. Use the
+   closed boundary to separate the retired and live logs. Keep historical
+   records in the retired log, including late records for retired hours.
+   Verify one normal ACK before enabling the timer. Use the offline procedure
+   for any further historical reconciliation. The regular `--backfill` flag
+   performs ordinary upserts and is for inputs that already use the live
+   account layout.
+
+For each independently verified Codex login, configure the matching
+`account_hash` as the Codex `account` alias in the telemetre sampler and in
+both copies of its authenticated binding. The telemetre shipper forwards the
+centre alias unchanged. Usage and quota projections then share the same
+`ChatGPT#N`, and weekly valuation joins on that exact alias. Existing quota
+history under a different alias remains separate until the operator verifies
+and reconciles it. Leave ambiguous history, including `default`, unattributed.
 
 ## 7. Local five-platform acceptance
 

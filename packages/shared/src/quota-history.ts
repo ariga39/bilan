@@ -1,0 +1,100 @@
+export const QUOTA_RANGES = ["7d", "30d", "90d"] as const;
+export type QuotaRange = (typeof QUOTA_RANGES)[number];
+export type QuotaSource = "codex" | "agy" | "opencode";
+
+export function isQuotaRange(value: unknown): value is QuotaRange {
+  return QUOTA_RANGES.some((range) => range === value);
+}
+
+export function isQuotaSource(value: unknown): value is QuotaSource {
+  return value === "codex" || value === "agy" || value === "opencode";
+}
+
+export function isQuotaWeekCount(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 26;
+}
+
+export interface QuotaSeriesIdentity {
+  source: QuotaSource;
+  account: string;
+  bucket_id: string;
+  slot: string;
+}
+
+interface Percentages {
+  used_percent: number | null;
+  remaining_percent: number | null;
+}
+
+export function effectiveRemaining(point: Percentages): number | null {
+  return point.remaining_percent ?? (point.used_percent === null ? null : 100 - point.used_percent);
+}
+
+export function effectiveUsed(point: Percentages): number | null {
+  return (
+    point.used_percent ?? (point.remaining_percent === null ? null : 100 - point.remaining_percent)
+  );
+}
+
+export function isWeeklyWindow(window: {
+  window_duration_mins: number | null;
+  slot: string;
+}): boolean {
+  return window.window_duration_mins === null
+    ? ["weekly", "7d", "gemini-weekly", "3p-weekly"].includes(window.slot)
+    : window.window_duration_mins === 10_080;
+}
+
+export interface QuotaHistoryPoint extends Percentages {
+  sampled_at: string;
+  resets_at: string | null;
+  status: string | null;
+  reset_before: boolean;
+}
+
+export interface QuotaHistorySeries extends QuotaSeriesIdentity {
+  window_duration_mins: number | null;
+  points: Array<QuotaHistoryPoint>;
+}
+
+export interface QuotaReset extends QuotaSeriesIdentity {
+  kind: "scheduled_reset" | "mid_cycle_reset";
+  reset_scope: "full" | "partial" | null;
+  window_start: string;
+  detected_at: string;
+  before_remaining_percent: number | null;
+  after_remaining_percent: number | null;
+  before_resets_at: string | null;
+  after_resets_at: string | null;
+}
+
+export interface QuotaHistoryResponse {
+  generated_at: string;
+  series: Array<QuotaHistorySeries>;
+  resets: Array<QuotaReset>;
+}
+
+export interface WeeklyQuotaCycle {
+  started_at: string;
+  ended_at: string;
+  latest_resets_at: string | null;
+  in_progress: boolean;
+  used_percent: number;
+  segment_count: number;
+  mid_cycle_resets: number;
+  observed_usd: number | null;
+  implied_weekly_usd: number | null;
+  priced_ratio: number | null;
+  top_models: Array<{ model: string; share: number }>;
+  unpriced_models: Array<string>;
+  status: "insufficient_sample" | "incomplete_pricing" | "partial" | "ok";
+}
+
+export interface WeeklyQuotaSeries extends QuotaSeriesIdentity {
+  cycles: Array<WeeklyQuotaCycle>;
+}
+
+export interface WeeklyQuotaResponse {
+  generated_at: string;
+  series: Array<WeeklyQuotaSeries>;
+}

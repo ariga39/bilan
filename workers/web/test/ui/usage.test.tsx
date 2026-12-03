@@ -115,7 +115,7 @@ describe("Token usage dashboard section", () => {
     const series = range.series[0]!;
     const points = series.points.slice(0, 2).map((point, index) => ({
       ...point,
-      valuation: { usd: index ? 11.7 : 0.4, priced: point.unit_count },
+      valuation: { usd: index ? 11.7 : 0.4, priced: point.unit_count, missing: [] },
     }));
     render(
       <UsageSection
@@ -134,7 +134,7 @@ describe("Token usage dashboard section", () => {
     expect(within(table.getAllByRole("row")[2]!).getByText("<$1")).toBeTruthy();
   });
 
-  it("prices Flash aliases at Go rates and identifies the excluded model in mixed totals", () => {
+  it("uses the server's valuations and unknown-model list for mixed totals", () => {
     const base = {
       ...usage.rows[2]!,
       input_tokens: 1_000_000,
@@ -142,11 +142,16 @@ describe("Token usage dashboard section", () => {
       uncached_tokens: 500_000,
       output_tokens: 100_000,
     };
-    const rows = [
-      "opencode-go/deepseek-v4.1-flash",
-      "deepseek-v4-flash",
-      "deepseek-v4-pro-unknown",
-    ].map((model) => ({ ...base, model }));
+    const rows = ["opencode-go/deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-pro"].map(
+      (model, index) => ({
+        ...base,
+        model,
+        valuation:
+          index === 2
+            ? { usd: null, priced: 0, missing: [model] }
+            : { usd: 0.25, priced: base.unit_count, missing: [] },
+      }),
+    );
     render(
       <UsageSection
         usage={usage}
@@ -157,7 +162,7 @@ describe("Token usage dashboard section", () => {
     );
     expect(screen.getAllByText(/<\$1 subtotal/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/requests priced/)).toBeNull();
-    expect(screen.getByText(/Unpriced: deepseek-v4-pro-unknown/)).toBeTruthy();
+    expect(screen.getByText("Unpriced: deepseek-v4-pro")).toBeTruthy();
   });
 
   it("rounds the combined dollar estimate after adding the model usage", () => {
@@ -168,6 +173,7 @@ describe("Token usage dashboard section", () => {
       input_tokens: 0,
       cached_tokens: 0,
       output_tokens: 400_000,
+      valuation: { usd: 0.8, priced: usage.rows[0]!.unit_count, missing: [] },
     }));
     render(
       <UsageSection
@@ -502,11 +508,23 @@ describe("Token usage dashboard section", () => {
     expect(screen.queryByText("Usage could not be loaded")).toBeNull();
   });
 
-  it("links the overview usage entry to the selected usage route", () => {
+  it("lists monthly unpriced models and links to the selected usage route", () => {
     const onOpenUsage = vi.fn();
+    const overview = buildPopulatedOverview("UTC", "2026-11");
+    overview.usage = {
+      ...overview.usage,
+      rows: [
+        ...overview.usage.rows,
+        {
+          ...overview.usage.rows[0]!,
+          model: "gpt-unlisted",
+          valuation: { usd: null, priced: 0, missing: ["gpt-unlisted"] },
+        },
+      ],
+    };
     render(
       <UsageEntry
-        overview={buildPopulatedOverview("UTC", "2026-11")}
+        overview={overview}
         navigation={{ tz: "UTC", month: "2026-11" }}
         onOpenUsage={onOpenUsage}
       />,
@@ -518,6 +536,7 @@ describe("Token usage dashboard section", () => {
     expect(onOpenUsage).toHaveBeenCalled();
     expect(screen.getByText(/This month · November 2026/u)).toBeTruthy();
     expect(screen.getByText(/Today 2026-11-27/u)).toBeTruthy();
+    expect(screen.getByText("Unpriced: gpt-unlisted")).toBeTruthy();
   });
 
   it("shows rolling requests, token and cache trends alongside rolling breakdown", () => {

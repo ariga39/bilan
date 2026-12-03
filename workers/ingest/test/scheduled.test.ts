@@ -12,6 +12,7 @@ import type { UpstreamMock } from "./mock-upstream";
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 const NOW_ISO = NOW.toISOString();
+const day = (date: number) => new Date(Date.UTC(2026, 11, date));
 
 interface ProducerRow {
   producer_id: string;
@@ -26,6 +27,7 @@ let upstream: UpstreamMock | null = null;
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM balance_snapshots"),
+    env.DB.prepare("DELETE FROM model_rates WHERE source = 'models.dev'"),
     env.DB.prepare("DELETE FROM producers"),
   ]);
 });
@@ -84,10 +86,10 @@ function mockProviders(
   return upstream;
 }
 
-async function runScheduled(): Promise<void> {
+async function runScheduled(time = NOW, cron = "*/30 * * * *"): Promise<void> {
   const controller = createScheduledController({
-    scheduledTime: NOW,
-    cron: "*/30 * * * *",
+    scheduledTime: time,
+    cron,
   });
   const ctx = createExecutionContext();
   await worker.scheduled(controller, env, ctx);
@@ -101,6 +103,116 @@ async function producers(): Promise<Array<ProducerRow>> {
   ).all<ProducerRow>();
   return result.results;
 }
+
+describe("scheduled model pricing", () => {
+  const dailyCron = "0 0 * * *";
+
+  it("records a feed price that differs from a manual rate only on the first day", async () => {
+    upstream = mockUpstream(() => ({
+      body: {
+        openai: {
+          models: { "gpt-5.1-codex": { cost: { input: 2, output: 10, cache_read: 0.125 } } },
+        },
+      },
+    }));
+    await runScheduled(day(4), dailyCron);
+    await runScheduled(day(5), dailyCron);
+
+    const { results } = await env.DB.prepare(
+      `SELECT source, effective_from, input_per_mtok
+       FROM model_rates WHERE provider = 'openai' AND model = 'gpt-5.1-codex'
+       ORDER BY effective_from`,
+    ).all();
+    expect(results).toEqual([
+      { source: "manual", effective_from: day(3).toISOString(), input_per_mtok: 1.25 },
+      { source: "models.dev", effective_from: day(4).toISOString(), input_per_mtok: 2 },
+    ]);
+    expect(await producers()).toMatchObject([
+      {
+        producer_id: "pull-model-rates",
+        last_heartbeat_at: day(5).toISOString(),
+        last_status: "ok",
+      },
+    ]);
+  });
+
+  it("stores new and changed rates once, preserves the manual seed, and records daily liveness", async () => {
+    let input = 2;
+    upstream = mockUpstream(() => ({
+      body: {
+        openai: {
+          models: {
+            "GPT-SYNC-TEST": { cost: { input, output: 4 } },
+            "gpt-4.1": { cost: { input: 2, output: 8, cache_read: 0.5 } },
+            "gpt-5.1-codex": { cost: { input: 1.25, output: 10, cache_read: 0.125 } },
+            "no-cost": {},
+          },
+        },
+        unlisted: { models: { ignored: { cost: { input: 0, output: 0 } } } },
+      },
+    }));
+    await runScheduled(day(4), dailyCron);
+    await runScheduled(day(5), dailyCron);
+    input = 3;
+    await runScheduled(day(6), dailyCron);
+    await runScheduled(day(6), dailyCron);
+
+    const { results } = await env.DB.prepare(
+      "SELECT model, effective_from, input_per_mtok FROM model_rates WHERE source = 'models.dev' ORDER BY effective_from",
+    ).all();
+    expect(results).toEqual([
+      { model: "gpt-sync-test", effective_from: day(4).toISOString(), input_per_mtok: 2 },
+      { model: "gpt-sync-test", effective_from: day(6).toISOString(), input_per_mtok: 3 },
+    ]);
+    expect(
+      await env.DB.prepare(
+        "SELECT source, input_per_mtok FROM model_rates WHERE model = 'gpt-5.1-codex'",
+      ).first(),
+    ).toEqual({ source: "manual", input_per_mtok: 1.25 });
+    expect(
+      upstream.calls.every(
+        (call) => call.url === "https://models.dev/api.json" && call.authorization === null,
+      ),
+    ).toBe(true);
+    expect(await producers()).toEqual([
+      {
+        producer_id: "pull-model-rates",
+        last_heartbeat_at: day(6).toISOString(),
+        last_attempt_at: day(6).toISOString(),
+        last_status: "ok",
+        last_error: null,
+      },
+    ]);
+    expect(
+      await env.DB.prepare(
+        "SELECT expected_interval_seconds FROM producers WHERE producer_id = 'pull-model-rates'",
+      ).first("expected_interval_seconds"),
+    ).toBe(86_400);
+  });
+
+  it("records a failed attempt without refreshing the last successful heartbeat", async () => {
+    let fail = false;
+    upstream = mockUpstream(() =>
+      fail
+        ? { status: 503, body: "upstream details" }
+        : {
+            body: { anthropic: { models: { "claude-test": { cost: { input: 3, output: 15 } } } } },
+          },
+    );
+    await runScheduled(day(4), dailyCron);
+    fail = true;
+    await runScheduled(day(5), dailyCron);
+    expect(await producers()).toEqual([
+      {
+        producer_id: "pull-model-rates",
+        last_heartbeat_at: day(4).toISOString(),
+        last_attempt_at: day(5).toISOString(),
+        last_status: "error",
+        last_error: "models.dev request failed (HTTP 503)",
+      },
+    ]);
+  });
+});
 
 describe("scheduled balance collection", () => {
   it("pulls both providers into D1 with their latest balances and fresh liveness", async () => {

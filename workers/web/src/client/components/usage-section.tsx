@@ -9,20 +9,9 @@ import type { NumberMode } from "@/lib/usage-summary";
 import { groupBreakdownRows } from "@/lib/usage-summary";
 import { cn } from "@/lib/utils";
 
+import { TimezoneSelect } from "./timezone-select";
 import { RollingUsageSection } from "./usage-range";
 import { RollingBreakdown, sourceAccent } from "./usage-tables";
-
-const TIMEZONES = [
-  { value: "Asia/Shanghai", label: "Asia/Shanghai (UTC+8)" },
-  { value: "UTC", label: "UTC" },
-  { value: "Asia/Tokyo", label: "Asia/Tokyo" },
-  { value: "Asia/Kolkata", label: "Asia/Kolkata (UTC+5:30)" },
-  { value: "Europe/London", label: "Europe/London" },
-  { value: "America/New_York", label: "America/New_York" },
-];
-
-const CONTROL_CLASS =
-  "h-8 rounded-full border border-starlight-gold/30 bg-starlight-night/90 px-3 text-xs text-foreground shadow-xs outline-none transition-colors [color-scheme:dark] hover:border-starlight-gold/50 focus-visible:ring-2 focus-visible:ring-ring";
 
 export const PILL_GROUP_CLASS =
   "inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs";
@@ -91,9 +80,6 @@ export function UsageSection({
   onWindowChange?: (window: UsageRangeWindow) => void;
 }) {
   const [numberMode, setNumberMode] = useState<NumberMode>("compact");
-  const timezoneOptions = TIMEZONES.some((option) => option.value === timezone)
-    ? TIMEZONES
-    : [{ value: timezone, label: timezone }, ...TIMEZONES];
   const attributionApproximate = range?.bucket_attribution === "approximate";
   const attributionNote = range?.bucket_attribution_note;
 
@@ -173,24 +159,7 @@ export function UsageSection({
               </button>
             </div>
 
-            <label className="sr-only" htmlFor="usage-timezone">
-              Timezone
-            </label>
-            <select
-              id="usage-timezone"
-              aria-label="Timezone"
-              className={CONTROL_CLASS}
-              value={timezone}
-              onChange={(event) => {
-                onTimezoneChange(event.target.value);
-              }}
-            >
-              {timezoneOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <TimezoneSelect id="usage-timezone" timezone={timezone} onChange={onTimezoneChange} />
           </div>
         </div>
 

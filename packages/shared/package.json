@@ -10,6 +10,10 @@
     "./schemas": {
       "types": "./src/schemas.ts",
       "import": "./src/schemas.ts"
+    },
+    "./valuation": {
+      "types": "./src/valuation.ts",
+      "import": "./src/valuation.ts"
     }
   },
   "scripts": {
