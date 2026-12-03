@@ -96,6 +96,7 @@ const valuationSchema = z
   .object({
     usd: z.number().nonnegative().nullable(),
     priced: z.number().int().nonnegative(),
+    excluded: z.number().int().nonnegative().optional(),
     missing: z.array(z.string()),
   })
   .optional();

@@ -13,6 +13,7 @@ export type ValueBucket = (
 ) => {
   usd: number | null;
   missing: boolean;
+  excluded?: true;
 };
 
 /** Load one rate book for a query. Each bucket is valued at its UTC bucket_start.
@@ -62,6 +63,10 @@ export async function loadRateBook(db: D1Database): Promise<ValueBucket> {
       return { usd: null, missing: true };
     }
     const { provider, model } = lookup;
+    // Bilan excludes Codex approval auto-review from API-equivalent valuation.
+    if (bucket.source === "codex" && model === "codex-auto-review") {
+      return { usd: 0, missing: false, excluded: true };
+    }
     const canonical = canonicalModels.get(provider + "/" + model) ?? model;
     const rate = resolveRate(versions.get(provider + "/" + canonical) ?? [], bucket.bucket_start);
     if (!rate) {

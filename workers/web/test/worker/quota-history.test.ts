@@ -124,13 +124,66 @@ async function usage(
     .run();
 }
 
-it("values only clean, attributed hours and applies pricing and consumption thresholds to whole cycles", async () => {
+it("treats attributed auto-review usage as known zero without affecting weekly coverage or model share", async () => {
+  await sample(0, 0, 10);
+  await sample(4, 12, 10);
+  await sample(12, 0, 30);
+  await sample(18, 20, 30);
+  for (const [time, units] of [
+    [1, 30],
+    [15, 30],
+  ] as const) {
+    await env.DB.prepare(`INSERT INTO usage_buckets
+      (producer_id, source, account, actor_kind, model, bucket_start, unit_kind, unit_count,
+       accounting_basis, updated_at)
+      VALUES ('fixture', 'codex', ?, 'host', 'codex-auto-review', ?, 'request', ?, 'fixture-v1', ?)`)
+      .bind(account, at(time), units, at(time))
+      .run();
+  }
+  await usage(13, "gpt-5.1-codex", 4);
+  await usage(14, "unknown-fixture", 1);
+
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          {
+            observed_usd: 0,
+            priced_ratio: null,
+            implied_weekly_usd: null,
+            status: "incomplete_pricing",
+            top_models: [],
+            unpriced_models: [],
+          },
+          {
+            observed_usd: 1.25,
+            priced_ratio: 0.8,
+            implied_weekly_usd: 6.25,
+            status: "partial",
+            top_models: [{ model: "gpt-5.1-codex", share: 1 }],
+            unpriced_models: ["unknown-fixture"],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("values each reset-bounded interval independently and leaves schedule drift continuous", async () => {
   await sample(0.5, 0, 30);
   await sample(3.5, 6, 24); // Schedule drift, then a mid-cycle reset.
   await sample(5.5, 0, 24);
   await sample(8, 6, 24);
   await sample(25, 9, 39);
   await sample(27, 21, 39);
+  await sample(32, 11, 39); // Partial refill without schedule change.
+  await sample(34, 21, 39);
   await sample(40, 1, 180);
   await sample(42, 8, 180);
   await usage(0, "gpt-5.1-codex", 1); // Starts before the observed segment.
@@ -142,10 +195,13 @@ it("values only clean, attributed hours and applies pricing and consumption thre
   await usage(6, "gpt-5.1-codex", 50, "default");
   await usage(6, "gpt-5.1-codex", 50, "unattributed");
   await usage(25, "gpt-5.1-codex", 7);
-  await usage(26, "unpriced-next-cycle", 3);
+  await usage(26, "unpriced-fixture", 3);
+  await usage(30, "gpt-5.1-codex", 50); // Inside the partial refill gap.
+  await usage(32, "gpt-5.1-codex", 4);
+  await usage(33, "unpriced-fixture", 1);
 
   const response = await app.request(
-    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex&weeks=1",
     {},
     env,
   );
@@ -160,26 +216,56 @@ it("values only clean, attributed hours and applies pricing and consumption thre
         cycles: [
           {
             started_at: at(0.5),
-            ended_at: at(8),
-            used_percent: 12,
-            segment_count: 2,
-            mid_cycle_resets: 1,
-            status: "partial",
-            observed_usd: 2.5,
-            priced_ratio: 0.8,
+            ended_at: at(3.5),
+            started_by_reset: null,
+            in_progress: false,
+            used_percent: 6,
+            status: "insufficient_sample",
+            observed_usd: 1.25,
+            implied_weekly_usd: null,
+            priced_ratio: 4 / 6,
             unpriced_models: ["unknown-fixture"],
-            top_models: [{ model: "gpt-5.1-codex", share: 1 }],
+          },
+          {
+            started_at: at(5.5),
+            ended_at: at(8),
+            started_by_reset: { kind: "mid_cycle_reset", reset_scope: "full" },
+            in_progress: false,
+            used_percent: 6,
+            status: "insufficient_sample",
+            observed_usd: 1.25,
+            implied_weekly_usd: null,
+            priced_ratio: 1,
+            unpriced_models: [],
           },
           {
             started_at: at(25),
             ended_at: at(27),
+            started_by_reset: { kind: "scheduled_reset", reset_scope: null },
+            in_progress: false,
+            used_percent: 12,
             status: "incomplete_pricing",
+            observed_usd: 1.25,
             priced_ratio: 0.7,
             implied_weekly_usd: null,
           },
           {
+            started_at: at(32),
+            ended_at: at(34),
+            started_by_reset: { kind: "mid_cycle_reset", reset_scope: "partial" },
+            in_progress: false,
+            used_percent: 10,
+            status: "partial",
+            observed_usd: 1.25,
+            implied_weekly_usd: 12.5,
+            priced_ratio: 0.8,
+            unpriced_models: ["unpriced-fixture"],
+            top_models: [{ model: "gpt-5.1-codex", share: 1 }],
+          },
+          {
             started_at: at(40),
             ended_at: at(42),
+            started_by_reset: { kind: "scheduled_reset", reset_scope: null },
             status: "insufficient_sample",
             in_progress: true,
             observed_usd: null,

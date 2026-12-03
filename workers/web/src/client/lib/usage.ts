@@ -116,6 +116,7 @@ export interface RangeTrendPoint {
   cacheHitRate: number | null;
   value: number | null;
   priced?: number;
+  excluded?: number;
 }
 
 function trendPoint(point: UsageRangePoint): Omit<RangeTrendPoint, "label"> {
@@ -127,6 +128,7 @@ function trendPoint(point: UsageRangePoint): Omit<RangeTrendPoint, "label"> {
     cacheHitRate: point.cache_hit_rate,
     value: point.valuation?.usd ?? null,
     priced: point.valuation?.priced ?? 0,
+    excluded: point.valuation?.excluded ?? 0,
   };
 }
 

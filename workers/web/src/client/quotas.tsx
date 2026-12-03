@@ -6,7 +6,7 @@ import type {
   QuotaRange,
   QuotaReset,
   QuotaSeriesIdentity,
-  WeeklyQuotaCycle,
+  WeeklyQuotaInterval,
   WeeklyQuotaResponse,
   WeeklyQuotaSeries,
 } from "@bilan/shared";
@@ -33,7 +33,7 @@ const TABLE_ROW =
   "border-t border-starlight-gold/10 transition-colors hover:bg-starlight-violet/10";
 const TABLE_CELL = "px-3 py-2";
 const TIME_CELL = "px-3 py-2 whitespace-nowrap font-mono text-[11px]";
-const STATUS: Record<WeeklyQuotaCycle["status"], string> = {
+const STATUS: Record<WeeklyQuotaInterval["status"], string> = {
   insufficient_sample: "Insufficient sample",
   incomplete_pricing: "Incomplete pricing",
   partial: "Partial",
@@ -55,15 +55,14 @@ function QuotaState({ label, status = false }: { label: string; status?: boolean
   );
 }
 
-function CycleCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: string }) {
+function WeeklyValueCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: string }) {
   const label =
     series.source === "agy" ? `${series.account} · ${series.bucket_id}` : series.account;
   const latest = series.cycles.at(-1);
   const current = latest?.in_progress ? latest : null;
   const date = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
+    dateStyle: "medium",
+    timeStyle: "short",
     timeZone: timezone,
   });
   return (
@@ -73,17 +72,17 @@ function CycleCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: 
         {current && (
           <Badge
             variant="outline"
-            aria-label="Current cycle implied weekly value"
+            aria-label="Current interval implied weekly value"
             className="border-starlight-gold/40 bg-starlight-gold/10 text-starlight-gold"
           >
             {impliedValue(current)}
           </Badge>
         )}
       </div>
-      <WeeklyValueChart cycles={series.cycles} label={label} timezone={timezone} />
+      <WeeklyValueChart intervals={series.cycles} label={label} timezone={timezone} />
       <details className="group rounded-xl border border-starlight-gold/15 bg-starlight-abyss/65 text-xs">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
-          <span>Weekly cycles ({series.cycles.length})</span>
+          <span>Valuation intervals ({series.cycles.length})</span>
           <ChevronDown
             aria-hidden="true"
             className="size-3.5 text-starlight-gold/70 transition-transform duration-200 group-open:rotate-180"
@@ -91,9 +90,9 @@ function CycleCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: 
         </summary>
         <div className="border-t border-starlight-gold/12 p-2.5">
           <QuotaTable
-            label={`${label} weekly cycles`}
+            label={`${label} valuation intervals`}
             columns={[
-              "Cycle",
+              "Observed interval",
               "Δ used",
               "Observed API value",
               "Implied weekly value",
@@ -101,26 +100,28 @@ function CycleCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: 
               "Coverage",
             ]}
           >
-            {[...series.cycles].reverse().map((cycle) => (
-              <tr key={cycle.started_at} className={TABLE_ROW}>
+            {[...series.cycles].reverse().map((interval) => (
+              <tr key={interval.started_at} className={TABLE_ROW}>
                 <td className={cn(TABLE_CELL, "min-w-32")}>
                   <div>
-                    {date.formatRange(Date.parse(cycle.started_at), Date.parse(cycle.ended_at))}
+                    {date.formatRange(
+                      Date.parse(interval.started_at),
+                      Date.parse(interval.ended_at),
+                    )}
                   </div>
-                  {cycle.in_progress && <div className="text-starlight-gold">In progress</div>}
-                  {cycle.mid_cycle_resets > 0 && (
+                  {interval.in_progress && <div className="text-starlight-gold">In progress</div>}
+                  {interval.started_by_reset?.kind === "mid_cycle_reset" && (
                     <Badge variant="outline" className="mt-1 text-starlight-blush">
-                      Mid-cycle reset
-                      {cycle.mid_cycle_resets > 1 ? ` ×${cycle.mid_cycle_resets}` : ""}
+                      {resetLabel(interval.started_by_reset)}
                     </Badge>
                   )}
                 </td>
-                <td className={TIME_CELL}>{formatPercent(cycle.used_percent)}</td>
-                <td className={TIME_CELL}>{formatWholeUsd(cycle.observed_usd)}</td>
-                <td className={cn(TIME_CELL, "text-starlight-gold")}>{impliedValue(cycle)}</td>
+                <td className={TIME_CELL}>{formatPercent(interval.used_percent)}</td>
+                <td className={TIME_CELL}>{formatWholeUsd(interval.observed_usd)}</td>
+                <td className={cn(TIME_CELL, "text-starlight-gold")}>{impliedValue(interval)}</td>
                 <td className={cn(TABLE_CELL, "min-w-36")}>
-                  {cycle.top_models.length
-                    ? cycle.top_models.map(({ model, share }) => (
+                  {interval.top_models.length
+                    ? interval.top_models.map(({ model, share }) => (
                         <div key={model} className="wrap-anywhere">
                           {model}{" "}
                           <span className="text-muted-foreground">
@@ -132,14 +133,14 @@ function CycleCard({ series, timezone }: { series: WeeklyQuotaSeries; timezone: 
                 </td>
                 <td className={cn(TABLE_CELL, "min-w-36")}>
                   <Badge variant="outline">
-                    {STATUS[cycle.status]}
-                    {cycle.priced_ratio === null
+                    {STATUS[interval.status]}
+                    {interval.priced_ratio === null
                       ? ""
-                      : ` · ${formatPercent(cycle.priced_ratio * 100)}`}
+                      : ` · ${formatPercent(interval.priced_ratio * 100)}`}
                   </Badge>
-                  {cycle.unpriced_models.length > 0 && (
+                  {interval.unpriced_models.length > 0 && (
                     <div className="mt-1 wrap-anywhere text-muted-foreground">
-                      Unpriced · {cycle.unpriced_models.join(", ")}
+                      Unpriced · {interval.unpriced_models.join(", ")}
                     </div>
                   )}
                 </td>
@@ -372,7 +373,7 @@ export function QuotasDashboard({
           {pools.length ? (
             <div className="grid gap-3 lg:grid-cols-2">
               {pools.map((pool) => (
-                <CycleCard key={seriesKey(pool)} series={pool} timezone={timezone} />
+                <WeeklyValueCard key={seriesKey(pool)} series={pool} timezone={timezone} />
               ))}
             </div>
           ) : (

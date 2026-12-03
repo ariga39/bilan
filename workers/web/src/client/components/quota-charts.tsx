@@ -1,5 +1,5 @@
 import { effectiveRemaining } from "@bilan/shared";
-import type { QuotaHistorySeries, QuotaReset, WeeklyQuotaCycle } from "@bilan/shared";
+import type { QuotaHistorySeries, QuotaReset, WeeklyQuotaInterval } from "@bilan/shared";
 import {
   Bar,
   CartesianGrid,
@@ -23,15 +23,15 @@ const percent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 export const formatPercent = (value: number | null) =>
   value === null ? "—" : `${percent.format(value)}%`;
-export function impliedValue(cycle: WeeklyQuotaCycle): string {
-  const value = cycle.implied_weekly_usd;
-  if (cycle.status === "partial" && value !== null) {
+export function impliedValue(interval: WeeklyQuotaInterval): string {
+  const value = interval.implied_weekly_usd;
+  if (interval.status === "partial" && value !== null) {
     return `≥${formatWholeUsd(Math.floor(value))} (partial)`;
   }
   return formatWholeUsd(value);
 }
 
-export function resetLabel(reset: QuotaReset): string {
+export function resetLabel(reset: Pick<QuotaReset, "kind" | "reset_scope">): string {
   if (reset.kind === "scheduled_reset") {
     return "Scheduled";
   }
@@ -39,11 +39,11 @@ export function resetLabel(reset: QuotaReset): string {
 }
 
 export function WeeklyValueChart({
-  cycles,
+  intervals,
   timezone,
   label,
 }: {
-  cycles: Array<WeeklyQuotaCycle>;
+  intervals: Array<WeeklyQuotaInterval>;
   timezone: string;
   label: string;
 }) {
@@ -52,10 +52,15 @@ export function WeeklyValueChart({
     day: "numeric",
     timeZone: timezone,
   });
+  const dateTime = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: timezone,
+  });
   return (
     <div role="group" aria-label={`${label} weekly value chart`} className="h-44 min-w-0">
       <ResponsiveContainer initialDimension={{ width: 300, height: 176 }}>
-        <ComposedChart data={cycles} margin={{ right: 8, top: 8 }}>
+        <ComposedChart data={intervals} margin={{ right: 8, top: 8 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
           <XAxis
             dataKey="started_at"
@@ -75,19 +80,22 @@ export function WeeklyValueChart({
           <Tooltip
             filterNull={false}
             content={({ active, payload }) => {
-              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original cycle.
-              const cycle = payload[0]?.payload as WeeklyQuotaCycle | undefined;
-              if (!active || !cycle) {
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original interval.
+              const interval = payload[0]?.payload as WeeklyQuotaInterval | undefined;
+              if (!active || !interval) {
                 return null;
               }
               return (
                 <div className={TOOLTIP}>
                   <p>
-                    {date.formatRange(Date.parse(cycle.started_at), Date.parse(cycle.ended_at))}
+                    {dateTime.formatRange(
+                      Date.parse(interval.started_at),
+                      Date.parse(interval.ended_at),
+                    )}
                   </p>
                   <p className="text-starlight-gold">
-                    {impliedValue(cycle)}
-                    {cycle.in_progress ? " · In progress" : ""}
+                    {impliedValue(interval)}
+                    {interval.in_progress ? " · In progress" : ""}
                   </p>
                 </div>
               );
@@ -99,13 +107,13 @@ export function WeeklyValueChart({
             radius={[4, 4, 0, 0]}
             isAnimationActive={false}
           >
-            {cycles.map((cycle) => (
+            {intervals.map((interval) => (
               <Cell
-                key={cycle.started_at}
+                key={interval.started_at}
                 fill="var(--starlight-violet)"
-                fillOpacity={cycle.in_progress ? 0.22 : 0.56}
-                stroke={cycle.in_progress ? "var(--starlight-lilac)" : "none"}
-                strokeDasharray={cycle.in_progress ? "3 3" : "none"}
+                fillOpacity={interval.in_progress ? 0.22 : 0.56}
+                stroke={interval.in_progress ? "var(--starlight-lilac)" : "none"}
+                strokeDasharray={interval.in_progress ? "3 3" : "none"}
               />
             ))}
           </Bar>

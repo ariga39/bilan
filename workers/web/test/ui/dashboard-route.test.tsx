@@ -3,7 +3,7 @@ import type {
   QuotaHistoryResponse,
   QuotaHistoryWindow,
   QuotaResetsInput,
-  WeeklyQuotaCycle,
+  WeeklyQuotaInterval,
   WeeklyQuotaInput,
 } from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -440,7 +440,7 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
         series: [
           {
             ...subject,
-            cycles: [16.72, 0.75, 0, null].map((observed_usd, index): WeeklyQuotaCycle => ({
+            cycles: [16.72, 0.75, 0, null].map((observed_usd, index): WeeklyQuotaInterval => ({
               started_at: new Date(
                 Date.parse(FIXED_NOW) - (3 - index) * 7 * 86_400_000,
               ).toISOString(),
@@ -450,8 +450,10 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
               latest_resets_at: null,
               in_progress: observed_usd === null,
               used_percent: 2,
-              segment_count: 1,
-              mid_cycle_resets: 0,
+              started_by_reset:
+                index === 1 || index === 2
+                  ? { kind: "mid_cycle_reset", reset_scope: index === 1 ? "full" : "partial" }
+                  : null,
               observed_usd,
               implied_weekly_usd: observed_usd,
               priced_ratio: null,
@@ -481,10 +483,12 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   ).toBeTruthy();
   expect(historyCalls).toContainEqual({ source: "agy", range: "30d", window: "5h" });
   expect(screen.getByText("NA", { selector: "span" })).toBeTruthy();
-  fireEvent.click(screen.getByText("Weekly cycles (4)"));
+  fireEvent.click(screen.getByText("Valuation intervals (4)"));
   const cycleRows = within(
-    screen.getByRole("region", { name: "Google#1 · Gemini Models weekly cycles" }),
+    screen.getByRole("region", { name: "Google#1 · Gemini Models valuation intervals" }),
   ).getAllByRole("row");
+  expect(within(cycleRows[2]!).getByText("Mid-cycle refill")).toBeTruthy();
+  expect(within(cycleRows[3]!).getByText("Mid-cycle reset")).toBeTruthy();
   expect(cycleRows.slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(
     ["NA", "$0", "<$1", "$17"],
   );

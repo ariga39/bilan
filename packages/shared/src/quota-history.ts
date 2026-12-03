@@ -143,14 +143,13 @@ export interface QuotaHistoryResponse extends QuotaResetsResponse {
   }>;
 }
 
-export interface WeeklyQuotaCycle {
+export interface WeeklyQuotaInterval {
   started_at: string;
   ended_at: string;
   latest_resets_at: string | null;
   in_progress: boolean;
   used_percent: number;
-  segment_count: number;
-  mid_cycle_resets: number;
+  started_by_reset: Pick<QuotaReset, "kind" | "reset_scope"> | null;
   observed_usd: number | null;
   implied_weekly_usd: number | null;
   priced_ratio: number | null;
@@ -160,7 +159,7 @@ export interface WeeklyQuotaCycle {
 }
 
 export interface WeeklyQuotaSeries extends QuotaSeriesIdentity {
-  cycles: Array<WeeklyQuotaCycle>;
+  cycles: Array<WeeklyQuotaInterval>;
 }
 
 export interface WeeklyQuotaResponse {

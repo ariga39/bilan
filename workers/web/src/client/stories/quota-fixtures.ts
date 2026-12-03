@@ -7,7 +7,7 @@ import type {
   QuotaReset,
   QuotaSeriesIdentity,
   WeeklyQuotaResponse,
-  WeeklyQuotaCycle,
+  WeeklyQuotaInterval,
 } from "@bilan/shared";
 
 import { FIXED_NOW } from "./fixtures";
@@ -198,19 +198,17 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
     generated_at: FIXED_NOW,
     series: weeklyPools(scenario).map((identity, pool) => ({
       ...identity,
-      cycles: Array.from({ length: cycleCount }, (_, index): WeeklyQuotaCycle => {
+      cycles: Array.from({ length: cycleCount }, (_, index): Array<WeeklyQuotaInterval> => {
         const lookback = cycleCount - 1 - index;
         const start = -72 - lookback * 168;
         const in_progress = lookback === 0;
         const insufficient = (in_progress && scenario === "insufficient") || lookback === 5;
         const partial = lookback === 2 && pool === 2;
-        const mid_cycle_resets =
+        const refill =
           in_progress &&
           scenario === "mid-cycle" &&
           identity.source === "agy" &&
-          identity.bucket_id === "Gemini Models"
-            ? 1
-            : 0;
+          identity.bucket_id === "Gemini Models";
         const used_percent = insufficient ? 3 : in_progress ? 38 : 81;
         const price = ([68, 83, 56, 102, 93, 74][index % 6] ?? 68) + pool * 9;
         const model =
@@ -219,14 +217,13 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
             : identity.bucket_id === "Gemini Models"
               ? "gemini-3-pro"
               : "claude-sonnet-4-6";
-        return {
+        const interval: WeeklyQuotaInterval = {
           started_at: timestamp(start + 2),
           ended_at: timestamp(in_progress ? 0 : start + 166),
           latest_resets_at: timestamp(start + 168),
           in_progress,
           used_percent,
-          segment_count: 1 + mid_cycle_resets,
-          mid_cycle_resets,
+          started_by_reset: index === 0 ? null : { kind: "scheduled_reset", reset_scope: null },
           observed_usd: (price * used_percent) / 100,
           implied_weekly_usd: insufficient ? null : price,
           priced_ratio: partial ? 0.86 : 1,
@@ -234,7 +231,26 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
           unpriced_models: partial ? ["gpt-preview-fixture"] : [],
           status: insufficient ? "insufficient_sample" : partial ? "partial" : "ok",
         };
-      }),
+        if (!refill) {
+          return [interval];
+        }
+        return [
+          {
+            ...interval,
+            ended_at: timestamp(start + 24),
+            in_progress: false,
+            used_percent: 35,
+            observed_usd: price * 0.35,
+          },
+          {
+            ...interval,
+            started_at: timestamp(start + 28),
+            started_by_reset: { kind: "mid_cycle_reset", reset_scope: "partial" },
+            used_percent: 29,
+            observed_usd: price * 0.29,
+          },
+        ];
+      }).flat(),
     })),
   };
 }
