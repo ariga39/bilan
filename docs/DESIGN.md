@@ -20,9 +20,9 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 ### v1 Scope (Included)
 
 1. **Read/Write Split across two Workers sharing one D1 database**:
-   - **Ingest Worker (`bilan-ingest`)**: owns all writes — unified Push API (`POST /api/v1/ingest`) + Cron Pull adapters (OpenRouter, DeepSeek).
-   - **Web/Read Worker (`bilan-web`)**: serves the TanStack Start SSR Overview/Usage application with file routes, URL search state and TanStack Query prefetch/hydration, plus the read-only query API (`GET /api/v1/*`) through a Hono server entry. Protected end-to-end by **Cloudflare Access (Zero Trust)** with `workers_dev = false` and `preview_urls = false`; D1 is server-only.
-2. **Normalized D1 storage** for 3 orthogonal telemetry kinds (`usage_buckets`, `quota_observations` + `quota_windows`, `balance_snapshots`) plus producer liveness (`producers`).
+   - **Ingest Worker (`bilan-ingest`)** owns all writes through the unified Push API (`POST /api/v1/ingest`), scheduled OpenRouter and DeepSeek balance collection, and daily model-rate sync.
+   - **Web/Read Worker (`bilan-web`)** serves the TanStack Start SSR Overview, Usage, and Quotas routes with URL search state and TanStack Query prefetch/hydration, plus the read-only query API (`GET /api/v1/*`) through a Hono server entry. Cloudflare Access protects both surfaces, with `workers_dev = false` and `preview_urls = false`. D1 is server-only.
+2. **Normalized D1 storage** for 3 orthogonal telemetry kinds (`usage_buckets`, `quota_observations` + `quota_windows`, `balance_snapshots`), producer liveness (`producers`), and versioned model rates and aliases.
 3. **In-repo shipper scripts** (`shippers/`) for `debitmetre` (Codex token usage), `orihsus` (OpenCode Go token usage + quota), `telemetre` (AGY & Codex quota observations), and `agy` (workstation planner steps and quota) that run independently on any host.
 4. **Minimal, data-first dashboard** showing OpenRouter/DeepSeek balances, AGY / Codex / OpenCode Go quota windows + reset times, Codex and OpenCode Go usage summaries and AGY steps by account, and explicit shipper liveness vs. data freshness.
 
@@ -33,7 +33,7 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 - Storing per-request raw logs, prompts, message bodies, tool arguments, or raw upstream credentials.
 - Assuming upstream collectors share one host (they may coexist today and split across hosts tomorrow).
 - Built-in user login/session management (delegated entirely to Cloudflare Access).
-- Subscription cost ledger UI, automated rate updates, alerting webhooks, or complex BI charts (deferred to v2 once v1 data is verified in daily use).
+- Subscription cost ledger UI, alerting webhooks, or complex BI charts (deferred to v2 once v1 data is verified in daily use).
 
 ---
 
@@ -51,6 +51,7 @@ flowchart LR
     subgraph CloudAPIs["External APIs"]
         OR["OpenRouter Credits API"]
         DS["DeepSeek Balance API"]
+        MD["models.dev Rate Catalog"]
     end
 
     subgraph CF["Cloudflare Account (Shared D1)"]
@@ -63,7 +64,7 @@ flowchart LR
 
         subgraph ReadPlane["bilan-web (Read-only)"]
             Access["Cloudflare Access<br/>(Custom Domain Only)"]
-            ReadAPI["GET /api/v1/* + SPA"]
+            ReadAPI["GET /api/v1/* + SSR Dashboard"]
         end
     end
 
@@ -74,6 +75,7 @@ flowchart LR
 
     Cron -->|Pull| OR
     Cron -->|Pull| DS
+    Cron -->|Pull| MD
 
     Ingest --> D1
     Cron --> D1
@@ -131,7 +133,7 @@ Inherited from `debitmetre`, `orihsus`, and `telemetre`:
 
 ---
 
-## 4. D1 Data Model (v1 — 5 Core Tables)
+## 4. D1 Data Model (v1)
 
 ### 4.1 `producers` (Registry, Liveness & Replay Guard)
 
@@ -259,6 +261,12 @@ CREATE TABLE balance_snapshots (
 
 CREATE INDEX idx_balance_latest ON balance_snapshots (provider, account, currency, sampled_at DESC);
 ```
+
+### 4.5 `model_rates` & `model_rate_aliases` (Versioned API Pricing)
+
+Migration `0005_model_rates.sql` imports the standard USD text rates from the retired 2026-12-03 browser snapshot (`api-rates.json)) and seeds the existing aliases. It records the retired `gpt-5.1-codex` rate with source `manual`. Rates are keyed by `(provider, model, effective_from, source)`. Aliases map provider-specific names to canonical model IDs.
+
+The Web Worker uses the latest rate effective at each bucket's UTC `bucket_start`, with the earliest recorded rate as the fallback for older buckets. For the same effective timestamp, precedence is `manual`, then `models.dev`, then `seed`. A newer effective rate can apply to later buckets. Scheduled sync preserves the original rows.
 
 ---
 
@@ -412,11 +420,12 @@ export interface PullAdapter {
 }
 ```
 
-- Runs on a Worker Cron schedule (e.g., `*/30 * * * *`).
-- Each enabled adapter runs under `Promise.allSettled`: one upstream failure never blocks others; failures update `producers.last_attempt_at`, `last_status = 'error'`, and a sanitized `last_error`.
+- Balance collection runs every 30 minutes (`*/30 * * * *`). Each enabled balance adapter runs independently under `Promise.allSettled`.
+- Pull failures update `producers.last_attempt_at`, `last_status = 'error'`, and a sanitized `last_error`. The last successful heartbeat remains available.
 - **v1 Adapters**:
   1. `pull-openrouter`: `GET https://openrouter.ai/api/v1/credits` (secret `OPENROUTER_API_KEY`) → `balance_snapshots` (`USD`, `credit_limit = total_credits`, `cumulative_usage = total_usage`, `total_balance = total_credits - total_usage`).
   2. `pull-deepseek`: `GET https://api.deepseek.com/user/balance` (secret `DEEPSEEK_API_KEY`) → one `balance_snapshots` row per `balance_infos` entry (`CNY` / `USD`, `total_balance`, `topped_up_balance`, `granted_balance`, `is_available`).
+  3. `pull-model-rates`: `GET https://models.dev/api.json` daily at 00:00 UTC (`0 0 * * *`, expected interval 86,400 seconds). Syncs OpenAI, Google, Anthropic, and OpenCode Go. It compares the feed to the latest effective `models.dev` or `seed` version. If neither exists at the scheduled time, it uses the latest effective manual rate as the baseline. New and changed rates are appended with the scheduled time as their effective timestamp. An unchanged feed still refreshes producer liveness.
 
 ---
 
@@ -476,19 +485,25 @@ Keep v1 focused strictly on **seeing real, accurate data clearly** (zero manual-
   - **Producer Liveness**: `producers` list (`last_heartbeat_at`, `last_status`, `last_error`, stale indicator).
   - **Balances**: latest `balance_snapshots` per `(provider, account, currency)` with `sampled_at` age, 7d/30d **Net Balance Change (`net_delta`)**, and (where available, e.g. OpenRouter) **Reported Usage Delta**.
   - **Quotas** (AGY, Codex & OpenCode Go): for each `(source, account)` (where `orihsus` uses `account = key_fingerprint`, and `telemetre` uses configured account aliases for `agy` and `codex`), windows from the **single latest `status = 'ok' AND time_anomaly IS NULL` observation** (with `resets_at` & `sampled_at` age), plus the latest non-future-anomalous attempt status/error and any `time_anomaly` warnings surfaced separately.
-  - **Monthly Usage** (Codex, OpenCode Go and direct-push AGY): totals grouped by `(source, accounting_basis, actor_kind, actor_id, model, effort)` with separate token columns, `unit_kind`, `unit_count`, `coverage_gaps`, and per-column completeness flags (`is_partial`). AGY totals are also grouped by account and use steps as their unit. Sources with no usage buckets in the selected month are omitted.
+  - **Monthly Usage** (Codex, OpenCode Go and direct-push AGY): totals grouped by `(source, account, accounting_basis, unit_kind, actor_kind, actor_id, model, effort)` with separate token columns, `unit_count`, `coverage_gaps`, and per-column completeness flags (`is_partial`). Accounts are populated for AGY and attributed Codex usage. AGY uses steps as its unit. Sources with no usage buckets in the selected month are omitted.
 - `GET /api/v1/usage/daily?tz=Asia/Shanghai&month=2026-11`:
-  - Daily rows group by local date, source, account (AGY), accounting basis and unit kind.
+  - Daily rows group by local date, source, account, accounting basis and unit kind.
 - `GET /api/v1/usage/range?tz=Asia/Shanghai&window=24h` (`24h` | `7d` | `30d`):
   - A bounded UTC-hour range independent of the selected calendar month. It always includes the current partial hour; `range_start` is the first inclusive hour, `range_end` is exclusive, and `current_hour_start` names the partial hour. `24h` returns hourly points while `7d`/`30d` group the same hourly buckets into local daily points.
-  - Series stay split by `(source, account, accounting_basis, unit_kind)` with account populated for AGY and retain per-column counts, `NULL` counters, and `is_partial`. `cache_hit_rate` divides summed cached tokens by summed total input (for AGY, fresh input plus cache reads) only when both counters cover the same units and the input denominator is positive; missing or incompatible coverage and zero denominators stay `null` (unavailable), never a fabricated `0%`.
+  - Series stay split by `(source, account, accounting_basis, unit_kind)` and retain per-column counts, `NULL` counters, and `is_partial`. `cache_hit_rate` divides summed cached tokens by summed total input (for AGY, fresh input plus cache reads) only when both counters cover the same units and the input denominator is positive; missing or incompatible coverage and zero denominators stay `null` (unavailable), never a fabricated `0%`.
 - `GET /api/v1/balances/history?provider=openrouter&days=30`:
   - Balance time-series for sparklines/tables.
+- `GET /api/v1/quotas`:
+  - Latest quota observations and windows, also included in Overview.
+- `GET /api/v1/quotas/history?range=30d`:
+  - Quota remaining series and reset events for `7d`, `30d` (default), or `90d`, with an optional `source=codex|agy|opencode` filter.
+- `GET /api/v1/quotas/weekly-value?weeks=12`:
+  - Observed and implied weekly API values for attributed Codex accounts and AGY quota pools. Accepts 1–26 weeks and defaults to 12.
 
 ### Minimal v1 Page Sections
-Usage estimates use the 2026-12-03 standard USD text-rate snapshot for Codex and OpenCode Go. Prices exclude long-context premiums and subscription fees. Each hourly bucket contributes independently when its required counters are complete. Go cache-write premiums apply to reported writes.
+Overview, Usage, and weekly quota valuation use versioned D1 rates on the server for Codex, OpenCode Go, and AGY. Estimates use standard USD text rates and exclude long-context premiums and subscription fees. Each hourly bucket contributes independently when its required counters are complete. Go cache-write premiums apply to reported writes. Usage valuation reports priced unit counts and models without a matching rate.
 
-0. **TanStack Start Overview / Usage routes**: dedicated file routes `/` (overview) and `/usage` (token usage) with validated URL search (overview: `tz`, `month`; usage: `tz`, `range`), a shared layout shell for navigation/loading/error chrome, TanStack Router back/forward, and TanStack Query route-loader prefetch with SSR dehydration/hydration. Legacy `/?view=usage&tz=…&month=…` links redirect to the rolling `/usage` view with the same timezone and a default 24h window. Historical month summaries remain available on Overview. No custom bootstrap, history layer or manual query cache. The first document is server-rendered with real data; 30-day history and charts load secondarily.
+0. **TanStack Start routes** share navigation, loading and error states, history navigation, and TanStack Query prefetch with SSR dehydration/hydration. Overview (`/`) accepts `tz` and `month`. Usage (`/usage`) accepts `tz` and a rolling `range`. Quotas (`/quotas`) accepts `tz` and a quota history `range`. Legacy `/?view=usage&tz=…&month=…` links redirect to the rolling `/usage` view with the same timezone and a default 24h window. Historical month summaries remain available on Overview.
 1. **Overview quotas first**: compact Codex, AGY and recently observed OpenCode Go summaries with the limiting reading, reset time and sample age visible; expandable details retain every window and status. OpenCode Go keys whose latest trustworthy observation is seven days old or older are omitted from the dashboard display (the read API still returns them), while a newer failed/empty attempt restores visibility.
 2. **Health Strip**: Producer liveness (`last_heartbeat_at` / errors) clearly distinguished from each data source's own `sampled_at` / `bucket_start` freshness. Healthy collectors collapse to one line.
 3. **Balances & history**:
@@ -498,6 +513,7 @@ Usage estimates use the 2026-12-03 standard USD text-rate snapshot for Codex and
    - **Rolling intervals (`24h` / `7d` / `30d`)**: hour-bounded windows that include the current partial hour, with request or step counts, input/output tokens, weighted input-token cache hit rate, and hourly (`24h`) or daily (`7d`/`30d`) trends split by source, AGY account, accounting basis and unit kind. Missing/incompatible cache counters and zero denominators show unavailable, not `0%`.
    - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) sortable breakdown tables for the selected rolling window, with detail, machine/identity and model views. The range API returns dimensional rows alongside time series for the same window, with separate token columns and explicit coverage.
    - AGY usage appears only when direct-push step buckets exist.
+5. **Quotas** shows implied weekly values for ChatGPT and Google subscription pools, quota remaining history with chart gaps at resets, and a reset log. See [Quota History & Implied Weekly Value Design](QUOTA_HISTORY_DESIGN.md) for the valuation and reset rules.
 
 ---
 

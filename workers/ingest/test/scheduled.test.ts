@@ -27,6 +27,7 @@ let upstream: UpstreamMock | null = null;
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM balance_snapshots"),
+    env.DB.prepare("DELETE FROM model_rates WHERE source = 'models.dev'"),
     env.DB.prepare("DELETE FROM producers"),
   ]);
 });
@@ -105,6 +106,35 @@ async function producers(): Promise<Array<ProducerRow>> {
 
 describe("scheduled model pricing", () => {
   const dailyCron = "0 0 * * *";
+
+  it("records a feed price that differs from a manual rate only on the first day", async () => {
+    upstream = mockUpstream(() => ({
+      body: {
+        openai: {
+          models: { "gpt-5.1-codex": { cost: { input: 2, output: 10, cache_read: 0.125 } } },
+        },
+      },
+    }));
+    await runScheduled(day(4), dailyCron);
+    await runScheduled(day(5), dailyCron);
+
+    const { results } = await env.DB.prepare(
+      `SELECT source, effective_from, input_per_mtok
+       FROM model_rates WHERE provider = 'openai' AND model = 'gpt-5.1-codex'
+       ORDER BY effective_from`,
+    ).all();
+    expect(results).toEqual([
+      { source: "manual", effective_from: day(3).toISOString(), input_per_mtok: 1.25 },
+      { source: "models.dev", effective_from: day(4).toISOString(), input_per_mtok: 2 },
+    ]);
+    expect(await producers()).toMatchObject([
+      {
+        producer_id: "pull-model-rates",
+        last_heartbeat_at: day(5).toISOString(),
+        last_status: "ok",
+      },
+    ]);
+  });
 
   it("stores new and changed rates once, preserves the manual seed, and records daily liveness", async () => {
     let input = 2;
