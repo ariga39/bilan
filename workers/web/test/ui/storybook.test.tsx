@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it } from "vitest";
 
 import { QuotaCardShellStates } from "@/stories/ui/card-shell.stories";
+import { WeeklyValueCharts } from "@/stories/ui/quota-charts.stories";
 import { InteractiveSelectPills } from "@/stories/ui/select-pills.stories";
 import { InteractiveTimezone } from "@/stories/ui/timezone-select.stories";
 
@@ -13,6 +14,7 @@ import {
   buildEmptyRange,
   buildPopulatedOverview,
   buildPopulatedRange,
+  buildSparseRange,
   FIXED_NOW,
   FIXTURE_MONTH,
 } from "@/stories/fixtures";
@@ -89,6 +91,21 @@ describe("UI component stories", () => {
 
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "UTC" } });
     expect(screen.getByText("Selected timezone: UTC")).toBeTruthy();
+  });
+
+  it("renders both a sufficient and a partial weekly-value series", () => {
+    render(<WeeklyValueCharts />);
+
+    expect(screen.getByText(/codex-main · Codex · sufficient/u)).toBeTruthy();
+    expect(screen.getByText(/Claude and GPT models · partial pricing/u)).toBeTruthy();
+  });
+
+  it("keeps real partial and missing-rate rows in the UI story fixtures", () => {
+    const partial = buildSparseRange("UTC", "7d");
+    expect(partial.rows.some((row) => row.is_partial && row.partial_columns.length > 0)).toBe(true);
+
+    const missingRate = buildAgyMixedRange("UTC", "24h");
+    expect(missingRate.rows.some((row) => (row.valuation?.missing.length ?? 0) > 0)).toBe(true);
   });
 });
 

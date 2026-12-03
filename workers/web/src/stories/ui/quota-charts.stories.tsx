@@ -7,6 +7,7 @@ import { quotaHistoryFixture, weeklyQuotaFixture } from "../quota-fixtures";
 const meta = {
   title: "UI/Quota/QuotaCharts",
   parameters: { layout: "padded" },
+  excludeStories: ["WeeklyValueCharts"],
 } satisfies Meta;
 
 export default meta;
@@ -41,36 +42,39 @@ export const Remaining: Story = {
   ),
 };
 
-export const WeeklyValue: Story = {
-  render: () => {
-    const sufficient = weeklyQuotaFixture(12, "default").series[0];
-    const insufficient = weeklyQuotaFixture(12, "insufficient").series[0];
-    if (!sufficient || !insufficient) {
-      throw new Error("Missing weekly quota fixtures");
-    }
-    return (
-      <div className="max-w-3xl space-y-5">
-        <div>
-          <h3 className="mb-1 text-sm font-semibold text-starlight-parchment">
-            {sufficient.account} · {sufficient.bucket_id} · sufficient
-          </h3>
-          <WeeklyValueChart
-            intervals={sufficient.cycles}
-            timezone="UTC"
-            label={`${sufficient.account} · ${sufficient.bucket_id} · sufficient`}
-          />
-        </div>
-        <div>
-          <h3 className="mb-1 text-sm font-semibold text-starlight-parchment">
-            {insufficient.account} · {insufficient.bucket_id} · insufficient sample
-          </h3>
-          <WeeklyValueChart
-            intervals={insufficient.cycles}
-            timezone="UTC"
-            label={`${insufficient.account} · ${insufficient.bucket_id} · insufficient`}
-          />
-        </div>
+export function WeeklyValueCharts() {
+  const series = weeklyQuotaFixture(12, "default").series;
+  const sufficient = series.find((item) => item.cycles.some((cycle) => cycle.status === "ok"));
+  const partial = series.find((item) => item.cycles.some((cycle) => cycle.status === "partial"));
+  if (!sufficient || !partial) {
+    throw new Error("Missing weekly quota fixtures");
+  }
+  return (
+    <div className="max-w-3xl space-y-5">
+      <div>
+        <h3 className="mb-1 text-sm font-semibold text-starlight-parchment">
+          {sufficient.account} · {sufficient.bucket_id} · sufficient
+        </h3>
+        <WeeklyValueChart
+          intervals={sufficient.cycles}
+          timezone="UTC"
+          label={`${sufficient.account} · ${sufficient.bucket_id} · sufficient`}
+        />
       </div>
-    );
-  },
+      <div>
+        <h3 className="mb-1 text-sm font-semibold text-starlight-parchment">
+          {partial.account} · {partial.bucket_id} · partial pricing
+        </h3>
+        <WeeklyValueChart
+          intervals={partial.cycles}
+          timezone="UTC"
+          label={`${partial.account} · ${partial.bucket_id} · partial`}
+        />
+      </div>
+    </div>
+  );
+}
+
+export const WeeklyValue: Story = {
+  render: () => <WeeklyValueCharts />,
 };
