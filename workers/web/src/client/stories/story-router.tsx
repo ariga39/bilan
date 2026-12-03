@@ -3,6 +3,7 @@ import type {
   BalanceProvider,
   OverviewResponse,
   QuotaHistoryResponse,
+  QuotaResetsResponse,
   QuotaRange,
   WeeklyQuotaResponse,
   UsageRangeResponse,
@@ -28,6 +29,7 @@ import {
   buildPopulatedOverview,
   buildPopulatedRange,
   buildSparseRange,
+  FIXED_NOW,
   FIXTURE_MONTH,
   FIXTURE_TIMEZONE,
 } from "./fixtures";
@@ -116,6 +118,7 @@ function createDataSource(
       history: pending<BalanceHistoryResponse>,
       quotaHistory: pending<QuotaHistoryResponse>,
       weeklyQuota: pending<WeeklyQuotaResponse>,
+      quotaResets: pending<QuotaResetsResponse>,
     };
   }
   if (scenario === "failure") {
@@ -126,6 +129,7 @@ function createDataSource(
       history: failure,
       quotaHistory: failure,
       weeklyQuota: failure,
+      quotaResets: failure,
     };
   }
   const accounts = overviewFor({ timezone: FIXTURE_TIMEZONE, month: FIXTURE_MONTH }, scenario)
@@ -144,6 +148,19 @@ function createDataSource(
         resets: anonymizeUsageAccounts(history.resets, quotaLabels),
         available_windows: anonymizeUsageAccounts(history.available_windows, quotaLabels),
       };
+    },
+    quotaResets: async ({ source, range, window, limit = 50, midCycleOnly }) => {
+      const resets = (["agy", "codex", "opencode"] as const)
+        .filter((platform) => source === undefined || platform === source)
+        .flatMap(
+          (platform) =>
+            quotaHistoryFixture({ source: platform, range, window: window ?? "7d" }, quotaStory)
+              .resets,
+        )
+        .filter((reset) => !midCycleOnly || reset.kind === "mid_cycle_reset")
+        .sort((a, b) => b.detected_at.localeCompare(a.detected_at))
+        .slice(0, limit);
+      return { generated_at: FIXED_NOW, resets: anonymizeUsageAccounts(resets, quotaLabels) };
     },
     weeklyQuota: async ({ source, weeks }) => {
       const value = weeklyQuotaFixture(weeks, quotaStory);

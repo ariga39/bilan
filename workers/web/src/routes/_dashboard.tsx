@@ -33,7 +33,8 @@ function DashboardLayout() {
   });
   const quotasFetching =
     useIsFetching({ queryKey: ["quota-history"] }) +
-    useIsFetching({ queryKey: ["quota-weekly-value"] });
+    useIsFetching({ queryKey: ["quota-weekly-value"] }) +
+    useIsFetching({ queryKey: ["quota-resets"] });
   const overviewFetching = useIsFetching({ queryKey: ["overview"] });
   const rangeFetching = useIsFetching({ queryKey: ["usage-range"] });
   const historyFetching = useIsFetching({ queryKey: ["balance-history"] });
@@ -57,6 +58,7 @@ function DashboardLayout() {
             if (view === "quotas") {
               void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
               void queryClient.invalidateQueries({ queryKey: ["quota-weekly-value"] });
+              void queryClient.invalidateQueries({ queryKey: ["quota-resets"] });
               return;
             }
             void queryClient.invalidateQueries({ queryKey: ["overview"] });

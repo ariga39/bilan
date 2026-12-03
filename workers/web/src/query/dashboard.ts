@@ -4,6 +4,8 @@ import type {
   OverviewResponse,
   QuotaHistoryResponse,
   QuotaHistoryInput,
+  QuotaResetsInput,
+  QuotaResetsResponse,
   WeeklyQuotaInput,
   WeeklyQuotaResponse,
   UsageRangeResponse,
@@ -26,6 +28,7 @@ export interface UsageRangeInput {
 export interface DashboardDataSource {
   overview(input: UsageInput): Promise<OverviewResponse>;
   range(input: UsageRangeInput): Promise<UsageRangeResponse>;
+  quotaResets(input: QuotaResetsInput): Promise<QuotaResetsResponse>;
   quotaHistory(input: QuotaHistoryInput): Promise<QuotaHistoryResponse>;
   weeklyQuota(input: WeeklyQuotaInput): Promise<WeeklyQuotaResponse>;
   history(provider: BalanceProvider, days: number): Promise<BalanceHistoryResponse>;
@@ -76,4 +79,13 @@ export const weeklyQuotaQueryOptions = (dataSource: DashboardDataSource, input: 
     queryKey: ["quota-weekly-value", input.source, input.weeks],
     queryFn: () => dataSource.weeklyQuota(input),
     staleTime: 60_000,
+  });
+
+const QUOTA_STALE_TIME = 5 * 60_000;
+
+export const quotaResetsQueryOptions = (dataSource: DashboardDataSource, input: QuotaResetsInput) =>
+  queryOptions({
+    queryKey: ["quota-resets", input],
+    queryFn: () => dataSource.quotaResets(input),
+    staleTime: QUOTA_STALE_TIME,
   });

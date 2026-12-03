@@ -2,6 +2,7 @@
 import {
   isQuotaHistoryWindow,
   isQuotaRange,
+  isQuotaResetLimit,
   isQuotaSource,
   isQuotaWeekCount,
   isUsageRangeWindow,
@@ -9,13 +10,19 @@ import {
   isValidTimeZone,
   isWeeklyQuotaSource,
 } from "@bilan/shared";
-import type { BalanceProvider, QuotaHistoryInput, WeeklyQuotaInput } from "@bilan/shared";
+import type {
+  BalanceProvider,
+  QuotaHistoryInput,
+  QuotaResetsInput,
+  WeeklyQuotaInput,
+} from "@bilan/shared";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
 
 import { isBalanceProvider } from "~/worker/queries";
 import { readBalanceHistory, readOverview, readUsageRange } from "~/worker/public-reads";
+import { getQuotaResets } from "~/worker/quota-resets";
 import { getQuotaHistory } from "~/worker/quota-history";
 import { getWeeklyQuotaValue } from "~/worker/quota-weekly-value";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "./dashboard";
@@ -89,7 +96,26 @@ const getWeeklyQuotaData = createServerFn({ method: "GET" })
     return getWeeklyQuotaValue(env.DB, data);
   });
 
+const getQuotaResetsData = createServerFn({ method: "GET" })
+  .validator((input: QuotaResetsInput) => {
+    if (
+      !isQuotaRange(input.range) ||
+      (input.source !== undefined && !isQuotaSource(input.source)) ||
+      (input.window !== undefined && !isQuotaHistoryWindow(input.window)) ||
+      (input.midCycleOnly !== undefined && typeof input.midCycleOnly !== "boolean") ||
+      (input.limit !== undefined && !isQuotaResetLimit(input.limit))
+    ) {
+      throw new Error("invalid_quota_query");
+    }
+    return input;
+  })
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    return getQuotaResets(env.DB, data);
+  });
+
 export const dashboardServerSource: DashboardDataSource = {
+  quotaResets: (input) => getQuotaResetsData({ data: input }),
   quotaHistory: (input) => getQuotaHistoryData({ data: input }),
   weeklyQuota: (input) => getWeeklyQuotaData({ data: input }),
   overview: (input) => getOverviewData({ data: input }),

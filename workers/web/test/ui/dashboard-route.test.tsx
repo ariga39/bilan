@@ -1,4 +1,9 @@
-import type { QuotaHistoryInput, WeeklyQuotaInput } from "@bilan/shared";
+import type {
+  QuotaHistoryInput,
+  QuotaReset,
+  QuotaResetsInput,
+  WeeklyQuotaInput,
+} from "@bilan/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -15,8 +20,8 @@ import {
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../src/query/dashboard";
 import { routeTree } from "../../src/routeTree.gen";
 
-type FixtureDataSource = Omit<DashboardDataSource, "quotaHistory" | "weeklyQuota"> &
-  Partial<Pick<DashboardDataSource, "quotaHistory" | "weeklyQuota">>;
+type FixtureDataSource = Omit<DashboardDataSource, "quotaHistory" | "weeklyQuota" | "quotaResets"> &
+  Partial<Pick<DashboardDataSource, "quotaHistory" | "weeklyQuota" | "quotaResets">>;
 
 function createRouterFor(
   dataSource: FixtureDataSource,
@@ -38,6 +43,7 @@ function createRouterFor(
           available_windows: [],
         }),
         weeklyQuota: async () => ({ generated_at: FIXED_NOW, series: [] }),
+        quotaResets: async () => ({ generated_at: FIXED_NOW, resets: [] }),
         ...dataSource,
       },
     },
@@ -211,6 +217,7 @@ describe("shipped dashboard route", () => {
             available_windows: [],
           }),
           weeklyQuota: async () => ({ generated_at: FIXED_NOW, series: [] }),
+          quotaResets: async () => ({ generated_at: FIXED_NOW, resets: [] }),
           ...dataSource,
         },
       },
@@ -372,7 +379,7 @@ describe("shipped dashboard route", () => {
   });
 });
 
-it("opens Quotas from the dashboard and updates quota history with the selected range", async () => {
+it("opens Google quotas and independently scopes the reset log to the selected range and filter", async () => {
   const generated_at = FIXED_NOW;
   const subject = {
     source: "agy",
@@ -382,6 +389,25 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   } as const;
   const historyCalls: Array<QuotaHistoryInput> = [];
   const weeklyCalls: Array<WeeklyQuotaInput> = [];
+  const resetCalls: Array<QuotaResetsInput> = [];
+  const scheduled: QuotaReset = {
+    ...subject,
+    kind: "scheduled_reset",
+    reset_scope: null,
+    window_start: FIXED_NOW,
+    detected_at: FIXED_NOW,
+    before_remaining_percent: 14,
+    after_remaining_percent: 90,
+    before_resets_at: null,
+    after_resets_at: null,
+  };
+  const shortRefill: QuotaReset = {
+    ...scheduled,
+    bucket_id: "Claude pool",
+    slot: "five-hour",
+    kind: "mid_cycle_reset",
+    reset_scope: "partial",
+  };
   const dataSource = {
     overview: async (input: UsageInput) => buildPopulatedOverview(input.timezone, input.month),
 
@@ -411,33 +437,14 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
             ],
           },
         ],
-        resets:
-          input.window === "5h"
-            ? []
-            : [
-                {
-                  ...subject,
-                  kind: "scheduled_reset" as const,
-                  reset_scope: null,
-                  window_start: FIXED_NOW,
-                  detected_at: FIXED_NOW,
-                  before_remaining_percent: 14,
-                  after_remaining_percent: 90,
-                  before_resets_at: null,
-                  after_resets_at: null,
-                },
-                {
-                  ...subject,
-                  kind: "mid_cycle_reset" as const,
-                  reset_scope: "partial" as const,
-                  window_start: FIXED_NOW,
-                  detected_at: FIXED_NOW,
-                  before_remaining_percent: 70,
-                  after_remaining_percent: 98,
-                  before_resets_at: null,
-                  after_resets_at: null,
-                },
-              ],
+        resets: input.window === "5h" ? [] : [scheduled],
+      };
+    },
+    quotaResets: async (input: QuotaResetsInput) => {
+      resetCalls.push(input);
+      return {
+        generated_at,
+        resets: input.midCycleOnly ? [shortRefill] : [shortRefill, scheduled],
       };
     },
     weeklyQuota: async (input: WeeklyQuotaInput) => {
@@ -479,6 +486,10 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   expect(screen.getByRole("link", { name: "Quotas" }).getAttribute("aria-current")).toBe("page");
   expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
   expect(weeklyCalls).toEqual([{ source: "agy", weeks: 12 }]);
+  expect(screen.getByRole("heading", { name: "Google quotas" })).toBeTruthy();
+  expect(await screen.findByText("Google#1 · Claude pool · 5h")).toBeTruthy();
+  expect(resetCalls).toEqual([{ source: "agy", range: "30d", limit: 50 }]);
+  expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
   fireEvent.click(screen.getByRole("button", { name: "5h" }));
   expect(
     await screen.findByRole("group", {
@@ -496,11 +507,28 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   );
   expect(screen.getByText("Scheduled", { selector: "td span" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mid-cycle only" }));
-  expect(screen.queryByText("Scheduled", { selector: "td span" })).toBeNull();
-  expect(screen.getByText("Mid-cycle refill", { selector: "td span" })).toBeTruthy();
+  await waitFor(() => {
+    expect(resetCalls).toContainEqual({
+      source: "agy",
+      range: "30d",
+      limit: 50,
+      midCycleOnly: true,
+    });
+    expect(screen.queryByText("Scheduled", { selector: "td span" })).toBeNull();
+  });
+  expect(await screen.findByText("Mid-cycle refill", { selector: "td span" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "90d" }));
   await waitFor(() =>
     expect(historyCalls).toContainEqual({ source: "agy", range: "90d", window: "7d" }),
   );
+  await waitFor(() =>
+    expect(resetCalls).toContainEqual({
+      source: "agy",
+      range: "90d",
+      limit: 50,
+      midCycleOnly: true,
+    }),
+  );
+  expect(resetCalls).not.toContainEqual({ source: "agy", range: "90d", limit: 50 });
   expect(router.state.location.search).toMatchObject({ range: "90d", tz: "UTC" });
 });

@@ -6,6 +6,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_dev } from "wrangler";
 
@@ -1242,9 +1243,42 @@ describe("B3/B4 shipper to dashboard E2E", () => {
       expect(page.body).toContain("Usage breakdown for AGY · " + account);
     }
     expect(page.body).toContain(">Steps<");
+    const resetFixture = await httpCall(endpoint, {
+      method: "POST",
+      headers: { authorization: "Bearer " + TELEMETRE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({
+        schema_version: 1,
+        batch_seq: 1000,
+        quota_observations: (["agy", "codex"] as const).flatMap((source) =>
+          [30, 20].map((minutes) => ({
+            source,
+            sample_id: `reset-ssr-${source}-${minutes}`,
+            account: source === "agy" ? "account-a" : "acct-reset-codex",
+            sampled_at: utcSecond(new Date(Date.now() - minutes * 60_000)),
+            status: "ok",
+            windows: [
+              {
+                slot: "five-hour",
+                bucket_id: source === "agy" ? "short-reset-fixture" : "codex-reset-fixture",
+                window_duration_mins: 300,
+                used_percent: minutes === 30 ? 48 : 1,
+              },
+            ],
+          })),
+        ),
+      }),
+    });
+    expect(resetFixture.status, resetFixture.body).toBe(200);
     const quotasPage = await httpCall(baseUrl(web) + "/quotas?tz=UTC&range=30d");
     expect(quotasPage.status).toBe(200);
     expect(quotasPage.body).toContain("Google#2");
+    expect(quotasPage.body).toContain("<title>Google quotas · bilan</title>");
+    const resetTable = new JSDOM(quotasPage.body).window.document.querySelector(
+      '[aria-label="Reset events table"]',
+    );
+    expect(resetTable?.textContent).toContain("Google#2 · short-reset-fixture · 5h");
+    expect(resetTable?.textContent).toContain("Mid-cycle reset");
+    expect(quotasPage.body).not.toContain("codex-reset-fixture");
     expect(quotasPage.body).not.toContain("account-a");
     expect(quotasPage.body).not.toContain("00-quota-only");
   });

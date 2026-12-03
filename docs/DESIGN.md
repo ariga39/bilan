@@ -515,7 +515,7 @@ Overview, Usage, and weekly quota valuation use versioned D1 rates on the server
    - **Rolling intervals (`24h` / `7d` / `30d`)**: hour-bounded windows that include the current partial hour, with request or step counts, input/output tokens, weighted input-token cache hit rate, and hourly (`24h`) or daily (`7d`/`30d`) trends split by source, AGY account, accounting basis and unit kind. Missing/incompatible cache counters and zero denominators show unavailable, not `0%`.
    - **Codex** (`debitmetre`, by machine/model/effort) & **OpenCode Go** (`orihsus`, by identity/model) sortable breakdown tables for the selected rolling window, with detail, machine/identity and model views. The range API returns dimensional rows alongside time series for the same window, with separate token columns and explicit coverage.
    - AGY usage appears only when direct-push step buckets exist.
-5. **Quotas** shows implied weekly values for ChatGPT and Google subscription pools, quota remaining history with chart gaps at resets, and a reset log. See [Quota History & Implied Weekly Value Design](QUOTA_HISTORY_DESIGN.md) for the valuation and reset rules.
+5. **Google quotas** is the interim `/quotas` page. It shows Google (AGY) weekly values and quota history, with 5h charts loaded on demand. Its reset log requests up to 50 Google events for the selected range, covering weekly rollovers and mid-cycle events across windows. The mid-cycle filter applies before the limit. The planned routes add separate Google, ChatGPT and OpenCode Go views and a standalone reset log. See [Quota History & Implied Weekly Value Design](QUOTA_HISTORY_DESIGN.md).
 
 ---
 

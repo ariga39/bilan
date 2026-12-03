@@ -296,19 +296,21 @@ function AccountHistory({
   );
 }
 
-function ResetHistory({
+export function ResetHistory({
   resets,
   timezone,
-  history,
+  midCycleOnly,
+  onFilterChange,
+  updating,
+  error,
 }: {
   resets: Array<QuotaReset>;
   timezone: string;
-  history: Array<QuotaHistorySeries>;
+  midCycleOnly: boolean;
+  onFilterChange: (midCycleOnly: boolean) => void;
+  updating: boolean;
+  error?: boolean;
 }) {
-  const [filter, setFilter] = useState<"All" | "Mid-cycle only">("All");
-  const displayed =
-    filter === "All" ? resets : resets.filter((reset) => reset.kind === "mid_cycle_reset");
-  const windows = new Map(history.map((item) => [seriesKey(item), item]));
   const date = new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -316,14 +318,19 @@ function ResetHistory({
   });
   const time = (value: string | null) => (value === null ? "—" : date.format(Date.parse(value)));
   return (
-    <Card className="gap-2 p-4 sm:px-5">
+    <Card className="gap-2 p-4 sm:px-5" aria-busy={updating}>
       <SelectPills
         label="Reset events"
         values={["All", "Mid-cycle only"]}
-        current={filter}
-        onChange={setFilter}
+        current={midCycleOnly ? "Mid-cycle only" : "All"}
+        onChange={(filter) => onFilterChange(filter === "Mid-cycle only")}
       />
-      {displayed.length ? (
+      {updating && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Updating reset history…
+        </p>
+      )}
+      {resets.length ? (
         <div
           className="min-w-0 overflow-x-auto rounded-md focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
@@ -341,15 +348,9 @@ function ResetHistory({
               </tr>
             </thead>
             <tbody>
-              {displayed.map((reset) => {
+              {resets.map((reset) => {
                 const key = seriesKey(reset);
-                const item = windows.get(key);
-                const eventWindow =
-                  item && isWeeklyWindow(item)
-                    ? "7d"
-                    : item?.window_duration_mins === 300
-                      ? "5h"
-                      : windowName(reset.slot);
+                const eventWindow = windowName(reset.slot);
                 return (
                   <tr key={`${key}:${reset.detected_at}:${reset.kind}`}>
                     <td className={TIME}>
@@ -389,11 +390,11 @@ function ResetHistory({
             </tbody>
           </table>
         </div>
-      ) : (
+      ) : !updating && !error ? (
         <p className="px-2 py-2 text-xs text-muted-foreground">
           No reset events in this selection.
         </p>
-      )}
+      ) : null}
     </Card>
   );
 }
@@ -406,6 +407,11 @@ export function QuotasDashboard({
   shortPending,
   shortError,
   onRequestShort,
+  resetEvents,
+  resetPending,
+  resetError,
+  midCycleOnly,
+  onResetFilterChange,
   refreshError,
   onRangeChange,
   onTimezoneChange,
@@ -417,13 +423,22 @@ export function QuotasDashboard({
   shortPending: boolean;
   shortError: boolean;
   onRequestShort: () => void;
+  resetEvents: Array<QuotaReset>;
+  resetPending: boolean;
+  resetError: boolean;
+  midCycleOnly: boolean;
+  onResetFilterChange: (midCycleOnly: boolean) => void;
   refreshError: boolean;
   onRangeChange: (range: QuotaRange) => void;
   onTimezoneChange: (timezone: string) => void;
 }) {
   const [selected, setSelected] = useState("All");
   const accounts = [
-    ...new Set([...weekly.series, ...history.available_windows].map((series) => series.account)),
+    ...new Set(
+      [...weekly.series, ...history.available_windows, ...resetEvents].map(
+        (series) => series.account,
+      ),
+    ),
   ].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const account = accounts.includes(selected) ? selected : "All";
   const matchesAccount = (item: { account: string }) =>
@@ -439,7 +454,9 @@ export function QuotasDashboard({
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-starlight-gold/25 bg-starlight-void/80 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="font-display text-base font-semibold text-starlight-parchment">Quotas</h2>
+          <h2 className="font-display text-base font-semibold text-starlight-parchment">
+            Google quotas
+          </h2>
           <SelectPills
             label="Quota accounts"
             values={["All", ...accounts]}
@@ -498,7 +515,19 @@ export function QuotasDashboard({
       </section>
       <section aria-label="Reset history">
         <SectionLabel icon={History} title="Reset history" />
-        <ResetHistory resets={resets} timezone={search.tz} history={series} />
+        {resetError && (
+          <p role="status" className="mb-2 text-xs text-starlight-gold">
+            Reset history could not be loaded.
+          </p>
+        )}
+        <ResetHistory
+          resets={resetEvents.filter(matchesAccount)}
+          timezone={search.tz}
+          midCycleOnly={midCycleOnly}
+          onFilterChange={onResetFilterChange}
+          updating={resetPending}
+          error={resetError}
+        />
       </section>
     </div>
   );

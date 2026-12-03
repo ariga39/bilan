@@ -152,7 +152,11 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 
 ## 6. `/quotas` Page Layout
 
-Aligned with the Starlight Grimoire theme and `/usage` controls, keeping UI copy minimal without forced explanatory paragraphs:
+**Interim PR1.** `/quotas` is titled **Google quotas** and uses `source=agy` for charts, valuation, and reset history. The reset log independently requests the newest 50 Google events for the selected range. It includes weekly rollovers and mid-cycle events across windows, even when 5h chart data has not loaded. **Mid-cycle only** filters before the limit.
+
+**Planned routing.** `/quotas` opens `/quotas/google`. Google, ChatGPT, and OpenCode Go each have their own quota history view. `/quotas/resets` provides the cross-platform reset log, defaulting to the newest 50 events in seven days.
+
+The planned quota views share the Starlight Grimoire theme and `/usage` controls.
 
 1. **Unified top toolbar**:
    - Left: `Quotas` title + source/account filter pills (`All`, `ChatGPT#1`, `Google#1`, `Go#1`, …).
