@@ -29,15 +29,15 @@ The Storybook toolbar provides two presets:
 - **Mobile (390 × 844)**
 
 The `Dashboard/Overview/Default` story starts at Desktop. The
-`Dashboard/Overview/Mobile` and `Dashboard/Usage/Mobile` stories pin the Mobile
+`Dashboard/Overview/Mobile`, `Dashboard/Usage/Mobile` and `Dashboard/Quotas/Mobile` stories pin the Mobile
 preset so they can be opened directly.
 
 ## Scenarios
 
 Stories live in
 [`workers/web/src/client/stories/Overview.stories.tsx`](../workers/web/src/client/stories/Overview.stories.tsx)
-and
 [`workers/web/src/client/stories/Usage.stories.tsx`](../workers/web/src/client/stories/Usage.stories.tsx)
+and [`Quotas.stories.tsx`](../workers/web/src/client/stories/Quotas.stories.tsx)
 (sharing [`story-router.tsx`](../workers/web/src/client/stories/story-router.tsx)).
 Each story uses the actual TanStack Router route tree with memory history and a
 request-scoped TanStack Query client. A synthetic `DashboardDataSource` supplies
@@ -74,6 +74,14 @@ Storybook pins `Date` so relative ages and the default month do not drift.
 | `Approximate timezone` | The Asia/Kolkata non-whole-hour attribution notice                                |
 | `Empty`                | A labelled rolling range with no rows                                             |
 
+### Quotas (`Dashboard/Quotas`)
+
+`Google` covers multiple accounts. `ChatGPT` includes a cycle with insufficient
+samples for a weekly estimate. `OpenCode Go` shows key history and `Resets`
+shows the independent event log. `Mobile` and `Empty` exercise the Google view.
+
+### Fixtures
+
 The fixtures in
 [`workers/web/src/client/stories/fixtures.ts`](../workers/web/src/client/stories/fixtures.ts)
 are synthetic and deterministic. They use the fixed clock
@@ -100,7 +108,7 @@ future-anomalous timestamp.
    `workers/web/src/client/stories/scenarios.ts`. Loading, empty, and failure
    behavior lives in `createDataSource` in `story-router.tsx`; extend that
    switch instead of adding a duplicate option list.
-3. Export a story in `Overview.stories.tsx` or `Usage.stories.tsx`:
+3. Export a story in the matching dashboard's `.stories.tsx` file:
 
    ```tsx
    export const PartialHistory: Story = {
