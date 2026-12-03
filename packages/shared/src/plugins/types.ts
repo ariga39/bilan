@@ -30,6 +30,11 @@ export interface RateModelLookup {
   model: string;
 }
 
+export interface UsageIdentity {
+  model: string;
+  effort: string;
+}
+
 export interface SubscriptionPlugin<Id extends string = string> {
   readonly id: Id;
   /** URL route slug for /quotas/$source (e.g. "chatgpt", "google", "opencode"). */
@@ -70,6 +75,8 @@ export interface SubscriptionPlugin<Id extends string = string> {
     readonly legacyUnattributedAccounts?: ReadonlyArray<string>;
     /** Pricing providers synced from models.dev for this source. */
     readonly rateProviders: ReadonlyArray<string>;
+    /** Provider-specific usage model/effort normalization for reader projections. */
+    normalizeUsage?(usage: UsageIdentity): UsageIdentity;
     /** Models excluded from both API-equivalent pricing and coverage. */
     isExcludedFromValuation(rawModel: string): boolean;
     /** Normalize raw model string to { provider, model } for rate lookup, or null if unsupported. */

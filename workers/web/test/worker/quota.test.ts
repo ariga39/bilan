@@ -1,4 +1,5 @@
 import type { OverviewResponse, QuotaResponse } from "@bilan/shared";
+import { createDb } from "@bilan/shared/db";
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -151,7 +152,7 @@ describe("B3 quota read query", () => {
       ],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
 
     expect(body.generated_at).toBe(NOW.toISOString());
     expect(body.subjects.map((subject) => subject.account)).toEqual(["fp_a", "fp_b"]);
@@ -206,7 +207,7 @@ describe("B3 quota read query", () => {
       windows: [{ slot: "rolling", usedPercent: 20, remainingPercent: 80 }],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const subject = body.subjects[0];
 
     expect(subject?.latest_valid?.sample_id).toBe("same-second-new");
@@ -246,7 +247,7 @@ describe("B3 quota read query", () => {
       windows: [{ slot: "rolling", usedPercent: 99, remainingPercent: 1 }],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
 
     const failed = byAccount.get("fp_error");
@@ -315,7 +316,7 @@ describe("B3 quota read query", () => {
       ],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const subject = body.subjects.find(
       (candidate) => candidate.source === "agy" && candidate.account === "agy-main",
     );
@@ -358,7 +359,7 @@ describe("B3 quota read query", () => {
       errorSummary: "timeout",
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
 
     const onlyFuture = byAccount.get("agy-future-only");
@@ -400,7 +401,7 @@ describe("B3 quota read query", () => {
       windows: [{ slot: "rolling", usedPercent: 99, remainingPercent: 1 }],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
 
     const onlyError = byAccount.get("fp_only_error");
@@ -431,7 +432,7 @@ describe("B3 quota read query", () => {
       windows: [{ slot: "rolling", usedPercent: 10, remainingPercent: 90 }],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
     expect(byAccount.get("fp_stale")?.latest_valid?.is_stale).toBe(true);
     expect(byAccount.get("fp_fresh")?.latest_valid?.is_stale).toBe(false);
@@ -499,7 +500,7 @@ describe("B3 quota read query", () => {
       ],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const byAccount = new Map(body.subjects.map((subject) => [subject.account, subject]));
     expect(byAccount.get("acct-fresh")?.latest_valid?.is_stale).toBe(false);
     expect(byAccount.get("acct-epoch")?.latest_valid?.is_stale).toBe(false);
@@ -817,7 +818,7 @@ describe("B3 quota read query", () => {
       windows: [{ slot: "rolling", usedPercent: 12, remainingPercent: 88, label: "go-key-1" }],
     });
 
-    const body = await getQuotaOverview(env.DB, NOW);
+    const body = await getQuotaOverview(createDb(env.DB), NOW);
     const serialized = JSON.stringify(body);
 
     expect(serialized).toContain("fp_a");

@@ -1,5 +1,4 @@
 import {
-  SUBSCRIPTION_PLUGINS,
   anonymizeUsageAccounts,
   buildDashboardAccountLabels,
   dashboardQuotaSubjects,
@@ -14,22 +13,9 @@ import type {
 } from "@bilan/shared";
 import { balanceSnapshots, quotaObservations, usageBuckets } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
-import { and, eq, gt, notInArray, or } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 
-const accountUsageFilter = or(
-  ...SUBSCRIPTION_PLUGINS.filter((plugin) => plugin.usage.hasPerAccountUsage).map((plugin) => {
-    const legacy =
-      "legacyUnattributedAccounts" in plugin.usage
-        ? plugin.usage.legacyUnattributedAccounts
-        : undefined;
-    return and(
-      eq(usageBuckets.source, plugin.id),
-      (legacy?.length ?? 0) === 0
-        ? undefined
-        : notInArray(usageBuckets.account, [...(legacy ?? [])]),
-    );
-  }),
-);
+import { accountUsageFilter } from "./account-attribution";
 
 function isLegacyUnattributedAccount(row: { source: string; account: string }): number {
   return Number(
