@@ -1,4 +1,4 @@
-import { isWeeklyWindow, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
+import { isFiveHourWindow, QUOTA_HISTORY_WINDOWS } from "@bilan/shared";
 import type {
   QuotaHistoryResponse,
   QuotaHistorySeries,
@@ -61,10 +61,9 @@ export function quotaHistoryFixture(
   const start = now - Number.parseInt(range, 10) * 24 * HOUR;
   const series: Array<QuotaHistorySeries> = [];
   const resets: Array<QuotaReset> = [];
-  for (const identity of [
-    ...weeklyPools(scenario),
-    ...(scenario === "multi-account" ? [go] : []),
-  ].filter((item) => item.source === source)) {
+  for (const identity of [...weeklyPools(scenario), ...(scenario === "empty" ? [] : [go])].filter(
+    (item) => item.source === source,
+  )) {
     const points: QuotaHistorySeries["points"] = [];
     const mid =
       scenario === "mid-cycle" &&
@@ -137,7 +136,21 @@ export function quotaHistoryFixture(
       }
     }
     series.push({ ...identity, window_duration_mins: 10_080, points });
-    if (identity.bucket_id !== "Claude and GPT models") {
+    if (identity.source === "opencode") {
+      series.push({
+        ...identity,
+        slot: "rolling",
+        window_duration_mins: null,
+        points: [92, 87, 89, 78, 70].map((remaining_percent, index) => ({
+          sampled_at: timestamp(index - 4),
+          remaining_percent,
+          used_percent: 100 - remaining_percent,
+          resets_at: null,
+          status: "ok",
+          reset_before: false,
+        })),
+      });
+    } else if (identity.bucket_id !== "Claude and GPT models") {
       series.push({
         ...identity,
         slot: "five-hour",
@@ -156,12 +169,12 @@ export function quotaHistoryFixture(
   const kinds = new Map<string, Set<QuotaHistoryWindow>>();
   for (const item of series) {
     const windows = kinds.get(item.account) ?? new Set<QuotaHistoryWindow>();
-    windows.add(isWeeklyWindow(item) ? "7d" : "5h");
+    windows.add(historyWindow(item));
     kinds.set(item.account, windows);
   }
   return {
     generated_at: FIXED_NOW,
-    series: series.filter((item) => window === (isWeeklyWindow(item) ? "7d" : "5h")),
+    series: series.filter((item) => window === historyWindow(item)),
     resets:
       window === "7d" ? resets.sort((a, b) => b.detected_at.localeCompare(a.detected_at)) : [],
     available_windows: Array.from(kinds, ([account, windows]) => ({
@@ -170,6 +183,13 @@ export function quotaHistoryFixture(
       windows: QUOTA_HISTORY_WINDOWS.filter((kind) => windows.has(kind)),
     })),
   };
+}
+
+function historyWindow(item: QuotaHistorySeries): QuotaHistoryWindow {
+  if (item.slot === "rolling") {
+    return "rolling";
+  }
+  return isFiveHourWindow(item) ? "5h" : "7d";
 }
 
 export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQuotaResponse {

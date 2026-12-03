@@ -1,3 +1,4 @@
+import { effectiveRemaining } from "@bilan/shared";
 import type { QuotaSubject, QuotaWindow } from "@bilan/shared";
 
 import { formatDateTime, formatNumber, formatSpan } from "./format";
@@ -25,16 +26,6 @@ export function sourceMeta(source: string): SourceMeta {
     default:
       return { label: source };
   }
-}
-
-export function effectiveRemaining(window: QuotaWindow): number | null {
-  if (window.remaining_percent !== null) {
-    return Math.max(0, Math.min(100, window.remaining_percent));
-  }
-  if (window.used_percent !== null) {
-    return Math.max(0, Math.min(100, 100 - window.used_percent));
-  }
-  return null;
 }
 
 export function primaryPercent(value: number | null): string {
@@ -129,23 +120,6 @@ export function windowTitle(window: QuotaWindow): string {
     parts.push(`Resets ${formatDateTime(reset.at)}`);
   }
   return parts.join(" · ");
-}
-
-export function windowLabel(window: QuotaWindow): string {
-  if (window.label && window.label !== window.slot) {
-    return window.label;
-  }
-  return window.slot;
-}
-
-export function isWeeklyWindow(window: QuotaWindow): boolean {
-  const label = windowLabel(window).toLowerCase();
-  return window.slot === "weekly" || label.includes("week") || label === "1w";
-}
-
-export function isFiveHourWindow(window: QuotaWindow): boolean {
-  const label = windowLabel(window).toLowerCase();
-  return window.slot === "five-hour" || label === "5h" || label.includes("5h");
 }
 
 export function subjectLowestRemaining(subject: QuotaSubject): number {

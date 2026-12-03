@@ -1,16 +1,10 @@
+import { effectiveRemaining, windowLabel } from "@bilan/shared";
 import type { QuotaWindow } from "@bilan/shared";
 import { AlertTriangle, Clock3 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/format";
-import {
-  effectiveRemaining,
-  gemColor,
-  primaryPercent,
-  resetDetails,
-  windowLabel,
-  windowTitle,
-} from "@/lib/quota";
+import { gemColor, primaryPercent, resetDetails, windowTitle } from "@/lib/quota";
 import { cn } from "@/lib/utils";
 
 const MANA_GEMS = 10;

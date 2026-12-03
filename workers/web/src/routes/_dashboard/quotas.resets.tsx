@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { History } from "lucide-react";
 import { useState } from "react";
 
-import { DashboardErrorNotice, SectionLabel } from "@/components/dashboard-shell";
+import { DashboardErrorNotice, PageHeading } from "@/components/dashboard-shell";
 import { TimezoneSelect } from "@/components/timezone-select";
 import { ResetHistory } from "@/quotas";
 import { QUOTA_RESET_SCOPE, quotaResetsQueryOptions } from "../../query/dashboard";
@@ -35,10 +35,11 @@ function QuotaResetsRoute() {
     ),
   );
   return (
-    <section aria-label="Reset history">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-        <div className="flex-1">
-          <SectionLabel icon={History} title="Reset history" meta="Last 7 days" />
+    <section aria-label="Reset history" className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-starlight-gold/22 bg-starlight-void/80 px-4 py-3 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <PageHeading icon={History} title="Reset history" />
+          <span className="text-xs text-muted-foreground">Last 7 days</span>
         </div>
         <TimezoneSelect
           id="reset-timezone"

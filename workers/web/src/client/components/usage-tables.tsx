@@ -39,6 +39,7 @@ import {
   overallCoverageBasis,
 } from "@/lib/usage-summary";
 import { estimateLabel, estimateValue } from "@/lib/usage-value";
+import { SelectPills } from "@/components/ui/select-pills";
 import { cn } from "@/lib/utils";
 
 export function sourceAccent(source: string) {
@@ -441,28 +442,12 @@ export function RollingBreakdown({
             Rolling breakdown · {window}
           </CardTitle>
 
-          <div
-            role="group"
-            aria-label="Breakdown view"
-            className="inline-flex h-8 items-center rounded-full border border-starlight-gold/30 bg-starlight-night/90 p-0.5 text-xs"
-          >
-            {(["By machine", "By model", "Detail"] as const).map((option) => (
-              <button
-                type="button"
-                key={option}
-                aria-pressed={view === option}
-                onClick={() => setView(option)}
-                className={cn(
-                  "rounded-full px-2.5 py-0.5 text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  view === option
-                    ? "bg-gradient-to-r from-starlight-rose to-starlight-violet font-medium text-white shadow-[0_0_12px_rgba(244,114,182,0.45)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
+          <SelectPills
+            label="Breakdown view"
+            values={["By machine", "By model", "Detail"]}
+            current={view}
+            onChange={setView}
+          />
         </div>
       </CardHeader>
 

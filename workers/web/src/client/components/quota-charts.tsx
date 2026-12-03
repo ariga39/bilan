@@ -14,28 +14,21 @@ import {
   YAxis,
 } from "recharts";
 
+import { formatWholeUsd } from "@/lib/format";
+
 const TICKS = { fontSize: 11, fill: "var(--muted-foreground)" };
-const TOOLTIP = "rounded-lg border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg";
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
+const TOOLTIP =
+  "rounded-xl border border-starlight-gold/25 bg-starlight-night p-2.5 text-xs text-starlight-parchment shadow-lg";
 const percent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 export const formatPercent = (value: number | null) =>
   value === null ? "—" : `${percent.format(value)}%`;
-export const observedValue = (value: number | null) =>
-  value === null ? "NA" : value > 0 && value < 1 ? "<$1" : dollars.format(value);
-
 export function impliedValue(cycle: WeeklyQuotaCycle): string {
-  if (cycle.implied_weekly_usd === null) {
-    return "NA";
+  const value = cycle.implied_weekly_usd;
+  if (cycle.status === "partial" && value !== null) {
+    return `≥${formatWholeUsd(Math.floor(value))} (partial)`;
   }
-  if (cycle.status === "partial") {
-    return `≥${dollars.format(Math.floor(cycle.implied_weekly_usd))} (partial)`;
-  }
-  return dollars.format(cycle.implied_weekly_usd);
+  return formatWholeUsd(value);
 }
 
 export function resetLabel(reset: QuotaReset): string {
@@ -77,11 +70,13 @@ export function WeeklyValueChart({
             tick={TICKS}
             tickLine={false}
             axisLine={false}
-            tickFormatter={(value: number) => dollars.format(value)}
+            tickFormatter={formatWholeUsd}
           />
           <Tooltip
-            content={({ active, label: start }) => {
-              const cycle = cycles.find((item) => item.started_at === start);
+            filterNull={false}
+            content={({ active, payload }) => {
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original cycle.
+              const cycle = payload[0]?.payload as WeeklyQuotaCycle | undefined;
               if (!active || !cycle) {
                 return null;
               }
@@ -128,6 +123,13 @@ export function WeeklyValueChart({
   );
 }
 
+interface RemainingPoint {
+  time: number;
+  remaining: number | null;
+  resetsAt?: string | null;
+  event?: QuotaReset | undefined;
+}
+
 export function RemainingChart({
   series,
   resets,
@@ -139,14 +141,32 @@ export function RemainingChart({
   timezone: string;
   label: string;
 }) {
-  const points: Array<{ time: number; remaining: number | null; resetsAt: string | null }> = [];
+  const points: Array<RemainingPoint> = [];
+  // History resets arrive newest first; attach them while walking samples oldest first.
+  let nextReset = resets.length - 1;
   for (const sample of series.points) {
     const time = Date.parse(sample.sampled_at);
     const previous = points.at(-1);
     if (sample.reset_before && previous) {
-      points.push({ time: (previous.time + time) / 2, remaining: null, resetsAt: null });
+      points.push({ time: (previous.time + time) / 2, remaining: null });
     }
-    points.push({ time, remaining: effectiveRemaining(sample), resetsAt: sample.resets_at });
+    let event: QuotaReset | undefined;
+    for (let reset = resets[nextReset]; reset; reset = resets[nextReset]) {
+      const detected = Date.parse(reset.detected_at);
+      if (detected > time) {
+        break;
+      }
+      if (!event && detected === time) {
+        event = reset;
+      }
+      nextReset -= 1;
+    }
+    points.push({
+      time,
+      remaining: effectiveRemaining(sample),
+      resetsAt: sample.resets_at,
+      event,
+    });
   }
   const date = new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium",
@@ -162,8 +182,6 @@ export function RemainingChart({
   const last = points.at(-1)?.time;
   const ticks =
     first !== undefined && last !== undefined && last - first < 86_400_000 ? date : tickDate;
-  const resetsAtTime = new Map(resets.map((reset) => [Date.parse(reset.detected_at), reset]));
-  const samplesAtTime = new Map(points.map((point) => [point.time, point]));
   return (
     <div role="group" aria-label={`${label} remaining quota chart`} className="h-44 min-w-0">
       <ResponsiveContainer initialDimension={{ width: 300, height: 176 }}>
@@ -191,21 +209,18 @@ export function RemainingChart({
           />
           <Tooltip
             filterNull={false}
-            content={({ active, label: value }) => {
-              if (!active || typeof value !== "number") {
-                return null;
-              }
-              const point = samplesAtTime.get(value);
-              const event = resetsAtTime.get(value);
-              if (!point || point.remaining === null) {
+            content={({ active, payload }) => {
+              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original point.
+              const point = payload[0]?.payload as RemainingPoint | undefined;
+              if (!active || !point || point.remaining === null) {
                 return null;
               }
               return (
                 <div className={TOOLTIP}>
-                  <p>{date.format(value)}</p>
+                  <p>{date.format(point.time)}</p>
                   <p className="text-starlight-blush">{formatPercent(point.remaining)} remaining</p>
                   {point.resetsAt && <p>Next reset {date.format(Date.parse(point.resetsAt))}</p>}
-                  {event && <p>{resetLabel(event)}</p>}
+                  {point.event && <p>{resetLabel(point.event)}</p>}
                 </div>
               );
             }}

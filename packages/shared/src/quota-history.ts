@@ -76,13 +76,39 @@ export function effectiveUsed(point: Percentages): number | null {
   );
 }
 
-export function isWeeklyWindow(window: {
+const WEEKLY_SLOTS = new Set(["weekly", "7d", "gemini-weekly", "3p-weekly"]);
+const FIVE_HOUR_SLOTS = new Set(["short", "five-hour", "5h"]);
+
+interface WindowDescriptor {
   window_duration_mins: number | null;
   slot: string;
-}): boolean {
-  return window.window_duration_mins === null
-    ? ["weekly", "7d", "gemini-weekly", "3p-weekly"].includes(window.slot)
-    : window.window_duration_mins === 10_080;
+  label?: string | null;
+}
+
+export function windowLabel(window: Pick<WindowDescriptor, "slot" | "label">): string {
+  return window.label || window.slot;
+}
+
+export function isWeeklyWindow(window: WindowDescriptor): boolean {
+  if (window.window_duration_mins !== null) {
+    return window.window_duration_mins === 10_080;
+  }
+  const label = windowLabel(window).toLowerCase();
+  return WEEKLY_SLOTS.has(window.slot) || label.includes("week") || label === "1w";
+}
+
+export function isFiveHourWindow(window: WindowDescriptor): boolean {
+  if (window.window_duration_mins !== null) {
+    return window.window_duration_mins === 300;
+  }
+  return FIVE_HOUR_SLOTS.has(window.slot) || windowLabel(window).toLowerCase().includes("5h");
+}
+
+export function quotaHistoryWindowLabel(slot: string): string {
+  if (WEEKLY_SLOTS.has(slot)) {
+    return "7d";
+  }
+  return FIVE_HOUR_SLOTS.has(slot) ? "5h" : slot;
 }
 
 export interface QuotaHistoryPoint extends Percentages {

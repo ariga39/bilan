@@ -1,5 +1,6 @@
 import { dashboardQuotaSubjects } from "@bilan/shared";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   buildAgyMixedRange,
@@ -10,6 +11,47 @@ import {
   FIXED_NOW,
   FIXTURE_MONTH,
 } from "@/stories/fixtures";
+import { StoryRouter } from "@/stories/story-router";
+
+afterEach(cleanup);
+
+it.each([
+  ["google", "Google", "Google#1"],
+  ["chatgpt", "ChatGPT", "ChatGPT#1"],
+  ["opencode", "OpenCode Go", "Go#1"],
+  ["resets", "Resets", "Reset history"],
+] as const)(
+  "renders the %s quota story without server credentials",
+  async (quotaView, label, heading) => {
+    render(<StoryRouter view="quotas" scenario="populated" quotaView={quotaView} />);
+
+    const content =
+      quotaView === "resets"
+        ? screen
+        : within(await screen.findByRole("region", { name: "Quota remaining history" }));
+    expect(await content.findByRole("heading", { name: heading })).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Quota views" });
+    expect(within(nav).getByRole("link", { name: label }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    if (quotaView === "resets") {
+      const log = await screen.findByRole("region", { name: "Reset events table" });
+      const table = within(log).getByRole("table");
+      expect(within(table).getAllByText(/Google#1/u).length).toBeGreaterThan(0);
+      expect(within(table).getByText(/ChatGPT#1/u)).toBeTruthy();
+      expect(within(table).getByText(/Go#1/u)).toBeTruthy();
+    }
+  },
+);
+
+it("renders the empty quota story without account or window controls", async () => {
+  render(<StoryRouter view="quotas" scenario="empty" />);
+
+  expect(await screen.findByText("No quota history")).toBeTruthy();
+  expect(screen.getByText("No weekly values")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Quota accounts" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
+});
 
 describe("Storybook fixtures", () => {
   it("returns usage rows only for the fixture month while keeping live balances and quotas", () => {

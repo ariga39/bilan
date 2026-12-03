@@ -1,12 +1,7 @@
 import { Link, Outlet, createFileRoute, useMatches } from "@tanstack/react-router";
 
-import {
-  PILL_BUTTON_ACTIVE,
-  PILL_BUTTON_BASE,
-  PILL_BUTTON_IDLE,
-  PILL_GROUP_CLASS,
-} from "../../client/components/usage-section";
-import { cn } from "../../client/lib/utils";
+import { SelectPill, SelectPillGroup } from "@/components/ui/select-pills";
+
 import { QUOTA_PLATFORMS } from "../../search";
 
 export const Route = createFileRoute("/_dashboard/quotas")({
@@ -20,39 +15,31 @@ function QuotaLayout() {
   const active = pathname.split("/")[2];
   return (
     <>
-      <nav
-        aria-label="Quota views"
-        className={cn(PILL_GROUP_CLASS, "h-auto min-h-8 w-fit flex-wrap")}
-      >
+      <SelectPillGroup as="nav" label="Quota views">
         {QUOTA_PLATFORMS.map(({ slug, label }) => (
+          <SelectPill key={slug} selected={active === slug} asChild>
+            <Link
+              to="/quotas/$source"
+              params={{ source: slug }}
+              search={search}
+              preload={false}
+              aria-current={active === slug ? "page" : undefined}
+            >
+              {label}
+            </Link>
+          </SelectPill>
+        ))}
+        <SelectPill selected={active === "resets"} asChild>
           <Link
-            key={slug}
-            to="/quotas/$source"
-            params={{ source: slug }}
+            to="/quotas/resets"
             search={search}
             preload={false}
-            aria-current={active === slug ? "page" : undefined}
-            className={cn(
-              PILL_BUTTON_BASE,
-              active === slug ? PILL_BUTTON_ACTIVE : PILL_BUTTON_IDLE,
-            )}
+            aria-current={active === "resets" ? "page" : undefined}
           >
-            {label}
+            Resets
           </Link>
-        ))}
-        <Link
-          to="/quotas/resets"
-          search={search}
-          preload={false}
-          aria-current={active === "resets" ? "page" : undefined}
-          className={cn(
-            PILL_BUTTON_BASE,
-            active === "resets" ? PILL_BUTTON_ACTIVE : PILL_BUTTON_IDLE,
-          )}
-        >
-          Resets
-        </Link>
-      </nav>
+        </SelectPill>
+      </SelectPillGroup>
       <Outlet />
     </>
   );
