@@ -3,7 +3,7 @@ import { usageBuckets as usage } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, eq, gt, gte, lt, notInArray, sql } from "drizzle-orm";
 
-import { subscriptionPlugin } from "../plugins";
+import { subscriptionPlugin } from "../../plugins";
 
 export function weeklyUsage(database: BilanDb, source: string, start: Date, now: Date) {
   const plugin = subscriptionPlugin(source);

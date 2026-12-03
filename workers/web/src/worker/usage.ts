@@ -7,6 +7,7 @@ import {
   rollingHourRangeUtc,
   usageRangeHours,
   utcSecondIso,
+  ageSeconds,
 } from "@bilan/shared";
 import type {
   MonthlyUsage,
@@ -24,10 +25,9 @@ import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, gt, gte, lt, lte, max, sql } from "drizzle-orm";
 
 import { subscriptionPlugin } from "../plugins";
-import { accountUsageFilter } from "./account-attribution";
+import { accountUsageFilter } from "./dashboard-accounts";
 import { loadRateBook } from "./rates";
 import type { ValueBucket } from "./rates";
-import { ageSeconds } from "./time";
 
 interface UsageAggregateRow {
   account: string | null;

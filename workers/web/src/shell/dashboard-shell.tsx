@@ -5,7 +5,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { DashboardView, TimezoneSearch } from "../../search";
+import type { DashboardView, TimezoneSearch } from "../search";
 
 function NavLink({
   to,

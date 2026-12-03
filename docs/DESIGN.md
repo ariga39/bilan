@@ -477,6 +477,14 @@ bilan/
 ├── workers/
 │   ├── ingest/                 # bilan-ingest (Hono POST /api/v1/ingest + Cron pullers)
 │   └── web/                    # bilan-web (TanStack Start SSR + Hono GET /api/v1/*)
+│       └── src/
+│           ├── pages/          # Overview, Usage, Quotas page composition
+│           ├── shell/          # Dashboard shell, navigation, refresh/error states
+│           ├── stories/        # Storybook stories and synthetic fixtures
+│           ├── styles.css      # Tailwind entry with workspace @source globs
+│           ├── routes/         # TanStack file routes
+│           ├── query/          # TanStack Query/server-function glue
+│           └── worker/quota/   # Quota read/projection modules
 └── shippers/                   # Standalone Python 3 stdlib shippers for source hosts
     ├── common.py               # Shared HTTPS push client, lockfile, batch_seq, retry
     ├── debitmetre.py

@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { HeadContent, Outlet, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
 
-import appCss from "../client/index.css?url";
+import appCss from "../styles.css?url";
 import type { DashboardDataSource } from "../query/dashboard";
 
 export const Route = createRootRouteWithContext<{

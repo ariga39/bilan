@@ -10,7 +10,7 @@ import {
   projectUsageRange,
 } from "./dashboard-accounts";
 import { loadProducers, producerIntervals, toProducerHealth } from "./producers";
-import { getQuotaOverview } from "./quota";
+import { getQuotaOverview } from "./quota/index";
 import { getMonthlyUsage, getUsageRange } from "./usage";
 
 export async function readOverview(db: D1Database, input: { timezone: string; month: string }) {

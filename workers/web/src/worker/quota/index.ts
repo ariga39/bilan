@@ -4,6 +4,7 @@ import {
   createDb,
 } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
+import { ageSeconds, parseTimestamp } from "@bilan/shared";
 import type {
   QuotaAnomaly,
   QuotaAttempt,
@@ -16,8 +17,8 @@ import type {
 import { and, asc, desc, eq, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { dashboardAccountLabels, projectQuotaOverview } from "./dashboard-accounts";
-import type { Env } from "./types";
+import { dashboardAccountLabels, projectQuotaOverview } from "../dashboard-accounts";
+import type { Env } from "../types";
 
 const PASSIVE_STALE_AFTER_SECONDS = 24 * 60 * 60;
 const MAX_ANOMALIES_PER_SUBJECT = 5;
@@ -34,22 +35,6 @@ function anomalyExpression() {
       OR julianday(${observations.sampledAt}) > julianday(${observations.ingestedAt}) + (${CLOCK_SKEW_TOLERANCE_SECONDS} / 86400.0)
     THEN 1 ELSE 0
   END`;
-}
-
-function parseTimestamp(value: string | null): number | null {
-  if (value === null) {
-    return null;
-  }
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
-function ageSeconds(nowMs: number, timestamp: string | null): number | null {
-  const parsed = parseTimestamp(timestamp);
-  if (parsed === null) {
-    return null;
-  }
-  return Math.max(0, Math.round((nowMs - parsed) / 1000));
 }
 
 function resetSeconds(nowMs: number, timestamp: string | null): number | null {

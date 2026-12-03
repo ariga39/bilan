@@ -2,7 +2,7 @@ import { isQuotaRange, isUsageRangeWindow } from "@bilan/shared";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, createFileRoute, redirect, useMatches } from "@tanstack/react-router";
 
-import { DashboardHeader } from "@/components/dashboard-shell";
+import { DashboardHeader } from "@/shell/dashboard-shell";
 import { isQuotaSource, subscriptionPluginBySlug } from "../plugins";
 import {
   DEFAULT_QUOTA_RANGE,

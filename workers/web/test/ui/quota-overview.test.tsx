@@ -3,7 +3,7 @@ import { dashboardQuotaSubjects } from "@bilan/shared";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { QuotaCards as QuotaOverview } from "@/overview";
+import { QuotaCards as QuotaOverview } from "@/pages/overview";
 import { subscriptionPlugin } from "../../src/plugins";
 import { buildPopulatedOverview, FIXED_NOW, FIXTURE_MONTH } from "@/stories/fixtures";
 

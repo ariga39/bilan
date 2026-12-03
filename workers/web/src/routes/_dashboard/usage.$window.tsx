@@ -2,8 +2,8 @@ import { isUsageRangeWindow } from "@bilan/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
-import { UsageDashboard } from "@/usage";
+import { DashboardErrorNotice, DashboardPending } from "@/shell/dashboard-shell";
+import { UsageDashboard } from "@/pages/usage";
 import { usageRangeQueryOptions } from "../../query/dashboard";
 import { displayTimezone } from "../../search";
 

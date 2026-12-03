@@ -1,7 +1,7 @@
 import { install } from "@sinonjs/fake-timers";
 import type { Preview } from "@storybook/react-vite";
 
-import "../src/client/index.css";
+import "../src/styles.css";
 
 // The dashboard renders relative sample ages; pin Date for every story.
 install({ now: Date.UTC(2026, 10, 27, 12, 0, 0), toFake: ["Date"] });

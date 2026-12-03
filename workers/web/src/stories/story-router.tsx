@@ -17,7 +17,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { useMemo } from "react";
 
-import { DashboardPending } from "@/components/dashboard-shell";
+import { DashboardPending } from "@/shell/dashboard-shell";
 
 import {
   buildAgyMixedRange,
@@ -36,12 +36,12 @@ import { quotaHistoryFixture, weeklyQuotaFixture } from "./quota-fixtures";
 import type { QuotaStory } from "./quota-fixtures";
 import type { StorybookScenario } from "./scenarios";
 import { buildScenarioOverview } from "./scenarios";
-import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../query/dashboard";
-import { quotaTabDescriptors } from "../../client-plugins";
-import { subscriptionPlugin } from "../../plugins";
-import type { BalanceProvider, QuotaSourceSlug } from "../../plugins";
-import { usageHref } from "../../search";
-import { routeTree } from "../../routeTree.gen";
+import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../query/dashboard";
+import { quotaTabDescriptors } from "../client-plugins";
+import { subscriptionPlugin } from "../plugins";
+import type { BalanceProvider, QuotaSourceSlug } from "../plugins";
+import { usageHref } from "../search";
+import { routeTree } from "../routeTree.gen";
 
 // Storybook owns the iframe document. Mount only the matched page inside its canvas.
 routeTree.update({ component: Outlet });

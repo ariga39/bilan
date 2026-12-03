@@ -10,8 +10,8 @@ import { quotaObservations as observations, quotaWindows as windows } from "@bil
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, isNotNull, notInArray, or, sql } from "drizzle-orm";
 
-import { subscriptionPlugin } from "../plugins";
-import { dashboardAccountLabels, publicQuotaSeries } from "./dashboard-accounts";
+import { subscriptionPlugin } from "../../plugins";
+import { dashboardAccountLabels, publicQuotaSeries } from "../dashboard-accounts";
 import {
   DAY_MS,
   detectQuotaReset,
@@ -23,11 +23,11 @@ import {
   sampleFields,
   validObservations,
   weeklyWindow,
-} from "./quota-observations";
-import type { QuotaSample } from "./quota-observations";
-import { weeklyUsage } from "./quota-weekly-usage";
-import { loadRateBook } from "./rates";
-import type { ValueBucket } from "./rates";
+} from "./observations";
+import type { QuotaSample } from "./observations";
+import { weeklyUsage } from "./weekly-usage";
+import { loadRateBook } from "../rates";
+import type { ValueBucket } from "../rates";
 
 type Usage = Awaited<ReturnType<typeof weeklyUsage>>[number];
 

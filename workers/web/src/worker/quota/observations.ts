@@ -8,7 +8,7 @@ import type {
 import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
 import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
-import { QUOTA_SOURCES } from "../plugins";
+import { QUOTA_SOURCES } from "../../plugins";
 
 export const DAY_MS = 86_400_000;
 export type QuotaSample = Omit<QuotaHistoryPoint, "reset_before">;

@@ -4,8 +4,8 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useMatches } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { DashboardErrorNotice, DashboardPending } from "@/components/dashboard-shell";
-import { QuotasDashboard } from "@/quotas";
+import { DashboardErrorNotice, DashboardPending } from "@/shell/dashboard-shell";
+import { QuotasDashboard } from "@/pages/quotas";
 import { isQuotaSource, isWeeklyQuotaSource, subscriptionPluginBySlug } from "../../plugins";
 import type { QuotaSource } from "../../plugins";
 import {

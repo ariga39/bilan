@@ -34,7 +34,7 @@ packages/opencode/          Subscription domain plugin + OpenCode card/descripto
 packages/openrouter/        Balance domain plugin + UI descriptor + ingest adapter
 packages/deepseek/          Balance domain plugin + UI descriptor + ingest adapter
 workers/ingest/             Scoped Push endpoint, scheduled balance pulls, and provider assembly
-workers/web/                TanStack Start SSR app (client UI, routes, query) + read API
+workers/web/                TanStack Start SSR app (pages, shell, routes, query) + read API
 shippers/                   Standalone Python 3 stdlib host shippers
 acceptance/                 B5 multi-host acceptance entry points
 ops/                        Synthetic producer, systemd, and cron templates
