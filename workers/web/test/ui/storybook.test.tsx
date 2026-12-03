@@ -86,6 +86,7 @@ describe("Provider stories", () => {
     expect(screen.getAllByText("ChatGPT#2").length).toBeGreaterThan(0);
     expect(screen.getByText(/Latest attempt failed/u)).toBeTruthy();
     expect(screen.getByText(/Clock anomaly/u)).toBeTruthy();
+    expect(screen.queryByText("Limited")).toBeNull();
   });
 
   it("opens the AGY secondary pool disclosure when it contains an alert", () => {
@@ -99,6 +100,7 @@ describe("Provider stories", () => {
       .getAllByText("Other models (1)")
       .map((label) => label.closest("details"));
     expect(disclosures.some((details) => details?.open)).toBe(true);
+    expect(screen.queryByText(/Clock anomaly/u)).toBeNull();
   });
 
   it("marks only the tightest OpenCode subject and respects the 35% boundary", () => {
@@ -160,6 +162,8 @@ describe("Provider stories", () => {
     expect(screen.getAllByText("Topped up").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Granted").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Incomplete history").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Delayed").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/spend|burn/iu);
   });
 

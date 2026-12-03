@@ -24,6 +24,16 @@ if (!cnyCandidate || !cnySeriesCandidate) {
 const cny: BalanceView = cnyCandidate;
 const cnySeries: BalanceHistorySeries = cnySeriesCandidate;
 
+const missingBaseline = cny.deltas.map((delta) => ({
+  ...delta,
+  net_delta: null,
+  reported_usage_delta: null,
+  baseline_sampled_at: null,
+  actual_interval_seconds: null,
+  coverage: "unavailable" as const,
+  coverage_reason: "missing_baseline" as const,
+  history_complete: false,
+}));
 const usd: BalanceView = {
   ...cny,
   currency: "USD",
@@ -35,26 +45,22 @@ const usd: BalanceView = {
   is_available: true,
   is_stale: false,
   data_age_seconds: 120,
+  deltas: missingBaseline,
 };
 const unavailable: BalanceView = {
   ...cny,
-  deltas: cny.deltas.map((delta) => ({
-    ...delta,
-    net_delta: null,
-    reported_usage_delta: null,
-    baseline_sampled_at: null,
-    actual_interval_seconds: null,
-    coverage: "unavailable" as const,
-    coverage_reason: "missing_baseline" as const,
-    history_complete: false,
-  })),
+  is_available: false,
+  is_stale: true,
+  data_age_seconds: 7200,
+  deltas: missingBaseline,
 };
+const lastHistoryIndex = cnySeries.points.length - 1;
 const usdSeries: BalanceHistorySeries = {
   account: "primary",
   currency: "USD",
   points: cnySeries.points.map((point, index) => ({
     ...point,
-    total_balance: point.total_balance === null ? null : 11.25 + index * 0.12,
+    total_balance: point.total_balance === null ? null : 11.25 + (lastHistoryIndex - index) * 0.12,
     cumulative_usage: null,
   })),
 };

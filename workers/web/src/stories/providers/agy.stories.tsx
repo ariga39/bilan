@@ -57,12 +57,13 @@ function otherModels(status: QuotaWindow["status"]): QuotaWindow {
   };
 }
 
-const base = pick("agy");
+const base = { ...pick("agy"), anomalies: [] };
 const primary = withWindows(base, [otherModels("ok")]);
 const withAlert = withWindows(base, [otherModels("limited")]);
 const second = { ...primary, account: "Google#2" };
 const staleFailure: QuotaSubject = {
   ...withAlert,
+  anomalies: [],
   latest_valid: withAlert.latest_valid
     ? { ...withAlert.latest_valid, is_stale: true, sample_age_seconds: 7200 }
     : null,

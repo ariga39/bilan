@@ -51,10 +51,13 @@ const weekly: QuotaWindow = {
 
 const base = pick("codex");
 const baseWindows = (base.latest_valid?.windows ?? []).map((window) =>
-  window.slot === "5h" ? { ...window, label: "5h" } : window,
+  window.slot === "5h"
+    ? { ...window, label: "5h", status: "ok" as const, used_percent: 36, remaining_percent: 64 }
+    : window,
 );
 const single = withWindows(base, [...baseWindows, weekly]);
 const second = withWindows({ ...single, account: "ChatGPT#2" }, [
+  ...baseWindows,
   {
     ...weekly,
     bucket_id: "codex-weekly-2",
