@@ -1,12 +1,14 @@
-import { effectiveRemaining } from "@bilan/shared";
+import { effectiveRemaining, isWeeklyWindow } from "@bilan/shared";
 import type { QuotaHistorySeries, QuotaReset, WeeklyQuotaInterval } from "@bilan/shared";
+import { useId } from "react";
 import {
+  Area,
+  AreaChart,
   Bar,
   CartesianGrid,
   Cell,
   ComposedChart,
   Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -18,8 +20,15 @@ import { formatWholeUsd } from "../lib/format";
 
 const TICKS = { fontSize: 11, fill: "var(--muted-foreground)" };
 const TOOLTIP =
-  "rounded-xl border border-starlight-gold/25 bg-starlight-night p-2.5 text-xs text-starlight-parchment shadow-lg";
+  "rounded-xl border border-starlight-gold/30 bg-starlight-night/95 p-3 text-xs text-starlight-parchment shadow-[0_12px_32px_-8px_rgba(12,8,30,0.9)] backdrop-blur-md";
 const percent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+const INTERVAL_STATUS_LABEL: Record<WeeklyQuotaInterval["status"], string> = {
+  insufficient_sample: "Insufficient sample",
+  incomplete_pricing: "Incomplete pricing",
+  partial: "Partial coverage",
+  ok: "Priced",
+};
 
 export const formatPercent = (value: number | null) =>
   value === null ? "—" : `${percent.format(value)}%`;
@@ -47,6 +56,7 @@ export function WeeklyValueChart({
   timezone: string;
   label: string;
 }) {
+  const gradientId = useId().replaceAll(":", "");
   const date = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
@@ -58,9 +68,19 @@ export function WeeklyValueChart({
     timeZone: timezone,
   });
   return (
-    <div role="group" aria-label={`${label} weekly value chart`} className="h-44 min-w-0">
-      <ResponsiveContainer initialDimension={{ width: 300, height: 176 }}>
-        <ComposedChart data={intervals} margin={{ right: 8, top: 8 }}>
+    <div role="group" aria-label={`${label} weekly value chart`} className="h-48 min-w-0">
+      <ResponsiveContainer initialDimension={{ width: 300, height: 192 }}>
+        <ComposedChart data={intervals} margin={{ right: 10, top: 10, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={`weekly-bar-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--starlight-violet)" stopOpacity={0.78} />
+              <stop offset="100%" stopColor="var(--starlight-arcane)" stopOpacity={0.22} />
+            </linearGradient>
+            <linearGradient id={`weekly-bar-live-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--starlight-lilac)" stopOpacity={0.34} />
+              <stop offset="100%" stopColor="var(--starlight-violet)" stopOpacity={0.08} />
+            </linearGradient>
+          </defs>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
           <XAxis
             dataKey="started_at"
@@ -79,6 +99,7 @@ export function WeeklyValueChart({
           />
           <Tooltip
             filterNull={false}
+            cursor={{ fill: "rgba(192, 132, 252, 0.08)" }}
             content={({ active, payload }) => {
               // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original interval.
               const interval = payload[0]?.payload as WeeklyQuotaInterval | undefined;
@@ -87,32 +108,47 @@ export function WeeklyValueChart({
               }
               return (
                 <div className={TOOLTIP}>
-                  <p>
+                  <p className="font-medium text-starlight-parchment">
                     {dateTime.formatRange(
                       Date.parse(interval.started_at),
                       Date.parse(interval.ended_at),
                     )}
                   </p>
-                  <p className="text-starlight-gold">
+                  <p className="mt-1 font-mono text-sm font-semibold text-starlight-gold">
                     {impliedValue(interval)}
-                    {interval.in_progress ? " · In progress" : ""}
+                    {interval.in_progress ? (
+                      <span className="ml-1.5 font-sans text-[11px] font-normal text-starlight-lilac">
+                        · In progress
+                      </span>
+                    ) : null}
                   </p>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                    <span>API {formatWholeUsd(interval.observed_usd)}</span>
+                    <span>Δ {formatPercent(interval.used_percent)}</span>
+                    <span>{INTERVAL_STATUS_LABEL[interval.status]}</span>
+                  </div>
                 </div>
               );
             }}
           />
           <Bar
             dataKey="implied_weekly_usd"
-            maxBarSize={34}
-            radius={[4, 4, 0, 0]}
+            maxBarSize={36}
+            radius={[6, 6, 0, 0]}
             isAnimationActive={false}
           >
             {intervals.map((interval) => (
               <Cell
                 key={interval.started_at}
-                fill="var(--starlight-violet)"
-                fillOpacity={interval.in_progress ? 0.22 : 0.56}
-                stroke={interval.in_progress ? "var(--starlight-lilac)" : "none"}
+                fill={
+                  interval.in_progress
+                    ? `url(#weekly-bar-live-${gradientId})`
+                    : `url(#weekly-bar-${gradientId})`
+                }
+                stroke={
+                  interval.in_progress ? "var(--starlight-lilac)" : "rgba(192, 132, 252, 0.35)"
+                }
+                strokeWidth={1}
                 strokeDasharray={interval.in_progress ? "3 3" : "none"}
               />
             ))}
@@ -120,8 +156,14 @@ export function WeeklyValueChart({
           <Line
             dataKey="implied_weekly_usd"
             stroke="var(--starlight-gold)"
-            dot={{ r: 2 }}
-            strokeWidth={1.5}
+            dot={{ r: 2.5, fill: "var(--starlight-gold)", strokeWidth: 0 }}
+            activeDot={{
+              r: 4.5,
+              fill: "var(--starlight-gold)",
+              stroke: "var(--starlight-night)",
+              strokeWidth: 2,
+            }}
+            strokeWidth={1.75}
             connectNulls={false}
             isAnimationActive={false}
           />
@@ -149,9 +191,11 @@ export function RemainingChart({
   timezone: string;
   label: string;
 }) {
+  const weekly = isWeeklyWindow(series);
+  const resetMarkers = weekly ? resets : [];
   const points: Array<RemainingPoint> = [];
   // History resets arrive newest first; attach them while walking samples oldest first.
-  let nextReset = resets.length - 1;
+  let nextReset = resetMarkers.length - 1;
   for (const sample of series.points) {
     const time = Date.parse(sample.sampled_at);
     const previous = points.at(-1);
@@ -159,7 +203,7 @@ export function RemainingChart({
       points.push({ time: (previous.time + time) / 2, remaining: null });
     }
     let event: QuotaReset | undefined;
-    for (let reset = resets[nextReset]; reset; reset = resets[nextReset]) {
+    for (let reset = resetMarkers[nextReset]; reset; reset = resetMarkers[nextReset]) {
       const detected = Date.parse(reset.detected_at);
       if (detected > time) {
         break;
@@ -186,14 +230,22 @@ export function RemainingChart({
     day: "numeric",
     timeZone: timezone,
   });
+  const gradientId = useId().replaceAll(":", "");
   const first = points[0]?.time;
   const last = points.at(-1)?.time;
   const ticks =
     first !== undefined && last !== undefined && last - first < 86_400_000 ? date : tickDate;
   return (
-    <div role="group" aria-label={`${label} remaining quota chart`} className="h-44 min-w-0">
-      <ResponsiveContainer initialDimension={{ width: 300, height: 176 }}>
-        <LineChart data={points} margin={{ right: 12, top: 8 }}>
+    <div role="group" aria-label={`${label} remaining quota chart`} className="h-48 min-w-0">
+      <ResponsiveContainer initialDimension={{ width: 300, height: 192 }}>
+        <AreaChart data={points} margin={{ right: 12, top: 10, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={`remaining-area-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--starlight-periwinkle)" stopOpacity={0.34} />
+              <stop offset="85%" stopColor="var(--starlight-violet)" stopOpacity={0.05} />
+              <stop offset="100%" stopColor="var(--starlight-violet)" stopOpacity={0} />
+            </linearGradient>
+          </defs>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
           <XAxis
             dataKey="time"
@@ -225,33 +277,59 @@ export function RemainingChart({
               }
               return (
                 <div className={TOOLTIP}>
-                  <p>{date.format(point.time)}</p>
-                  <p className="text-starlight-blush">{formatPercent(point.remaining)} remaining</p>
-                  {point.resetsAt && <p>Next reset {date.format(Date.parse(point.resetsAt))}</p>}
-                  {point.event && <p>{resetLabel(point.event)}</p>}
+                  <p className="font-medium text-starlight-parchment">{date.format(point.time)}</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-starlight-blush">
+                    {formatPercent(point.remaining)}{" "}
+                    <span className="font-sans text-[11px] font-normal text-muted-foreground">
+                      remaining
+                    </span>
+                  </p>
+                  {weekly && point.resetsAt && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Next reset {date.format(Date.parse(point.resetsAt))}
+                    </p>
+                  )}
+                  {weekly && point.event && (
+                    <p className="mt-1 text-[11px] font-medium text-starlight-gold">
+                      ✦ {resetLabel(point.event)}
+                    </p>
+                  )}
                 </div>
               );
             }}
           />
-          {resets.map((reset) => (
+          {resetMarkers.map((reset) => (
             <ReferenceLine
               key={`${reset.detected_at}:${reset.kind}`}
               x={Date.parse(reset.detected_at)}
               stroke={
                 reset.kind === "scheduled_reset" ? "var(--starlight-gold)" : "var(--starlight-rose)"
               }
+              strokeOpacity={0.75}
               strokeDasharray={reset.kind === "scheduled_reset" ? "5 4" : "2 3"}
             />
           ))}
-          <Line
+          <Area
+            type="monotone"
             dataKey="remaining"
             stroke="var(--starlight-periwinkle)"
             strokeWidth={2}
-            dot={points.length < 30 ? { r: 2 } : false}
+            fill={`url(#remaining-area-${gradientId})`}
+            dot={
+              points.length < 30
+                ? { r: 2.25, fill: "var(--starlight-periwinkle)", strokeWidth: 0 }
+                : false
+            }
+            activeDot={{
+              r: 4.5,
+              fill: "var(--starlight-blush)",
+              stroke: "var(--starlight-night)",
+              strokeWidth: 2,
+            }}
             connectNulls={false}
             isAnimationActive={false}
           />
-        </LineChart>
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );

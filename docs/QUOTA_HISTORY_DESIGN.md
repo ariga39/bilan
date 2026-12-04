@@ -115,14 +115,15 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
   - `window_start` (`prev.sampled_at`), `detected_at` (`curr.sampled_at`)
   - `before_remaining_percent`, `after_remaining_percent`
   - `before_resets_at`, `after_resets_at`
-- **Chart discontinuity**: Insert a `null` gap before every `scheduled_reset` / `mid_cycle_reset` so lines never bridge across resets, and render distinct vertical markers for scheduled vs. mid-cycle resets.
-- **Reset log** at `GET /api/v1/quotas/resets` defaults to the last 7 days of weekly rollovers and mid-cycle resets across windows. It accepts optional `source`, `window`, and `midCycleOnly=true` filters and returns the newest events first, with a default limit of 50 and a maximum of 200.
+- **AGY weekly snapshot replays**: A weekly AGY increase is treated as a stale replay when it drops `effectiveUsed` by at least 5 points under the same non-null `resets_at` deadline, exactly matches an older remaining value observed within the previous two hours, and returns to the pre-bump reading within ten minutes. Repeated identical highs in that excursion are discarded together. The rule suppresses false reset events, history gaps, and valuation interval splits, but keeps a same-deadline refill that stays high. It does not change the global 5-point mid-cycle threshold.
+- **Chart discontinuity**: Insert a `null` gap before every `scheduled_reset` / `mid_cycle_reset` so lines never bridge across resets, and render distinct vertical markers for scheduled vs. mid-cycle resets in weekly (`7d`) history. Nonweekly histories keep the factual remaining curve, missing-data gaps, and samples, but omit reset markers, the reset legend, and reset tooltip details.
+- **Reset log** at `GET /api/v1/quotas/resets` defaults to the last 7 days of weekly scheduled rollovers and weekly mid-cycle resets. Its `All` and `Mid-cycle only` filters apply before the limit. An explicit `window` (`5h`, `rolling`, or `monthly`) keeps its scoped API behavior, separate from the weekly-only public reset log UI. The log reads only the samples needed for its events and stays independent of chart active-account visibility. It returns the newest events first, with a default limit of 50 and a maximum of 200.
 
 ### 5.3 Implied Weekly Value & Valuation Intervals (`GET /api/v1/quotas/weekly-value`)
 
 - **Query parameters** include required `source=codex|agy` and the observation lookback `weeks` (default `12`, max `26`). Return every observed interval in the lookback.
 - **Eligible series**: Weekly windows (`window_duration_mins === 10080` or weekly `slot` fallback) for `codex` and `agy` (per `bucket_id` pool), excluding unattributed usage buckets (`default` / `unattributed`).
-- **Interval boundaries**: Skip observations with both percentages missing. Every scheduled rollover, mid-cycle full reset, and mid-cycle partial refill ends the preceding interval at the last valid observation and starts the next at the first valid observation after the reset. Schedule-only drift keeps the interval continuous. Interval starts use observed timestamps.
+- **Interval boundaries**: Skip observations with both percentages missing. Every scheduled rollover, mid-cycle full reset, and mid-cycle partial refill ends the preceding interval at the last valid observation and starts the next at the first valid observation after the reset. Schedule-only drift keeps the interval continuous. AGY weekly snapshot replays are removed before splitting, so a promptly reverted stale high does not create an extra interval. Interval starts use observed timestamps.
 - **Reset-gap hour exclusion and half-open alignment**:
   - Skip the whole hourly bucket `[h, h + 1h)` if it overlaps a reset gap between the two observations that bracket a reset.
   - Use matching attributed buckets starting in `[started_at, ended_at)`. When at least two valid samples in one hour show positive consumption, include that hour once if it intersects neither adjacent reset gap. An hour contributes to at most one interval.
@@ -156,7 +157,7 @@ An open quota page does not poll. Use the header Refresh button to update it.
      - Collapsible `Valuation intervals (N)` table: observed start and end times, `Δ used%`, a reset or refill badge for intervals that start at a mid-cycle event, observed API value, implied weekly value, top models, and pricing coverage.
 3. **Section 2 — Quota remaining history**:
    - One card per account, with a window selector for the platform. Weekly history is the default. The `5h` data loads when that window is selected.
-   - Discontinuous line across resets with subtle vertical reset markers and timestamp/reset tooltips.
+   - Weekly history is a discontinuous line with subtle vertical reset markers, a reset legend, and timestamp/reset tooltips. Nonweekly histories retain the remaining curve and gaps but hide reset markers, the legend, and reset tooltip details.
 4. **Section 3 — Reset history**:
    - The dedicated view defaults to the newest 50 events from the last seven days. Its `All / Mid-cycle only` filter applies before the limit.
    - Reverse-chronological table: detected time (tooltip shows `window_start – detected_at`), account & pool (`Google#1 · Gemini Models · 7d`), event badge (`Scheduled`, `Mid-cycle reset`, `Mid-cycle refill`), remaining transition (`15% → 100%`), and `resets_at` transition.

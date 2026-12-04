@@ -14,33 +14,35 @@ function QuotaLayout() {
   const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
   const active = pathname.split("/")[2];
   return (
-    <>
-      <SelectPillGroup as="nav" label="Quota views">
-        {QUOTA_PLATFORMS.map(({ slug, label }) => (
-          <SelectPill key={slug} selected={active === slug} asChild>
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SelectPillGroup as="nav" label="Quota views">
+          {QUOTA_PLATFORMS.map(({ slug, label }) => (
+            <SelectPill key={slug} selected={active === slug} asChild>
+              <Link
+                to="/quotas/$source"
+                params={{ source: slug }}
+                search={search}
+                preload={false}
+                aria-current={active === slug ? "page" : undefined}
+              >
+                {label}
+              </Link>
+            </SelectPill>
+          ))}
+          <SelectPill selected={active === "resets"} asChild>
             <Link
-              to="/quotas/$source"
-              params={{ source: slug }}
+              to="/quotas/resets"
               search={search}
               preload={false}
-              aria-current={active === slug ? "page" : undefined}
+              aria-current={active === "resets" ? "page" : undefined}
             >
-              {label}
+              Resets
             </Link>
           </SelectPill>
-        ))}
-        <SelectPill selected={active === "resets"} asChild>
-          <Link
-            to="/quotas/resets"
-            search={search}
-            preload={false}
-            aria-current={active === "resets" ? "page" : undefined}
-          >
-            Resets
-          </Link>
-        </SelectPill>
-      </SelectPillGroup>
+        </SelectPillGroup>
+      </div>
       <Outlet />
-    </>
+    </div>
   );
 }

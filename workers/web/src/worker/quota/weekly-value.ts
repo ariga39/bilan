@@ -15,6 +15,7 @@ import { dashboardAccountLabels, publicQuotaSeries } from "../dashboard-accounts
 import {
   DAY_MS,
   detectQuotaReset,
+  filterStaleSnapshotReplays,
   ingestedEpoch,
   observationIdentity,
   observationWindowJoin,
@@ -218,7 +219,7 @@ export async function getWeeklyQuotaValue(
   }
   const eligible = Array.from(groups.values(), ({ identity, samples }) => ({
     identity,
-    intervals: splitIntervals(identity, samples),
+    intervals: splitIntervals(identity, filterStaleSnapshotReplays(identity.source, samples)),
   }));
   if (!eligible.length) {
     return { generated_at: now.toISOString(), series: [] };

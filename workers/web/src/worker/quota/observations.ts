@@ -13,6 +13,180 @@ import { QUOTA_SOURCES } from "../../plugins";
 export const DAY_MS = 86_400_000;
 export type QuotaSample = Omit<QuotaHistoryPoint, "reset_before">;
 
+const REPLAY_LOOKBACK_MS = 2 * 60 * 60_000;
+const REPLAY_REVERT_MS = 10 * 60_000;
+const REPLAY_DROP_PP = 5;
+const REPLAY_EPSILON = 1e-6;
+
+function sameResetDeadline(left: QuotaSample, right: QuotaSample): boolean {
+  if (left.resets_at === null || right.resets_at === null) {
+    return false;
+  }
+  return Date.parse(left.resets_at) === Date.parse(right.resets_at);
+}
+
+function sameRemaining(left: QuotaSample, right: QuotaSample): boolean {
+  const leftRemaining = effectiveRemaining(left);
+  const rightRemaining = effectiveRemaining(right);
+  return (
+    leftRemaining !== null &&
+    rightRemaining !== null &&
+    Math.abs(leftRemaining - rightRemaining) <= REPLAY_EPSILON
+  );
+}
+
+function dropsByReplayThreshold(previous: QuotaSample, current: QuotaSample): boolean {
+  const previousUsed = effectiveUsed(previous);
+  const currentUsed = effectiveUsed(current);
+  return (
+    previousUsed !== null && currentUsed !== null && currentUsed <= previousUsed - REPLAY_DROP_PP
+  );
+}
+
+function crossesScheduledReset(previous: QuotaSample, current: QuotaSample): boolean {
+  if (previous.resets_at === null) {
+    return false;
+  }
+  const reset = Date.parse(previous.resets_at);
+  return Date.parse(previous.sampled_at) < reset && reset <= Date.parse(current.sampled_at);
+}
+
+function returnedToBaseline(sample: QuotaSample, baseline: QuotaSample): boolean {
+  const used = effectiveUsed(sample);
+  const baselineUsed = effectiveUsed(baseline);
+  return used !== null && baselineUsed !== null && used >= baselineUsed - REPLAY_EPSILON;
+}
+
+function matchesOlderReplayValue(sample: QuotaSample, recent: ReadonlyArray<QuotaSample>): boolean {
+  const time = Date.parse(sample.sampled_at);
+  return recent.some((older) => {
+    const olderTime = Date.parse(older.sampled_at);
+    return (
+      olderTime < time &&
+      time - olderTime <= REPLAY_LOOKBACK_MS &&
+      sameResetDeadline(older, sample) &&
+      sameRemaining(older, sample)
+    );
+  });
+}
+
+/**
+ * AGY's weekly snapshots can briefly replay an older exact remaining value
+ * under the same reset deadline, then return to the preceding low within
+ * seconds. Treat only that promptly-reverted pattern (including repeated
+ * identical highs) as stale; a refill that stays high is kept.
+ */
+export class StaleReplayFilter {
+  private pending: Array<QuotaSample> = [];
+  private baseline: QuotaSample | null = null;
+  private pendingSince = 0;
+  private previous: QuotaSample | null = null;
+  private recent: Array<QuotaSample> = [];
+
+  push(sample: QuotaSample): Array<QuotaSample> {
+    if (this.pending.length > 0) {
+      return this.resolvePending(sample);
+    }
+    if (this.previous !== null && this.isReplayCandidate(sample)) {
+      this.pending = [sample];
+      this.baseline = this.previous;
+      this.pendingSince = Date.parse(sample.sampled_at);
+      return [];
+    }
+    this.accept(sample);
+    return [sample];
+  }
+
+  flush(): Array<QuotaSample> {
+    if (this.pending.length === 0) {
+      return [];
+    }
+    const pending = this.pending;
+    this.pending = [];
+    this.baseline = null;
+    for (const sample of pending) {
+      this.accept(sample);
+    }
+    return pending;
+  }
+
+  private isReplayCandidate(sample: QuotaSample): boolean {
+    return (
+      this.previous !== null &&
+      sameResetDeadline(this.previous, sample) &&
+      !crossesScheduledReset(this.previous, sample) &&
+      dropsByReplayThreshold(this.previous, sample) &&
+      matchesOlderReplayValue(sample, this.recent)
+    );
+  }
+
+  private resolvePending(sample: QuotaSample): Array<QuotaSample> {
+    const baseline = this.baseline;
+    const first = this.pending[0];
+    const time = Date.parse(sample.sampled_at);
+    const promptly = time - this.pendingSince <= REPLAY_REVERT_MS;
+    if (
+      baseline !== null &&
+      first !== undefined &&
+      promptly &&
+      !crossesScheduledReset(baseline, sample) &&
+      sameResetDeadline(sample, baseline)
+    ) {
+      if (sameRemaining(sample, first)) {
+        this.pending.push(sample);
+        return [];
+      }
+      if (returnedToBaseline(sample, baseline)) {
+        // The reading came straight back: discard every replayed high.
+        this.pending = [];
+        this.baseline = null;
+        this.accept(sample);
+        return [sample];
+      }
+    }
+    // An ambiguous or sustained increase is real data, not a replay.
+    const flushed = this.pending;
+    this.pending = [];
+    this.baseline = null;
+    for (const item of flushed) {
+      this.accept(item);
+    }
+    return [...flushed, ...this.push(sample)];
+  }
+
+  private accept(sample: QuotaSample): void {
+    if (effectiveUsed(sample) === null) {
+      return;
+    }
+    this.previous = sample;
+    const time = Date.parse(sample.sampled_at);
+    this.recent.push(sample);
+    while (this.recent.length > 0) {
+      const oldest = this.recent[0];
+      if (!oldest || time - Date.parse(oldest.sampled_at) <= REPLAY_LOOKBACK_MS) {
+        break;
+      }
+      this.recent.shift();
+    }
+  }
+}
+
+export function filterStaleSnapshotReplays(
+  source: string,
+  samples: ReadonlyArray<QuotaSample>,
+): Array<QuotaSample> {
+  if (source !== "agy") {
+    return [...samples];
+  }
+  const filter = new StaleReplayFilter();
+  const accepted: Array<QuotaSample> = [];
+  for (const sample of samples) {
+    accepted.push(...filter.push(sample));
+  }
+  accepted.push(...filter.flush());
+  return accepted;
+}
+
 export const observationIdentity = {
   source: sql<string>`${observations.source}`,
   account: observations.account,
