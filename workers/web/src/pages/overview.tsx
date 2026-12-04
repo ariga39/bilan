@@ -20,6 +20,7 @@ import { isBalanceProvider } from "../plugins";
 import type { BalanceProvider } from "../plugins";
 import type { TimezoneSearch } from "../search";
 import { usageHref } from "../search";
+import { visibleUsageAccounts } from "./usage-accounts";
 
 export function QuotaCards({ quota }: { quota: OverviewResponse["quotas"] }) {
   const heroes = overviewQuotaDescriptors("quota-hero");
@@ -119,6 +120,13 @@ export function OverviewDashboard({
   const historyProviders: Array<BalanceProvider> = [
     ...new Set(overview.balances.map((balance) => balance.provider)),
   ].filter(isBalanceProvider);
+  const usageOverview = {
+    ...overview,
+    usage: {
+      ...overview.usage,
+      rows: visibleUsageAccounts(overview.usage.rows),
+    },
+  };
 
   return (
     <>
@@ -136,7 +144,7 @@ export function OverviewDashboard({
       </section>
 
       <UsageEntry
-        overview={overview}
+        overview={usageOverview}
         href={usageHref(search)}
         onOpenUsage={onOpenUsage}
         presentations={usagePresentation}

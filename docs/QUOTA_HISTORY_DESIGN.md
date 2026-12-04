@@ -131,7 +131,7 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
   - The API returns intervals in `cycles`. Each interval's `started_by_reset` carries the event's `kind` and `reset_scope`, or `null` when the first observation has no preceding reset in the lookback.
   - Flag the last interval as `in_progress: true` when `latest_resets_at > now`.
 - **Accounting integrity guardrails**:
-  - **Minimum consumption threshold**: If the interval's `Δu < 10%`, return `status = "insufficient_sample"` and `implied_weekly_usd = null`. Plot the missing estimate as a gap.
+  - **Minimum consumption threshold**: If the interval's `Δu < 10%`, return `status = "insufficient_sample"` and `implied_weekly_usd = null`. Any observed API value remains visible.
   - **Pricing coverage threshold**:
     - `priced_ratio` divides priced units by total units within compatible unit kinds. If kinds differ, use the lowest coverage among them.
     - Missing coverage or `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`. An interval with only excluded auto-review usage has $0 observed value and missing pricing coverage.
@@ -153,7 +153,7 @@ An open quota page does not poll. Use the header Refresh button to update it.
 2. **Section 1 — Implied weekly value**:
    - One card per eligible subscription pool (e.g. `ChatGPT#1`, `Google#1 · Gemini Models`, `Google#1 · Claude and GPT models`):
      - Header right: current interval's implied weekly value, with `NA` when the estimate is unavailable.
-     - Main chart: one bar per observed valuation interval and a trend line. The current interval uses a translucent, dashed bar. Intervals without an estimate show a gap.
+     - Each interval has one stacked bar. The solid segment shows the observed API value, and the dashed segment extends it to the implied weekly value. An interval with no projection shows only its observed value. An interval with no observed value shows a gap.
      - Collapsible `Valuation intervals (N)` table: observed start and end times, `Δ used%`, a reset or refill badge for intervals that start at a mid-cycle event, observed API value, implied weekly value, top models, and pricing coverage.
 3. **Section 2 — Quota remaining history**:
    - One card per account, with a window selector for the platform. Weekly history is the default. The `5h` data loads when that window is selected.

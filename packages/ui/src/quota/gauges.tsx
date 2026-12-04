@@ -144,7 +144,7 @@ export function SoulGemRing({
           >
             {primaryPercent(remaining)}
           </span>
-          <span className="mt-1 text-[9px] tracking-widest text-starlight-gold/85 uppercase">
+          <span className="mt-1 max-w-[66px] truncate text-[8px] tracking-wide text-starlight-gold/85 uppercase">
             {windowLabel(window)}
           </span>
         </div>

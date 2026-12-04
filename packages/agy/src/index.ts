@@ -58,6 +58,7 @@ export const agyPlugin = {
     coverageBasis: "columns",
     hasPerAccountUsage: true,
     unattributedAccounts: UNATTRIBUTED_ACCOUNTS,
+    legacyUnattributedAccounts: UNATTRIBUTED_ACCOUNTS,
     rateProviders: ["google", "anthropic", "openai"],
     normalizeUsage: normalizeAgyUsage,
     isExcludedFromValuation: () => false,
