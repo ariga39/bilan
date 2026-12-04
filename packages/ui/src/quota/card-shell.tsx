@@ -63,10 +63,12 @@ export function SubjectMetaRow({
     return null;
   }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
       <div className="flex min-w-0 items-center gap-1.5">
         {showAccount ? (
-          <span className="truncate font-mono text-xs text-starlight-lilac">{subject.account}</span>
+          <span className="truncate font-mono text-xs font-medium text-starlight-lilac">
+            {subject.account}
+          </span>
         ) : null}
         {valid?.is_stale ? (
           <Badge
@@ -135,13 +137,17 @@ export function QuotaCardShell({
   contentClassName?: string;
   children: ReactNode;
 }) {
+  const hasAccountRowAboveFirstCard = headerMeta === undefined && subjects.length > 1;
   return (
     <Card className={cn("relative min-w-0 gap-0 overflow-visible py-4", cardClassName)}>
       <CardHeader className="relative pt-3 pl-4 pr-34 pb-3 sm:pt-4 sm:pr-42">
         <CharacterCutout
           src={mascotSrc}
           glowFilter={mascotGlowFilter}
-          className="absolute right-2 bottom-0 z-20 h-32 w-32 sm:right-3 sm:h-36 sm:w-36"
+          className={cn(
+            "absolute right-2 z-20 h-32 w-32 sm:right-3 sm:h-36 sm:w-36",
+            hasAccountRowAboveFirstCard ? "-bottom-7" : "bottom-0",
+          )}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>

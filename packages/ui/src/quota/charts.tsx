@@ -5,10 +5,9 @@ import {
   Area,
   AreaChart,
   Bar,
+  BarChart,
   CartesianGrid,
   Cell,
-  ComposedChart,
-  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -47,6 +46,37 @@ export function resetLabel(reset: Pick<QuotaReset, "kind" | "reset_scope">): str
   return reset.reset_scope === "full" ? "Mid-cycle reset" : "Mid-cycle refill";
 }
 
+interface WeeklyChartDatum {
+  interval: WeeklyQuotaInterval;
+  started_at: string;
+  observed_bar_usd: number | null;
+  projected_bar_usd: number | null;
+}
+
+function buildWeeklyChartData(
+  intervals: ReadonlyArray<WeeklyQuotaInterval>,
+): Array<WeeklyChartDatum> {
+  return intervals.map((interval) => {
+    const observed = interval.observed_usd;
+    const implied = interval.implied_weekly_usd;
+    if (observed === null) {
+      return {
+        interval,
+        started_at: interval.started_at,
+        observed_bar_usd: null,
+        projected_bar_usd: null,
+      };
+    }
+    const observedBar = Math.max(0, implied === null ? observed : Math.min(observed, implied));
+    return {
+      interval,
+      started_at: interval.started_at,
+      observed_bar_usd: observedBar,
+      projected_bar_usd: implied === null ? null : Math.max(0, implied - observedBar),
+    };
+  });
+}
+
 export function WeeklyValueChart({
   intervals,
   timezone,
@@ -57,6 +87,7 @@ export function WeeklyValueChart({
   label: string;
 }) {
   const gradientId = useId().replaceAll(":", "");
+  const data = buildWeeklyChartData(intervals);
   const date = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
@@ -68,107 +99,140 @@ export function WeeklyValueChart({
     timeZone: timezone,
   });
   return (
-    <div role="group" aria-label={`${label} weekly value chart`} className="h-48 min-w-0">
-      <ResponsiveContainer initialDimension={{ width: 300, height: 192 }}>
-        <ComposedChart data={intervals} margin={{ right: 10, top: 10, left: 0, bottom: 0 }}>
-          <defs>
-            <linearGradient id={`weekly-bar-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--starlight-violet)" stopOpacity={0.78} />
-              <stop offset="100%" stopColor="var(--starlight-arcane)" stopOpacity={0.22} />
-            </linearGradient>
-            <linearGradient id={`weekly-bar-live-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--starlight-lilac)" stopOpacity={0.34} />
-              <stop offset="100%" stopColor="var(--starlight-violet)" stopOpacity={0.08} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
-          <XAxis
-            dataKey="started_at"
-            tickFormatter={(value: string) => date.format(Date.parse(value))}
-            tick={TICKS}
-            tickLine={false}
-            axisLine={false}
-            minTickGap={24}
+    <div className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-block size-2.5 rounded-[3px] bg-gradient-to-b from-starlight-violet to-starlight-arcane"
           />
-          <YAxis
-            width={56}
-            tick={TICKS}
-            tickLine={false}
-            axisLine={false}
-            tickFormatter={formatWholeUsd}
+          Observed API
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-block size-2.5 rounded-[3px] border border-dashed border-starlight-lilac/70 bg-starlight-violet/20"
           />
-          <Tooltip
-            filterNull={false}
-            cursor={{ fill: "rgba(192, 132, 252, 0.08)" }}
-            content={({ active, payload }) => {
-              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's original interval.
-              const interval = payload[0]?.payload as WeeklyQuotaInterval | undefined;
-              if (!active || !interval) {
-                return null;
-              }
-              return (
-                <div className={TOOLTIP}>
-                  <p className="font-medium text-starlight-parchment">
-                    {dateTime.formatRange(
-                      Date.parse(interval.started_at),
-                      Date.parse(interval.ended_at),
-                    )}
-                  </p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-starlight-gold">
-                    {impliedValue(interval)}
-                    {interval.in_progress ? (
-                      <span className="ml-1.5 font-sans text-[11px] font-normal text-starlight-lilac">
-                        · In progress
-                      </span>
-                    ) : null}
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                    <span>API {formatWholeUsd(interval.observed_usd)}</span>
-                    <span>Δ {formatPercent(interval.used_percent)}</span>
-                    <span>{INTERVAL_STATUS_LABEL[interval.status]}</span>
+          Projected to 100%
+        </span>
+      </div>
+      <div role="group" aria-label={`${label} weekly value chart`} className="h-48 min-w-0">
+        <ResponsiveContainer initialDimension={{ width: 300, height: 192 }}>
+          <BarChart data={data} margin={{ right: 10, top: 8, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id={`weekly-observed-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--starlight-violet)" stopOpacity={0.95} />
+                <stop offset="100%" stopColor="var(--starlight-arcane)" stopOpacity={0.65} />
+              </linearGradient>
+              <linearGradient id={`weekly-projected-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--starlight-lilac)" stopOpacity={0.28} />
+                <stop offset="100%" stopColor="var(--starlight-violet)" stopOpacity={0.1} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+            <XAxis
+              dataKey="started_at"
+              tickFormatter={(value: string) => date.format(Date.parse(value))}
+              tick={TICKS}
+              tickLine={false}
+              axisLine={false}
+              minTickGap={24}
+            />
+            <YAxis
+              width={56}
+              tick={TICKS}
+              tickLine={false}
+              axisLine={false}
+              tickFormatter={formatWholeUsd}
+            />
+            <Tooltip
+              filterNull={false}
+              cursor={{ fill: "rgba(192, 132, 252, 0.08)" }}
+              content={({ active, payload }) => {
+                // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Recharts passes through the chart's datum.
+                const datum = payload[0]?.payload as WeeklyChartDatum | undefined;
+                const interval = datum?.interval;
+                if (!active || !interval || !datum) {
+                  return null;
+                }
+                return (
+                  <div className={TOOLTIP}>
+                    <p className="font-medium text-starlight-parchment">
+                      {dateTime.formatRange(
+                        Date.parse(interval.started_at),
+                        Date.parse(interval.ended_at),
+                      )}
+                    </p>
+                    <p className="mt-1 font-mono text-sm font-semibold text-starlight-gold">
+                      {impliedValue(interval)}
+                      {interval.in_progress ? (
+                        <span className="ml-1.5 font-sans text-[11px] font-normal text-starlight-lilac">
+                          · In progress
+                        </span>
+                      ) : null}
+                    </p>
+                    <div className="mt-1.5 space-y-0.5 text-[11px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-4">
+                        <span>Observed API ({formatPercent(interval.used_percent)} used)</span>
+                        <span className="font-mono text-starlight-parchment">
+                          {formatWholeUsd(interval.observed_usd)}
+                        </span>
+                      </div>
+                      {datum.projected_bar_usd !== null && datum.projected_bar_usd > 0 ? (
+                        <div className="flex items-center justify-between gap-4">
+                          <span>Projected to 100%</span>
+                          <span className="font-mono text-starlight-lilac">
+                            +{formatWholeUsd(datum.projected_bar_usd)}
+                          </span>
+                        </div>
+                      ) : null}
+                      <p className="pt-0.5 text-[10px] text-muted-foreground/85">
+                        {INTERVAL_STATUS_LABEL[interval.status]}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              );
-            }}
-          />
-          <Bar
-            dataKey="implied_weekly_usd"
-            maxBarSize={36}
-            radius={[6, 6, 0, 0]}
-            isAnimationActive={false}
-          >
-            {intervals.map((interval) => (
-              <Cell
-                key={interval.started_at}
-                fill={
-                  interval.in_progress
-                    ? `url(#weekly-bar-live-${gradientId})`
-                    : `url(#weekly-bar-${gradientId})`
-                }
-                stroke={
-                  interval.in_progress ? "var(--starlight-lilac)" : "rgba(192, 132, 252, 0.35)"
-                }
-                strokeWidth={1}
-                strokeDasharray={interval.in_progress ? "3 3" : "none"}
-              />
-            ))}
-          </Bar>
-          <Line
-            dataKey="implied_weekly_usd"
-            stroke="var(--starlight-gold)"
-            dot={{ r: 2.5, fill: "var(--starlight-gold)", strokeWidth: 0 }}
-            activeDot={{
-              r: 4.5,
-              fill: "var(--starlight-gold)",
-              stroke: "var(--starlight-night)",
-              strokeWidth: 2,
-            }}
-            strokeWidth={1.75}
-            connectNulls={false}
-            isAnimationActive={false}
-          />
-        </ComposedChart>
-      </ResponsiveContainer>
+                );
+              }}
+            />
+            <Bar
+              dataKey="observed_bar_usd"
+              stackId="weekly"
+              maxBarSize={36}
+              isAnimationActive={false}
+            >
+              {data.map((datum) => (
+                <Cell
+                  key={`obs-${datum.started_at}`}
+                  fill={`url(#weekly-observed-${gradientId})`}
+                  stroke="rgba(192, 132, 252, 0.45)"
+                  strokeWidth={1}
+                />
+              ))}
+            </Bar>
+            <Bar
+              dataKey="projected_bar_usd"
+              stackId="weekly"
+              maxBarSize={36}
+              radius={[6, 6, 0, 0]}
+              isAnimationActive={false}
+            >
+              {data.map((datum) => (
+                <Cell
+                  key={`proj-${datum.started_at}`}
+                  fill={`url(#weekly-projected-${gradientId})`}
+                  stroke={
+                    datum.interval.in_progress
+                      ? "var(--starlight-gold)"
+                      : "rgba(216, 180, 254, 0.55)"
+                  }
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }

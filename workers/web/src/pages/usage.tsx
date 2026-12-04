@@ -2,6 +2,7 @@ import type { UsageRangeResponse, UsageRangeWindow } from "@bilan/shared";
 import { UsageSection } from "@bilan/ui";
 
 import { usagePresentation } from "../client-plugins";
+import { visibleUsageAccounts } from "./usage-accounts";
 
 export function UsageDashboard({
   window,
@@ -24,6 +25,14 @@ export function UsageDashboard({
   onTimezoneChange: (timezone: string) => void;
   onWindowChange: (window: UsageRangeWindow) => void;
 }) {
+  const visibleRange =
+    range === null
+      ? null
+      : {
+          ...range,
+          rows: visibleUsageAccounts(range.rows),
+          series: visibleUsageAccounts(range.series),
+        };
   return (
     <>
       {refreshError ? (
@@ -35,7 +44,7 @@ export function UsageDashboard({
         </div>
       ) : null}
       <UsageSection
-        range={range}
+        range={visibleRange}
         rangeWindow={window}
         timezone={timezone}
         rangeLoading={rangeLoading}

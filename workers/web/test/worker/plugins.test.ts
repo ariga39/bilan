@@ -15,6 +15,7 @@ import {
   subscriptionPlugin,
 } from "../../src/plugins";
 import type { WeeklyQuotaSource } from "../../src/plugins";
+import { overviewResponseSchema } from "../../src/schemas";
 import { app } from "../../src/worker/app";
 import { clearDatabase, seedUsageBucket } from "./seed";
 
@@ -351,12 +352,13 @@ describe("protocol and quota visibility invariants", () => {
     expect(isQuotaSubjectVisible(subject("codex", stale), now, subscriptionPlugin)).toBe(true);
   });
 
-  it("keeps AGY placeholder usage inside dashboard identity numbering", async () => {
+  it("keeps AGY placeholder usage in totals under a null account without a slot", async () => {
     await clearDatabase();
     const bucketStart = new Date(Date.now() - HOUR_MS).toISOString();
     for (const [actorId, account] of [
-      ["machine-a", "acct-sample-1"],
+      ["machine-a", "zz-usage-only"],
       ["machine-b", "default"],
+      ["machine-c", "unattributed"],
     ] as const) {
       await seedUsageBucket({
         source: "agy",
@@ -373,16 +375,63 @@ describe("protocol and quota visibility invariants", () => {
         .run();
     }
 
-    const response = await app.request(
+    const rangeResponse = await app.request(
       "https://bilan.example/api/v1/usage/range?tz=UTC&window=24h",
       {},
       env,
     );
-    expect(response.status).toBe(200);
-    const body = usageRangeResponseSchema.parse(await response.json());
-    expect(body.rows.filter((row) => row.source === "agy").map((row) => row.account)).toEqual([
-      "Google#1",
-      "Google#2",
+    expect(rangeResponse.status).toBe(200);
+    const range = usageRangeResponseSchema.parse(await rangeResponse.json());
+    const agyRows = range.rows.filter((row) => row.source === "agy");
+    expect(
+      agyRows
+        .filter((row) => row.account === null)
+        .reduce((total, row) => total + row.unit_count, 0),
+    ).toBe(2);
+    expect(agyRows.find((row) => row.account === "Google#1")?.unit_count).toBe(1);
+    expect(
+      agyRows.some(
+        (row) =>
+          typeof row.account === "string" &&
+          row.account !== "Google#1" &&
+          row.account.startsWith("Google#"),
+      ),
+    ).toBe(false);
+    const agySeries = range.series.filter((series) => series.source === "agy");
+    expect(agySeries.find((series) => series.account === null)?.totals.unit_count).toBe(2);
+    expect(agySeries.find((series) => series.account === "Google#1")?.totals.unit_count).toBe(1);
+
+    const month = bucketStart.slice(0, 7);
+    const overviewResponse = await app.request(
+      `https://bilan.example/api/v1/overview?tz=UTC&month=${month}`,
+      {},
+      env,
+    );
+    expect(overviewResponse.status).toBe(200);
+    const overview = overviewResponseSchema.parse(await overviewResponse.json());
+    const agyUsageRows = overview.usage.rows.filter((row) => row.source === "agy");
+    expect(
+      agyUsageRows
+        .filter((row) => row.account === null)
+        .reduce((total, row) => total + row.unit_count, 0),
+    ).toBe(2);
+    expect(agyUsageRows.find((row) => row.account === "Google#1")?.unit_count).toBe(1);
+    expect(
+      agyUsageRows.some(
+        (row) =>
+          typeof row.account === "string" &&
+          row.account !== "Google#1" &&
+          row.account.startsWith("Google#"),
+      ),
+    ).toBe(false);
+
+    const stored = await env.DB.prepare(
+      "SELECT account, unit_count FROM usage_buckets WHERE source = 'agy' ORDER BY account",
+    ).all<{ account: string; unit_count: number }>();
+    expect(stored.results).toEqual([
+      { account: "default", unit_count: 1 },
+      { account: "unattributed", unit_count: 1 },
+      { account: "zz-usage-only", unit_count: 1 },
     ]);
   });
 });

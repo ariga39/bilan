@@ -229,6 +229,9 @@ describe("GET /api/v1/overview usage", () => {
         outputCounted: 1,
       });
     }
+    await env.DB.prepare(
+      "UPDATE usage_buckets SET account = 'acct-agy-usage' WHERE source = 'agy'",
+    ).run();
     const { rows } = await range("?tz=UTC&window=24h");
     for (const [model, usd] of [
       ["gemini-4-neon", 6.075],
