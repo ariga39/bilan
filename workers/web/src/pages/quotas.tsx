@@ -71,18 +71,15 @@ function remainingTone(value: number): string {
   return "border-emerald-400/35 bg-emerald-500/12 text-emerald-200";
 }
 
-function latestRemainingPercent(series: QuotaHistorySeries): number | null {
-  for (let index = series.points.length - 1; index >= 0; index -= 1) {
-    const point = series.points[index];
-    if (!point) {
-      continue;
-    }
-    const value = effectiveRemaining(point);
-    if (value !== null) {
-      return value;
-    }
+function latestRemainingPoint(
+  series: QuotaHistorySeries,
+): { value: number; sampledAt: string } | null {
+  const point = series.points.at(-1);
+  if (!point) {
+    return null;
   }
-  return null;
+  const value = effectiveRemaining(point);
+  return value === null ? null : { value, sampledAt: point.sampled_at };
 }
 
 function averageImpliedUsd(intervals: ReadonlyArray<WeeklyQuotaInterval>): number | null {
@@ -303,6 +300,13 @@ function AccountHistory({
   timezone: string;
   window: QuotaHistoryWindow;
 }) {
+  const sampledTime = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: timezone,
+  });
   return (
     <Card className="relative min-w-0 gap-3.5 overflow-hidden p-4 sm:p-5">
       <div
@@ -324,7 +328,7 @@ function AccountHistory({
           const weekly = isWeeklyWindow(item);
           const markers = weekly ? resets.filter((reset) => seriesKey(reset) === key) : [];
           const label = `${account} · ${item.bucket_id} · ${window}`;
-          const latestRemaining = latestRemainingPercent(item);
+          const latestRemaining = latestRemainingPoint(item);
           return (
             <div key={key} className="min-w-0 space-y-2 border-t border-starlight-gold/15 pt-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -335,12 +339,17 @@ function AccountHistory({
                   {latestRemaining !== null && (
                     <Badge
                       variant="outline"
+                      title={`Sampled ${sampledTime.format(Date.parse(latestRemaining.sampledAt))}`}
                       className={cn(
                         "px-1.5 py-0 font-mono text-[10px] tabular-nums",
-                        remainingTone(latestRemaining),
+                        remainingTone(latestRemaining.value),
                       )}
                     >
-                      {formatPercent(latestRemaining)} left
+                      {formatPercent(latestRemaining.value)} left
+                      <span className="font-sans font-normal text-muted-foreground">
+                        {" · "}
+                        {sampledTime.format(Date.parse(latestRemaining.sampledAt))}
+                      </span>
                     </Badge>
                   )}
                 </div>
