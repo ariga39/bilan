@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { app } from "../../src/worker/app";
 import { quotaHistoryPage } from "../../src/worker/quota/history";
+import { correctedAgySamples } from "../../src/worker/quota/resets";
 import { clearDatabase, seedQuotaObservation } from "./seed";
 
 const get = (path: string) => app.request(`https://bilan.example/api/v1/quotas/${path}`, {}, env);
@@ -97,6 +98,16 @@ it("uses the source/status/time index for a 90d history query", async () => {
     new Date(),
     ["key-fp-1"],
   ).toSQL();
+  const { results } = await env.DB.prepare("EXPLAIN QUERY PLAN " + query.sql)
+    .bind(...query.params)
+    .all<{ detail: string }>();
+  const plan = results.map(({ detail }) => detail).join("\n");
+  expect(plan).toContain("idx_quota_obs_source_status_time");
+  expect(plan).not.toMatch(/SCAN quota_observations/u);
+});
+
+it("uses the source/status/time index for the corrected weekly AGY reset query", async () => {
+  const query = correctedAgySamples(createDb(env.DB), { range: "7d" }, new Date()).toSQL();
   const { results } = await env.DB.prepare("EXPLAIN QUERY PLAN " + query.sql)
     .bind(...query.params)
     .all<{ detail: string }>();
@@ -259,7 +270,7 @@ it("defaults to the newest 50 reset events and rejects out-of-bounds queries", a
     FROM samples`).bind(at(0), at(119)),
     env.DB.prepare(`INSERT INTO quota_windows
       (producer_id, sample_id, bucket_id, slot, used_percent)
-      SELECT producer_id, sample_id, 'Codex', 'five-hour',
+      SELECT producer_id, sample_id, 'Codex', 'weekly',
         CASE WHEN CAST(sample_id AS INTEGER) % 2 = 0 THEN 40 ELSE 0 END
       FROM quota_observations WHERE producer_id = 'fixture'`),
   ]);

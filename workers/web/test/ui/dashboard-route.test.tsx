@@ -404,33 +404,32 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
             ],
           },
         ],
-        resets:
-          input.window === "5h"
-            ? []
-            : [
-                {
-                  ...subject,
-                  kind: "scheduled_reset" as const,
-                  reset_scope: null,
-                  window_start: FIXED_NOW,
-                  detected_at: FIXED_NOW,
-                  before_remaining_percent: 14,
-                  after_remaining_percent: 90,
-                  before_resets_at: null,
-                  after_resets_at: null,
-                },
-                {
-                  ...subject,
-                  kind: "mid_cycle_reset" as const,
-                  reset_scope: "partial" as const,
-                  window_start: FIXED_NOW,
-                  detected_at: FIXED_NOW,
-                  before_remaining_percent: 70,
-                  after_remaining_percent: 98,
-                  before_resets_at: null,
-                  after_resets_at: null,
-                },
-              ],
+        resets: [
+          {
+            ...subject,
+            slot: input.window === "7d" ? "weekly" : "five-hour",
+            kind: "scheduled_reset" as const,
+            reset_scope: null,
+            window_start: FIXED_NOW,
+            detected_at: FIXED_NOW,
+            before_remaining_percent: 14,
+            after_remaining_percent: 90,
+            before_resets_at: null,
+            after_resets_at: null,
+          },
+          {
+            ...subject,
+            slot: input.window === "7d" ? "weekly" : "five-hour",
+            kind: "mid_cycle_reset" as const,
+            reset_scope: "partial" as const,
+            window_start: FIXED_NOW,
+            detected_at: FIXED_NOW,
+            before_remaining_percent: 70,
+            after_remaining_percent: 98,
+            before_resets_at: null,
+            after_resets_at: null,
+          },
+        ],
       };
     },
     weeklyQuota: async (input: WeeklyQuotaInput) => {
@@ -475,6 +474,8 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
   expect(screen.getByRole("link", { name: "Quotas" }).getAttribute("aria-current")).toBe("page");
   expect(historyCalls).toEqual([{ source: "agy", range: "30d", window: "7d" }]);
   expect(weeklyCalls).toEqual([{ source: "agy", weeks: 12 }]);
+  expect(screen.getByText("Scheduled")).toBeTruthy();
+  expect(screen.getByText("Mid-cycle")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "5h" }));
   expect(
     await screen.findByRole("group", {
@@ -482,6 +483,8 @@ it("opens Quotas from the dashboard and updates quota history with the selected 
     }),
   ).toBeTruthy();
   expect(historyCalls).toContainEqual({ source: "agy", range: "30d", window: "5h" });
+  expect(screen.queryByText("Scheduled")).toBeNull();
+  expect(screen.queryByText("Mid-cycle")).toBeNull();
   expect(screen.getByText("NA", { selector: "span" })).toBeTruthy();
   fireEvent.click(screen.getByText("Valuation intervals (4)"));
   const cycleRows = within(

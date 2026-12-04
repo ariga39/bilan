@@ -6,6 +6,7 @@ import type {
   QuotaHistorySeries,
   QuotaRange,
   QuotaReset,
+  QuotaSeriesIdentity,
 } from "@bilan/shared";
 import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
@@ -23,11 +24,13 @@ import {
   sampledBetween,
   sampledEpoch,
   sampleFields,
+  StaleReplayFilter,
   trustworthyClock,
   validObservations,
   windowKind,
   windowMatches,
 } from "./observations";
+import type { QuotaSample } from "./observations";
 
 const PAGE_SIZE = 8000;
 const BUCKET_MS: Record<QuotaRange, number> = { "7d": 3_600_000, "30d": 14_400_000, "90d": DAY_MS };
@@ -117,9 +120,12 @@ export function quotaHistoryPage(
 }
 
 interface Run {
+  identity: QuotaSeriesIdentity;
   series: QuotaHistorySeries;
   pending: QuotaHistoryPoint;
   previousValid: QuotaHistoryPoint | null;
+  lastSeenTime: number;
+  replay: StaleReplayFilter | undefined;
 }
 
 function retain(run: Run, point: QuotaHistoryPoint) {
@@ -152,6 +158,32 @@ export async function getQuotaHistory(
     .all();
   const runs = new Map<string, Run>();
   const resets: Array<QuotaReset> = [];
+  const consume = (run: Run, sample: QuotaSample) => {
+    const time = Date.parse(sample.sampled_at);
+    const valid = effectiveUsed(sample) !== null;
+    const reset = run.previousValid
+      ? detectQuotaReset(run.identity, run.previousValid, sample)
+      : null;
+    const boundary = reset !== null || valid !== (effectiveUsed(run.pending) !== null);
+    const point = { ...sample, reset_before: reset !== null };
+    const lastTime = Date.parse(run.pending.sampled_at);
+    if (
+      boundary ||
+      Math.floor(lastTime / BUCKET_MS[input.range]) !== Math.floor(time / BUCKET_MS[input.range])
+    ) {
+      retain(run, run.pending);
+    }
+    if (boundary) {
+      retain(run, point);
+    }
+    if (reset) {
+      resets.push(reset);
+    }
+    run.pending = point;
+    if (valid) {
+      run.previousValid = point;
+    }
+  };
   let cursor: Cursor | undefined;
   for (;;) {
     const rows = await quotaHistoryPage(database, input, now, active, cursor);
@@ -169,41 +201,34 @@ export async function getQuotaHistory(
       const key = quotaSeriesKey(identity);
       const time = Date.parse(sample.sampled_at);
       const run = runs.get(key);
-      const valid = effectiveUsed(sample) !== null;
+      const replay =
+        run?.replay ??
+        (input.window === "7d" && source === "agy" ? new StaleReplayFilter() : undefined);
       if (!run) {
-        const point = { ...sample, reset_before: false };
+        const accepted = replay ? replay.push(sample) : [sample];
+        const first = accepted[0];
+        if (!first) {
+          continue;
+        }
+        const point = { ...first, reset_before: false };
         runs.set(key, {
+          identity,
           series: { ...identity, window_duration_mins: duration, points: [point] },
           pending: point,
-          previousValid: valid ? point : null,
+          previousValid: effectiveUsed(first) !== null ? point : null,
+          lastSeenTime: time,
+          replay,
         });
         continue;
       }
-      const lastTime = Date.parse(run.pending.sampled_at);
-      if (lastTime === time) {
+      if (run.lastSeenTime === time) {
         continue;
       }
-      const reset = run.previousValid
-        ? detectQuotaReset(identity, run.previousValid, sample)
-        : null;
-      const boundary = reset !== null || valid !== (effectiveUsed(run.pending) !== null);
-      const point = { ...sample, reset_before: reset !== null };
-      if (
-        boundary ||
-        Math.floor(lastTime / BUCKET_MS[input.range]) !== Math.floor(time / BUCKET_MS[input.range])
-      ) {
-        retain(run, run.pending);
-      }
-      if (boundary) {
-        retain(run, point);
-      }
-      if (reset) {
-        resets.push(reset);
-      }
-      run.pending = point;
+      run.lastSeenTime = time;
       run.series.window_duration_mins = duration;
-      if (valid) {
-        run.previousValid = point;
+      const accepted = run.replay ? run.replay.push(sample) : [sample];
+      for (const acceptedSample of accepted) {
+        consume(run, acceptedSample);
       }
     }
     if (rows.length < PAGE_SIZE) {
@@ -212,6 +237,11 @@ export async function getQuotaHistory(
     cursor = rows.at(-1);
   }
   const series = Array.from(runs.values(), (run) => {
+    if (run.replay) {
+      for (const sample of run.replay.flush()) {
+        consume(run, sample);
+      }
+    }
     retain(run, run.pending);
     return run.series;
   });

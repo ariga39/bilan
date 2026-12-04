@@ -1,5 +1,10 @@
-import { DEFAULT_QUOTA_RESET_LIMIT, effectiveRemaining } from "@bilan/shared";
-import type { QuotaReset, QuotaResetsInput, QuotaResetsResponse } from "@bilan/shared";
+import { DEFAULT_QUOTA_RESET_LIMIT, effectiveRemaining, effectiveUsed } from "@bilan/shared";
+import type {
+  QuotaReset,
+  QuotaResetsInput,
+  QuotaResetsResponse,
+  QuotaSeriesIdentity,
+} from "@bilan/shared";
 import { quotaObservations as observations, quotaWindows as windows } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
 import { and, asc, desc, eq, isNotNull, not, or, sql } from "drizzle-orm";
@@ -8,21 +13,41 @@ import type { SQLWrapper } from "drizzle-orm";
 import { dashboardAccountLabels, publicQuotaSeries } from "../dashboard-accounts";
 import {
   DAY_MS,
+  detectQuotaReset,
+  filterStaleSnapshotReplays,
   ingestedEpoch,
   observationIdentity,
   observationWindowJoin,
+  quotaSeriesKey,
   sampledEpoch,
   sampleFields,
   validObservations,
   windowKind,
   windowMatches,
 } from "./observations";
+import type { QuotaSample } from "./observations";
 
-export async function getQuotaResets(
+const rowId = sql<number>`${observations}.rowid`;
+
+function compareResets(left: QuotaReset, right: QuotaReset): number {
+  return (
+    Date.parse(right.detected_at) - Date.parse(left.detected_at) ||
+    left.source.localeCompare(right.source) ||
+    left.account.localeCompare(right.account) ||
+    left.bucket_id.localeCompare(right.bucket_id) ||
+    left.slot.localeCompare(right.slot)
+  );
+}
+
+/** The original lightweight event query, used for unaffected sources and scoped windows. */
+async function scopedQuotaResets(
   database: BilanDb,
   input: QuotaResetsInput,
-  now = new Date(),
-): Promise<QuotaResetsResponse> {
+  now: Date,
+  window: NonNullable<QuotaResetsInput["window"]>,
+  limit: number,
+  excludeAgy: boolean,
+): Promise<Array<QuotaReset>> {
   const start = new Date(now.getTime() - Number.parseInt(input.range, 10) * DAY_MS);
   const used = sql<
     number | null
@@ -52,7 +77,8 @@ export async function getQuotaResets(
       .where(
         and(
           validObservations(start, now, input.source),
-          input.window === undefined ? undefined : windowMatches(input.window),
+          excludeAgy ? not(eq(observations.source, "agy")) : undefined,
+          windowMatches(window),
         ),
       ),
   );
@@ -91,44 +117,36 @@ export async function getQuotaResets(
     not(crossesSchedule),
     sql<boolean>`${previous.used} <= ${previous.beforeUsed} - 5`,
   );
-  const events = input.midCycleOnly
-    ? midCycle
-    : or(
-        midCycle,
-        and(crossesSchedule, input.window === undefined ? eq(previous.kind, "7d") : undefined),
-      );
+  const events = input.midCycleOnly ? midCycle : or(midCycle, crossesSchedule);
 
-  const [rows, labels] = await Promise.all([
-    database
-      .with(valid, previous)
-      .select({
-        source: previous.source,
-        account: previous.account,
-        bucket_id: previous.bucket_id,
-        slot: previous.slot,
-        sampled_at: previous.sampled_at,
-        resets_at: previous.resets_at,
-        used_percent: previous.used_percent,
-        remaining_percent: previous.remaining_percent,
-        beforeSample: previous.beforeSample,
-        beforeReset: previous.beforeReset,
-        beforeRemaining: previous.beforeRemaining,
-        afterUsed: previous.used,
-        scheduled: crossesSchedule.mapWith(Boolean),
-      })
-      .from(previous)
-      .where(events)
-      .orderBy(
-        desc(previous.time),
-        asc(previous.source),
-        asc(previous.account),
-        asc(previous.bucket_id),
-        asc(previous.slot),
-      )
-      .limit(input.limit ?? DEFAULT_QUOTA_RESET_LIMIT),
-    dashboardAccountLabels(database, input.source),
-  ]);
-  const resets = rows.flatMap((row): Array<QuotaReset> =>
+  const rows = await database
+    .with(valid, previous)
+    .select({
+      source: previous.source,
+      account: previous.account,
+      bucket_id: previous.bucket_id,
+      slot: previous.slot,
+      sampled_at: previous.sampled_at,
+      resets_at: previous.resets_at,
+      used_percent: previous.used_percent,
+      remaining_percent: previous.remaining_percent,
+      beforeSample: previous.beforeSample,
+      beforeReset: previous.beforeReset,
+      beforeRemaining: previous.beforeRemaining,
+      afterUsed: previous.used,
+      scheduled: crossesSchedule.mapWith(Boolean),
+    })
+    .from(previous)
+    .where(events)
+    .orderBy(
+      desc(previous.time),
+      asc(previous.source),
+      asc(previous.account),
+      asc(previous.bucket_id),
+      asc(previous.slot),
+    )
+    .limit(limit);
+  return rows.flatMap((row): Array<QuotaReset> =>
     row.beforeSample === null
       ? []
       : [
@@ -148,5 +166,94 @@ export async function getQuotaResets(
           },
         ],
   );
+}
+
+/** Read only the weekly AGY samples needed to derive corrected reset events. */
+export function correctedAgySamples(database: BilanDb, input: QuotaResetsInput, now: Date) {
+  const start = new Date(now.getTime() - Number.parseInt(input.range, 10) * DAY_MS);
+  return database
+    .select({
+      ...observationIdentity,
+      ...sampleFields,
+      row_id: rowId,
+      ingested_epoch: ingestedEpoch,
+    })
+    .from(observations)
+    .innerJoin(windows, observationWindowJoin)
+    .where(and(validObservations(start, now, "agy"), windowMatches("7d")))
+    .orderBy(
+      asc(sampledEpoch),
+      desc(ingestedEpoch),
+      desc(rowId),
+      asc(windows.bucketId),
+      asc(windows.slot),
+    );
+}
+
+/**
+ * AGY weekly needs the same replay correction as charts and valuation, but the
+ * reset log must stay independent of chart visibility and avoid loading full
+ * histories.
+ */
+async function correctedAgyWeeklyResets(
+  database: BilanDb,
+  input: QuotaResetsInput,
+  now: Date,
+  limit: number,
+): Promise<Array<QuotaReset>> {
+  const rows = await correctedAgySamples(database, input, now);
+  const groups = new Map<string, { identity: QuotaSeriesIdentity; samples: Array<QuotaSample> }>();
+  for (const { source, account, bucket_id, slot, ...sample } of rows) {
+    const identity = { source, account, bucket_id, slot };
+    const key = quotaSeriesKey(identity);
+    const group = groups.get(key) ?? { identity, samples: [] };
+    if (!groups.has(key)) {
+      groups.set(key, group);
+    }
+    if (Date.parse(group.samples.at(-1)?.sampled_at ?? "") !== Date.parse(sample.sampled_at)) {
+      group.samples.push(sample);
+    }
+  }
+  const resets: Array<QuotaReset> = [];
+  for (const { identity, samples } of groups.values()) {
+    let previousValid: QuotaSample | null = null;
+    for (const sample of filterStaleSnapshotReplays(identity.source, samples)) {
+      if (effectiveUsed(sample) === null) {
+        continue;
+      }
+      if (previousValid !== null) {
+        const reset = detectQuotaReset(identity, previousValid, sample);
+        if (reset !== null) {
+          resets.push(reset);
+        }
+      }
+      previousValid = sample;
+    }
+  }
+  return resets
+    .filter((reset) => !input.midCycleOnly || reset.kind === "mid_cycle_reset")
+    .sort(compareResets)
+    .slice(0, limit);
+}
+
+export async function getQuotaResets(
+  database: BilanDb,
+  input: QuotaResetsInput,
+  now = new Date(),
+): Promise<QuotaResetsResponse> {
+  const window = input.window ?? "7d";
+  const limit = input.limit ?? DEFAULT_QUOTA_RESET_LIMIT;
+  const corrected = window === "7d" && (input.source === undefined || input.source === "agy");
+  const [scoped, correctedResets, labels] = await Promise.all([
+    corrected && input.source === "agy"
+      ? Promise.resolve([])
+      : scopedQuotaResets(database, input, now, window, limit, corrected),
+    corrected ? correctedAgyWeeklyResets(database, input, now, limit) : Promise.resolve([]),
+    dashboardAccountLabels(database, input.source),
+  ]);
+  const resets = [...scoped, ...correctedResets]
+    .filter((reset) => !input.midCycleOnly || reset.kind === "mid_cycle_reset")
+    .sort(compareResets)
+    .slice(0, limit);
   return { generated_at: now.toISOString(), resets: publicQuotaSeries(resets, labels) };
 }

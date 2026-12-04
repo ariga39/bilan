@@ -42,6 +42,32 @@ export const Remaining: Story = {
   ),
 };
 
+export const RemainingNonWeekly: Story = {
+  render: () => {
+    const short = quotaHistoryFixture(
+      { source: "agy", range: "7d", window: "5h" },
+      "multi-account",
+    );
+    return (
+      <div className="max-w-5xl space-y-4">
+        {short.series.map((series) => (
+          <div key={`${series.account}-${series.bucket_id}-${series.slot}`} className="space-y-1">
+            <h3 className="text-sm font-semibold text-starlight-parchment">
+              {series.account} · {series.bucket_id} · 5h
+            </h3>
+            <RemainingChart
+              series={series}
+              resets={short.resets}
+              timezone="UTC"
+              label={`${series.account} · ${series.bucket_id} · 5h`}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  },
+};
+
 export function WeeklyValueCharts() {
   const series = weeklyQuotaFixture(12, "default").series;
   const sufficient = series.find((item) => item.cycles.some((cycle) => cycle.status === "ok"));

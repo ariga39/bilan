@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { History } from "lucide-react";
+import { AlertTriangle, History } from "lucide-react";
 import { useState } from "react";
 
 import { PageHeading, TimezoneSelect } from "@bilan/ui";
@@ -55,9 +55,13 @@ function QuotaResetsRoute() {
       ) : (
         <>
           {result.isError && (
-            <p role="status" className="mb-2 text-xs text-starlight-gold">
-              Reset history refresh failed. Showing cached data.
-            </p>
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200"
+            >
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>Reset history refresh failed. Showing cached data.</span>
+            </div>
           )}
           <ResetHistory
             resets={result.data?.resets ?? []}

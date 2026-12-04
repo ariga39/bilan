@@ -1365,20 +1365,22 @@ it("serves path-scoped quota markup and redirects old bookmarks in one SSR respo
         }
       }
     } else {
+      expect(response.body).not.toMatch(/fixture-(?:agy|codex|opencode)-short-reset/u);
       const rows = Array.from(
         document.querySelectorAll<HTMLTableRowElement>(
           '[aria-label="Reset events table"] tbody tr',
         ),
       );
-      for (const [source, prefix] of [
-        ["agy", "Google"],
-        ["codex", "ChatGPT"],
-        ["opencode", "Go"],
+      for (const [prefix, bucket] of [
+        ["Google", "Gemini Models"],
+        ["ChatGPT", "fixture-codex-weekly"],
+        ["Go", "fixture-opencode-weekly"],
       ] as const) {
-        const pool = `fixture-${source}-short-reset · 5h`;
-        const row = rows.find((row) => row.cells[1]?.textContent?.includes(pool));
-        expect(row?.cells[1]?.textContent).toMatch(new RegExp(`^${prefix}#\\d+ · ${pool}$`, "u"));
-        expect(row?.cells[2]?.textContent).toBe("Mid-cycle refill");
+        const row = rows.find((row) => row.cells[1]?.textContent?.includes(bucket));
+        expect(row?.cells[1]?.textContent).toMatch(
+          new RegExp(`^${prefix}#\\d+\\s*·\\s*${bucket}\\s*·\\s*7d$`, "u"),
+        );
+        expect(row?.cells[2]?.textContent).toBe("Mid-cycle reset");
       }
     }
   }

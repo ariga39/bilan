@@ -27,7 +27,7 @@ function NavLink({
       search={search}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all",
+        "flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-all sm:px-3.5 sm:py-2",
         active
           ? "bg-gradient-to-r from-starlight-rose to-starlight-violet text-white shadow-[0_0_16px_rgba(244,114,182,0.5)]"
           : "border border-starlight-gold/20 bg-starlight-void/70 text-muted-foreground hover:border-starlight-gold/45 hover:text-foreground",
@@ -67,7 +67,7 @@ export function DashboardHeader({
             bilan
           </h1>
           <Sparkles className="grimoire-twinkle size-4 text-starlight-amber" aria-hidden="true" />
-          <nav aria-label="Dashboard views" className="flex items-center gap-1.5">
+          <nav aria-label="Dashboard views" className="flex flex-wrap items-center gap-1.5">
             <NavLink to="/" active={view === "overview"} label="Overview" search={search} />
             <NavLink
               to="/usage/$window"
