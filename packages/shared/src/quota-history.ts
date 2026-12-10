@@ -133,6 +133,14 @@ export interface QuotaHistoryResponse extends QuotaResetsResponse {
   }>;
 }
 
+export type WeeklyQuotaProjectionSource =
+  | "cycle"
+  | "interval_totals"
+  | "hourly_aligned"
+  | "hourly_interior"
+  | "hourly_fallback"
+  | "unavailable";
+
 export interface WeeklyQuotaInterval {
   started_at: string;
   ended_at: string;
@@ -142,6 +150,14 @@ export interface WeeklyQuotaInterval {
   started_by_reset: Pick<QuotaReset, "kind" | "reset_scope"> | null;
   observed_usd: number | null;
   implied_weekly_usd: number | null;
+  /** Basis range is `(projection_basis_started_at, projection_basis_ended_at]`. */
+  projection_basis_started_at: string | null;
+  projection_basis_ended_at: string | null;
+  /** Matched measurement basis (`u_L - u_start`), not the cycle's used delta. */
+  projection_basis_percent: number | null;
+  projection_source: WeeklyQuotaProjectionSource;
+  /** True only when the measured basis is the full observed cycle. */
+  projection_complete: boolean;
   priced_ratio: number | null;
   top_models: Array<{ model: string; share: number }>;
   unpriced_models: Array<string>;

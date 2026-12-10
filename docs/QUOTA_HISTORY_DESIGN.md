@@ -127,14 +127,14 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 - **Reset-gap hour exclusion and half-open alignment**:
   - Skip the whole hourly bucket `[h, h + 1h)` if it overlaps a reset gap between the two observations that bracket a reset.
   - Use matching attributed buckets starting in `[started_at, ended_at)`. When at least two valid samples in one hour show positive consumption, include that hour once if it intersects neither adjacent reset gap. An hour contributes to at most one interval.
-  - **Codex exhaustion boundary**: A cycle that reaches `used_percent === 100` has consumed exactly `100 - u_start` of subscription quota; later usage is extra credit.
-    - Only hours ending by the last valid reading below 100% before the first full reading are definitely pre-exhaustion usage. Hours after the first full reading are known extra credit.
-    - Hours between that last sub-100 reading and the first full reading contain an unknown subscription/extra-credit mix and do not contribute to observed value, pricing coverage or model mix.
-    - When at least one mixed transition hour has eligible usage, keep the measured prefix and return a numeric lower bound with `status = "partial"` (the existing `≥$X (partial)` formatting and average exclusion apply).
-    - When the transition has no eligible usage, the measured prefix is complete and the normal `ok` / `partial` / `incomplete_pricing` result stands.
-    - If the interval starts already exhausted or has no definitely pre-exhaustion usage, return `status = "insufficient_sample"` with no weekly projection.
+  - **Codex exhaustion basis**: The cycle still reports its observed `used_percent = u_end - u_start`. When a cycle reaches 100%, later usage is extra credit.
+    - `started_at` is the first valid observation and `projection_basis_ended_at` (L) is the last valid observation below 100% before the first full observation.
+    - Prefer compact per-model hourly totals from the historical gateway-audit replay for exactly `(started_at, L]` (table `usage_interval_totals`). Rows are grouped per model, unit, accounting basis, pricing hour, and `priceable_flag`; the web prices each row at its `bucket_start`. The replay rows must cover every producer that contributed overlapping `usage_buckets`; otherwise the totals are not used.
+    - If no exact totals exist, prefer a trustworthy aligned interior span from ordinary hourly data. Adjacent valid readings with the same reported percentage that bracket a UTC hour boundary establish that boundary's percentage when the readings are monotone over the interval. Choose boundaries `A < B` with `u_B - u_A >= 10%`, sum the complete hourly buckets in `[A, B)`, and expose the real `projection_basis_started_at`, `projection_basis_ended_at`, and `projection_basis_percent` (`projection_source = "hourly_interior"`, or `"hourly_aligned"` when A is the cycle start and B is L).
+    - Use only hourly buckets ending by L as a labelled fallback (`projection_source = "hourly_fallback"`, `status = "partial"`, `≥` lower estimate) when no qualifying matched segment exists.
+    - No `L`, a basis below 10%, or no measurable usage returns `insufficient_sample` / `incomplete_pricing` (`projection_source = "unavailable"`).
     - The next reset starts a fresh interval.
-- **Value each interval independently**: Compute observed API value `V_obs` using prices effective at each bucket's `bucket_start`. A Codex interval that reached 100% uses `Δu = max(0, 100 - u_start)`; every other interval uses `Δu = max(0, u_end - u_start)`. When the thresholds are met, `implied_weekly_usd = V_obs / (Δu / 100)`.
+- **Value each interval independently**: Compute observed API value `V_obs` using prices effective at each row's `bucket_start`. Ordinary intervals use `Δu = max(0, u_end - u_start)`. An exhausted Codex interval uses the matched basis `projection_basis_percent = max(0, u_L - u_start)` and `implied_weekly_usd = V_obs / (projection_basis_percent / 100)`. The result is an estimate of the full quota, never exact spend. `projection_complete` is true only when the measured basis is the full observed cycle.
   - The API returns intervals in `cycles`. Each interval's `started_by_reset` carries the event's `kind` and `reset_scope`, or `null` when the first observation has no preceding reset in the lookback.
   - Flag the last interval as `in_progress: true` when `latest_resets_at > now`.
 - **Accounting integrity guardrails**:
@@ -142,9 +142,15 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
   - **Pricing coverage threshold**:
     - `priced_ratio` divides priced units by total units within compatible unit kinds. If kinds differ, use the lowest coverage among them.
     - Missing coverage or `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`. An interval with only excluded auto-review usage has $0 observed value and missing pricing coverage.
-    - `0.8 <= priced_ratio < 1.0`, or a fully priced prefix followed by an exhausted Codex transition with eligible usage: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names. The Codex case is explicitly a pre-exhaustion lower bound, not a complete total.
-    - `priced_ratio === 1.0` with no uncertain Codex transition: `status = "ok"`, display whole-dollar `$X`.
+    - `0.8 <= priced_ratio < 1.0`: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names.
+    - A labelled `hourly_fallback` transition: `status = "partial"` even when pricing is complete; display `≥$X (partial)`.
+    - `priced_ratio === 1.0` with a matched basis: `status = "ok"`; display the numeric estimate with its basis percent and projection source.
+  - **Projection basis**: Return `projection_basis_started_at`, `projection_basis_ended_at`, `projection_basis_percent`, `projection_source`, and `projection_complete`; `priced_ratio` remains the pricing signal, separate from projection coverage.
   - **Model-mix context**: Return up to three `top_models` by estimated USD share. When observed USD is unavailable, use unit-count share within compatible units.
+
+### 5.4 Replay Interval Totals (`usage_interval_totals`)
+
+Offline gateway-audit replay imports compact row groups keyed by `(producer_id, source, account, model, unit_kind, accounting_basis, interval_start, interval_end, bucket_start, priceable_flag)`. `interval_start` is exclusive and `interval_end` is the matched L (inclusive). `bucket_start` is the UTC pricing hour; `priceable_flag` mirrors `weekly-usage.ts` so mixed token coverage stays per-row. No raw requests are stored. The web sums only rows whose producer set covers every producer with overlapping `usage_buckets` for the same account and interval.
 
 ## 6. `/quotas` Page Layout
 

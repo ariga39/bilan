@@ -57,6 +57,15 @@ const STATUS_BADGE_CLASS: Record<WeeklyQuotaInterval["status"], string> = {
   insufficient_sample: "border-starlight-gold/20 bg-starlight-void/60 text-muted-foreground",
 };
 
+const PROJECTION_SOURCE: Record<WeeklyQuotaInterval["projection_source"], string> = {
+  cycle: "full cycle",
+  interval_totals: "audit replay",
+  hourly_aligned: "hourly aligned",
+  hourly_interior: "hourly interior",
+  hourly_fallback: "hourly fallback",
+  unavailable: "unavailable",
+};
+
 function seriesKey(series: QuotaSeriesIdentity) {
   return JSON.stringify([series.source, series.account, series.bucket_id, series.slot]);
 }
@@ -153,13 +162,21 @@ function WeeklyValueCard({ series, timezone }: { series: WeeklyQuotaSeries; time
           </p>
         </div>
         {current && (
-          <Badge
-            variant="outline"
-            aria-label="Current interval implied weekly value"
-            className="border-starlight-gold/45 bg-starlight-gold/12 font-mono text-starlight-gold"
-          >
-            {impliedValue(current)}
-          </Badge>
+          <div className="flex flex-col items-end gap-1">
+            <Badge
+              variant="outline"
+              aria-label="Current interval implied weekly value"
+              className="border-starlight-gold/45 bg-starlight-gold/12 font-mono text-starlight-gold"
+            >
+              {impliedValue(current)}
+            </Badge>
+            {!current.projection_complete && current.projection_basis_percent !== null && (
+              <p className="text-[10px] text-muted-foreground">
+                Basis {formatPercent(current.projection_basis_percent)} ·{" "}
+                {PROJECTION_SOURCE[current.projection_source]}
+              </p>
+            )}
+          </div>
         )}
       </div>
 
@@ -275,6 +292,12 @@ function WeeklyValueCard({ series, timezone }: { series: WeeklyQuotaSeries; time
                   {interval.unpriced_models.length > 0 && (
                     <div className="mt-1 wrap-anywhere text-[11px] text-muted-foreground">
                       Unpriced · {interval.unpriced_models.join(", ")}
+                    </div>
+                  )}
+                  {!interval.projection_complete && interval.projection_basis_percent !== null && (
+                    <div className="mt-1 text-[11px] text-muted-foreground">
+                      Basis {formatPercent(interval.projection_basis_percent)} ·{" "}
+                      {PROJECTION_SOURCE[interval.projection_source]}
                     </div>
                   )}
                 </td>

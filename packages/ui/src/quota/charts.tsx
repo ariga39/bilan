@@ -29,6 +29,15 @@ const INTERVAL_STATUS_LABEL: Record<WeeklyQuotaInterval["status"], string> = {
   ok: "Priced",
 };
 
+const PROJECTION_SOURCE_LABEL: Record<WeeklyQuotaInterval["projection_source"], string> = {
+  cycle: "full cycle",
+  interval_totals: "audit replay",
+  hourly_aligned: "hourly aligned",
+  hourly_interior: "hourly interior",
+  hourly_fallback: "hourly fallback",
+  unavailable: "unavailable",
+};
+
 export const formatPercent = (value: number | null) =>
   value === null ? "—" : `${percent.format(value)}%`;
 export function impliedValue(interval: WeeklyQuotaInterval): string {
@@ -189,6 +198,13 @@ export function WeeklyValueChart({
                       <p className="pt-0.5 text-[10px] text-muted-foreground/85">
                         {INTERVAL_STATUS_LABEL[interval.status]}
                       </p>
+                      {interval.projection_basis_percent !== null &&
+                      !interval.projection_complete ? (
+                        <p className="pt-0.5 text-[10px] text-muted-foreground/85">
+                          Basis {formatPercent(interval.projection_basis_percent)} used · estimated
+                          full quota · {PROJECTION_SOURCE_LABEL[interval.projection_source]}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 );

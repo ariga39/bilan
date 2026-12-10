@@ -9,6 +9,7 @@ import {
   quotaObservations,
   quotaWindows,
   usageBuckets,
+  usageIntervalTotals,
 } from "./schema";
 
 export {
@@ -19,6 +20,7 @@ export {
   quotaObservations,
   quotaWindows,
   usageBuckets,
+  usageIntervalTotals,
 };
 
 const schema = {
@@ -29,6 +31,7 @@ const schema = {
   quotaObservations,
   quotaWindows,
   usageBuckets,
+  usageIntervalTotals,
 };
 
 export function createDb(d1: D1Database) {
