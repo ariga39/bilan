@@ -127,6 +127,7 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 - **Reset-gap hour exclusion and half-open alignment**:
   - Skip the whole hourly bucket `[h, h + 1h)` if it overlaps a reset gap between the two observations that bracket a reset.
   - Use matching attributed buckets starting in `[started_at, ended_at)`. When at least two valid samples in one hour show positive consumption, include that hour once if it intersects neither adjacent reset gap. An hour contributes to at most one interval.
+  - For Codex, only hours ending by the first observed 100% usage in the interval contribute to observed value, pricing coverage and model mix. If an hour straddles exhaustion and contains eligible requests, its subscription share is unknown. Keep the observed value from retained hours and return `insufficient_sample` with no weekly projection. The next reset starts a fresh interval.
 - **Value each interval independently**: Compute `Δu = max(0, u_end - u_start)` and observed API value `V_obs` using prices effective at each bucket's `bucket_start`. When the thresholds are met, `implied_weekly_usd = V_obs / (Δu / 100)`.
   - The API returns intervals in `cycles`. Each interval's `started_by_reset` carries the event's `kind` and `reset_scope`, or `null` when the first observation has no preceding reset in the lookback.
   - Flag the last interval as `in_progress: true` when `latest_resets_at > now`.

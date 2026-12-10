@@ -148,7 +148,8 @@ it("stops valuing Codex hours at weekly exhaustion and resumes after reset", asy
           {
             ended_at: at(8),
             observed_usd: 1.25,
-            implied_weekly_usd: 2.5,
+            implied_weekly_usd: null,
+            status: "insufficient_sample",
             priced_ratio: 1,
             unpriced_models: [],
           },
