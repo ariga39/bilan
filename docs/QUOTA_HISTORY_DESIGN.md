@@ -127,8 +127,14 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
 - **Reset-gap hour exclusion and half-open alignment**:
   - Skip the whole hourly bucket `[h, h + 1h)` if it overlaps a reset gap between the two observations that bracket a reset.
   - Use matching attributed buckets starting in `[started_at, ended_at)`. When at least two valid samples in one hour show positive consumption, include that hour once if it intersects neither adjacent reset gap. An hour contributes to at most one interval.
-  - For Codex, only hours ending by the first observed 100% usage in the interval contribute to observed value, pricing coverage and model mix. If an hour straddles exhaustion and contains eligible requests, its subscription share is unknown. Keep the observed value from retained hours and return `insufficient_sample` with no weekly projection. The next reset starts a fresh interval.
-- **Value each interval independently**: Compute `Δu = max(0, u_end - u_start)` and observed API value `V_obs` using prices effective at each bucket's `bucket_start`. When the thresholds are met, `implied_weekly_usd = V_obs / (Δu / 100)`.
+  - **Codex exhaustion boundary**: A cycle that reaches `used_percent === 100` has consumed exactly `100 - u_start` of subscription quota; later usage is extra credit.
+    - Only hours ending by the last valid reading below 100% before the first full reading are definitely pre-exhaustion usage. Hours after the first full reading are known extra credit.
+    - Hours between that last sub-100 reading and the first full reading contain an unknown subscription/extra-credit mix and do not contribute to observed value, pricing coverage or model mix.
+    - When at least one mixed transition hour has eligible usage, keep the measured prefix and return a numeric lower bound with `status = "partial"` (the existing `≥$X (partial)` formatting and average exclusion apply).
+    - When the transition has no eligible usage, the measured prefix is complete and the normal `ok` / `partial` / `incomplete_pricing` result stands.
+    - If the interval starts already exhausted or has no definitely pre-exhaustion usage, return `status = "insufficient_sample"` with no weekly projection.
+    - The next reset starts a fresh interval.
+- **Value each interval independently**: Compute observed API value `V_obs` using prices effective at each bucket's `bucket_start`. A Codex interval that reached 100% uses `Δu = max(0, 100 - u_start)`; every other interval uses `Δu = max(0, u_end - u_start)`. When the thresholds are met, `implied_weekly_usd = V_obs / (Δu / 100)`.
   - The API returns intervals in `cycles`. Each interval's `started_by_reset` carries the event's `kind` and `reset_scope`, or `null` when the first observation has no preceding reset in the lookback.
   - Flag the last interval as `in_progress: true` when `latest_resets_at > now`.
 - **Accounting integrity guardrails**:
@@ -136,8 +142,8 @@ Public HTTP and dashboard SSR reads use the same account projection and label nu
   - **Pricing coverage threshold**:
     - `priced_ratio` divides priced units by total units within compatible unit kinds. If kinds differ, use the lowest coverage among them.
     - Missing coverage or `priced_ratio < 0.8`: `status = "incomplete_pricing"`, `implied_weekly_usd = null`. An interval with only excluded auto-review usage has $0 observed value and missing pricing coverage.
-    - `0.8 <= priced_ratio < 1.0`: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names.
-    - `priced_ratio === 1.0`: `status = "ok"`, display whole-dollar `$X`.
+    - `0.8 <= priced_ratio < 1.0`, or a fully priced prefix followed by an exhausted Codex transition with eligible usage: `status = "partial"`, display `≥$X (partial)` alongside unpriced model names. The Codex case is explicitly a pre-exhaustion lower bound, not a complete total.
+    - `priced_ratio === 1.0` with no uncertain Codex transition: `status = "ok"`, display whole-dollar `$X`.
   - **Model-mix context**: Return up to three `top_models` by estimated USD share. When observed USD is unavailable, use unit-count share within compatible units.
 
 ## 6. `/quotas` Page Layout

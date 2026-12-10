@@ -38,6 +38,8 @@ interface Interval {
   startUsed: number;
   endUsed: number;
   exhaustedAt: number | null;
+  /** Last valid reading strictly below 100% before the first 100% reading. */
+  preExhaustionAt: number | null;
   nextReset: boolean;
   previousReset: QuotaReset | null;
 }
@@ -63,18 +65,23 @@ function splitIntervals(
         end: sample,
         startUsed: used,
         endUsed: used,
-        exhaustedAt: null,
+        exhaustedAt:
+          identity.source === "codex" && used === 100 ? Date.parse(sample.sampled_at) : null,
+        preExhaustionAt: null,
         nextReset: false,
         previousReset: reset,
       };
       intervals.push(interval);
-    } else {
-      interval.end = sample;
-      interval.endUsed = used;
+      continue;
     }
     if (identity.source === "codex" && used === 100 && interval.exhaustedAt === null) {
+      // The transition starts at the previous valid reading; everything after
+      // the first 100% reading is extra credit.
       interval.exhaustedAt = Date.parse(sample.sampled_at);
+      interval.preExhaustionAt = Date.parse(interval.end.sampled_at);
     }
+    interval.end = sample;
+    interval.endUsed = used;
   }
   return intervals;
 }
@@ -95,9 +102,14 @@ function intervalValue(
   const missing = new Set<string>();
   let usd: number | null = null;
   let hasExcludedUsage = false;
-  let hasUnattributableHour = false;
+  let hasUncertainExhaustionUsage = false;
   const valueByModel = new Map<string, number>();
-  const used = Math.max(0, interval.endUsed - interval.startUsed);
+  const exhausted = interval.exhaustedAt !== null;
+  // A cycle that reached 100% consumed exactly 100 - startUsed of subscription
+  // quota, even if a later reading is anomalous.
+  const used = exhausted
+    ? Math.max(0, 100 - interval.startUsed)
+    : Math.max(0, interval.endUsed - interval.startUsed);
   const start = Date.parse(interval.start.sampled_at);
   const end = Date.parse(interval.end.sampled_at);
   const startHour = Math.floor(start / HOUR_MS) * HOUR_MS;
@@ -107,18 +119,27 @@ function intervalValue(
   if (start < end && (!sameHour || used > 0)) {
     for (const bucket of buckets) {
       const hour = Date.parse(bucket.bucket_start);
-      if (interval.exhaustedAt !== null && hour + HOUR_MS > interval.exhaustedAt) {
-        // A crossing bucket may contain both subscription and extra-credit requests.
-        if (hour < interval.exhaustedAt && !value(bucket).excluded) {
-          hasUnattributableHour = true;
-        }
-        continue;
-      }
+      const hourEnd = hour + HOUR_MS;
       if (
         hour < min ||
-        (interval.nextReset && hour + HOUR_MS > end) ||
-        (prior !== null && hour < start && hour + HOUR_MS > prior)
+        (interval.nextReset && hourEnd > end) ||
+        (prior !== null && hour < start && hourEnd > prior)
       ) {
+        continue;
+      }
+      if (exhausted && (interval.preExhaustionAt === null || hourEnd > interval.preExhaustionAt)) {
+        // Hours after the first 100% reading are extra credit. Hours between
+        // the last sub-100 reading and that reading contain an unknown
+        // subscription/extra-credit mix. Neither contributes to the measured
+        // amount, pricing coverage or model mix.
+        if (
+          interval.preExhaustionAt !== null &&
+          interval.exhaustedAt !== null &&
+          hour < interval.exhaustedAt &&
+          !value(bucket).excluded
+        ) {
+          hasUncertainExhaustionUsage = true;
+        }
         continue;
       }
       const price = value(bucket);
@@ -162,11 +183,15 @@ function intervalValue(
     }
   }
   let status: WeeklyQuotaInterval["status"];
-  if (used < 10 || hasUnattributableHour) {
+  if (used < 10) {
+    status = "insufficient_sample";
+  } else if (exhausted && coverage.size === 0 && !hasExcludedUsage) {
+    // Exhaustion left no definitely pre-exhaustion usage to measure.
     status = "insufficient_sample";
   } else if (ratio === null || ratio < 0.8) {
     status = "incomplete_pricing";
-  } else if (ratio < 1) {
+  } else if (ratio < 1 || hasUncertainExhaustionUsage) {
+    // The uncertain transition makes a fully priced prefix a lower bound.
     status = "partial";
   } else {
     status = "ok";

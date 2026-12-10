@@ -124,13 +124,13 @@ async function usage(
     .run();
 }
 
-it("stops valuing Codex hours at weekly exhaustion and resumes after reset", async () => {
+it("leaves a sparse Codex exhaustion transition unprojected and resumes after reset", async () => {
   await sample(0, 50, 10);
   await sample(2.5, null, 10, { remaining: 0 });
   await sample(8, 100, 10);
   await sample(11, 0, 180);
   await sample(15, 25, 180);
-  await usage(1, "gpt-5.1-codex", 1);
+  await usage(1, "gpt-5.1-codex", 1); // Could be subscription or extra credit.
   await usage(2, "gpt-5.1-codex", 1); // Straddles the exhaustion observation.
   await usage(4, "credits-fixture", 1);
   await usage(6, "gpt-5.1-codex", 1);
@@ -147,13 +147,140 @@ it("stops valuing Codex hours at weekly exhaustion and resumes after reset", asy
         cycles: [
           {
             ended_at: at(8),
-            observed_usd: 1.25,
+            observed_usd: null,
             implied_weekly_usd: null,
             status: "insufficient_sample",
-            priced_ratio: 1,
+            priced_ratio: null,
             unpriced_models: [],
           },
-          { observed_usd: 1.25, implied_weekly_usd: 5 },
+          { observed_usd: 1.25, implied_weekly_usd: 5, status: "ok" },
+        ],
+      },
+    ],
+  });
+});
+
+it("keeps a pre-exhaustion lower bound for a dense Codex transition and resumes after reset", async () => {
+  await sample(-10, 100, 0); // Previous cycle, ended by the scheduled reset at 0.
+  await sample(0, 0, 100);
+  await sample(6, 40, 100);
+  await sample(12, 65, 100);
+  await sample(18, 78, 100);
+  await sample(23.75, 90, 100); // Last reading below full.
+  await sample(24.25, 100, 100); // First full reading; the crossing hour is mixed.
+  await sample(40, 100, 100);
+  for (let hour = 1; hour <= 22; hour += 1) {
+    await usage(hour, "codex-lower-bound-fixture", 1);
+  }
+  await usage(23, "codex-lower-bound-fixture", 1); // Uncertain transition hour.
+  await usage(24, "codex-lower-bound-fixture", 1); // Uncertain transition hour.
+  await usage(30, "credits-fixture", 1); // Known post-exhaustion extra credit.
+  await env.DB.prepare(`INSERT INTO model_rates
+    (provider, model, effective_from, source, input_per_mtok, output_per_mtok, updated_at)
+    VALUES ('openai', 'codex-lower-bound-fixture', ?, 'manual', 2, 0, ?)`)
+    .bind(at(0), at(0))
+    .run();
+
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(response.status).toBe(200);
+  const body: unknown = await response.json();
+  expect(JSON.stringify(body)).not.toContain(account);
+  expect(body).toMatchObject({
+    series: [
+      {
+        account: "ChatGPT#1",
+        cycles: [
+          {
+            started_at: at(-10),
+            ended_at: at(-10),
+            observed_usd: null,
+            implied_weekly_usd: null,
+            status: "insufficient_sample",
+          },
+          {
+            started_at: at(0),
+            ended_at: at(40),
+            started_by_reset: { kind: "scheduled_reset", reset_scope: null },
+            in_progress: true,
+            used_percent: 100,
+            observed_usd: 44,
+            implied_weekly_usd: 44,
+            status: "partial",
+            priced_ratio: 1,
+            top_models: [{ model: "codex-lower-bound-fixture", share: 1 }],
+            unpriced_models: [],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("keeps normal numerics when a Codex exhaustion transition has no eligible usage", async () => {
+  await sample(0, 0, 100);
+  await sample(23, 90, 100); // Last reading below full, on an hour boundary.
+  await sample(24, 100, 100); // First full reading, on the next hour boundary.
+  await sample(40, 100, 100);
+  for (let hour = 1; hour <= 22; hour += 1) {
+    await usage(hour, "codex-complete-fixture", 1);
+  }
+  await usage(24, "codex-complete-fixture", 1); // Known extra credit.
+  await env.DB.prepare(`INSERT INTO model_rates
+    (provider, model, effective_from, source, input_per_mtok, output_per_mtok, updated_at)
+    VALUES ('openai', 'codex-complete-fixture', ?, 'manual', 2, 0, ?)`)
+    .bind(at(0), at(0))
+    .run();
+
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          {
+            used_percent: 100,
+            observed_usd: 44,
+            implied_weekly_usd: 44,
+            status: "ok",
+            priced_ratio: 1,
+            top_models: [{ model: "codex-complete-fixture", share: 1 }],
+            unpriced_models: [],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("does not project a Codex interval that starts already exhausted", async () => {
+  await sample(0, 100, 100);
+  await sample(10, 100, 100);
+  await usage(1, "codex-already-exhausted-fixture", 1);
+
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          {
+            used_percent: 0,
+            observed_usd: null,
+            implied_weekly_usd: null,
+            status: "insufficient_sample",
+            priced_ratio: null,
+            top_models: [],
+          },
         ],
       },
     ],
