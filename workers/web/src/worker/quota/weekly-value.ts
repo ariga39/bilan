@@ -37,6 +37,7 @@ interface Interval {
   end: QuotaSample;
   startUsed: number;
   endUsed: number;
+  exhaustedAt: number | null;
   nextReset: boolean;
   previousReset: QuotaReset | null;
 }
@@ -62,6 +63,7 @@ function splitIntervals(
         end: sample,
         startUsed: used,
         endUsed: used,
+        exhaustedAt: null,
         nextReset: false,
         previousReset: reset,
       };
@@ -69,6 +71,9 @@ function splitIntervals(
     } else {
       interval.end = sample;
       interval.endUsed = used;
+    }
+    if (identity.source === "codex" && used === 100 && interval.exhaustedAt === null) {
+      interval.exhaustedAt = Date.parse(sample.sampled_at);
     }
   }
   return intervals;
@@ -90,6 +95,7 @@ function intervalValue(
   const missing = new Set<string>();
   let usd: number | null = null;
   let hasExcludedUsage = false;
+  let hasUnattributableHour = false;
   const valueByModel = new Map<string, number>();
   const used = Math.max(0, interval.endUsed - interval.startUsed);
   const start = Date.parse(interval.start.sampled_at);
@@ -101,6 +107,13 @@ function intervalValue(
   if (start < end && (!sameHour || used > 0)) {
     for (const bucket of buckets) {
       const hour = Date.parse(bucket.bucket_start);
+      if (interval.exhaustedAt !== null && hour + HOUR_MS > interval.exhaustedAt) {
+        // A crossing bucket may contain both subscription and extra-credit requests.
+        if (hour < interval.exhaustedAt && !value(bucket).excluded) {
+          hasUnattributableHour = true;
+        }
+        continue;
+      }
       if (
         hour < min ||
         (interval.nextReset && hour + HOUR_MS > end) ||
@@ -149,7 +162,7 @@ function intervalValue(
     }
   }
   let status: WeeklyQuotaInterval["status"];
-  if (used < 10) {
+  if (used < 10 || hasUnattributableHour) {
     status = "insufficient_sample";
   } else if (ratio === null || ratio < 0.8) {
     status = "incomplete_pricing";
