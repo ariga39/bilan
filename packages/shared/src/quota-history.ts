@@ -133,15 +133,58 @@ export interface QuotaHistoryResponse extends QuotaResetsResponse {
   }>;
 }
 
+export type WeeklyQuotaProjectionSource =
+  | "cycle"
+  | "interval_totals"
+  | "hourly_aligned"
+  | "hourly_interior"
+  | "hourly_fallback"
+  | "unavailable";
+
 export interface WeeklyQuotaInterval {
+  /** S: first valid quota observation in the cycle; exclusive replay start. */
   started_at: string;
+  /** Last valid quota observation before the reset (ordinary cycle end). */
   ended_at: string;
   latest_resets_at: string | null;
   in_progress: boolean;
+  /** `u_end - u_start`; the observed cycle delta, even when S is nonzero. */
   used_percent: number;
   started_by_reset: Pick<QuotaReset, "kind" | "reset_scope"> | null;
+  /**
+   * Priced request completions in `(S, L]` for replay, complete hourly buckets
+   * in `[A, B)` for interior/aligned spans, or the hourly prefix ending by L
+   * for a labelled fallback.
+   */
   observed_usd: number | null;
+  /**
+   * `observed_usd / (projection_basis_percent / 100)`: an estimate of the full
+   * quota, never exact spend.
+   */
   implied_weekly_usd: number | null;
+  /**
+   * A: measured basis start. S for replay/fallback/ordinary cycles; a trusted
+   * UTC hour boundary for hourly interior/aligned spans.
+   */
+  projection_basis_started_at: string | null;
+  /**
+   * B: measured basis end. L for replay/fallback, a trusted UTC hour boundary
+   * for interior/aligned spans, and `ended_at` for ordinary cycles. Not always L;
+   * L is the last valid observation below 100% before the first full observation.
+   */
+  projection_basis_ended_at: string | null;
+  /**
+   * `u_B - u_A`, the denominator for the actual projection source: replay and
+   * fallback use `u_L - u_S`, interior/aligned use `u_B - u_A`, and ordinary
+   * cycles use the observed cycle delta.
+   */
+  projection_basis_percent: number | null;
+  projection_source: WeeklyQuotaProjectionSource;
+  /**
+   * True only when A = S, B = ended_at, and the measured basis is the full
+   * observed cycle.
+   */
+  projection_complete: boolean;
   priced_ratio: number | null;
   top_models: Array<{ model: string; share: number }>;
   unpriced_models: Array<string>;

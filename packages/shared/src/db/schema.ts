@@ -100,6 +100,58 @@ export const usageBuckets = sqliteTable(
   ],
 );
 
+export const usageIntervalTotals = sqliteTable(
+  "usage_interval_totals",
+  {
+    producerId: text("producer_id").notNull(),
+    source: text("source").notNull(),
+    account: text("account").notNull(),
+    model: text("model").notNull(),
+    unitKind: text("unit_kind").notNull(),
+    accountingBasis: text("accounting_basis").notNull(),
+    intervalStart: text("interval_start").notNull(),
+    intervalEnd: text("interval_end").notNull(),
+    bucketStart: text("bucket_start").notNull(),
+    priceableFlag: integer("priceable_flag").notNull(),
+    unitCount: integer("unit_count").notNull().default(0),
+    coverageGaps: integer("coverage_gaps").notNull().default(0),
+    inputTokens: integer("input_tokens"),
+    inputCounted: integer("input_counted").notNull().default(0),
+    cachedTokens: integer("cached_tokens"),
+    cachedCounted: integer("cached_counted").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    cacheWriteCounted: integer("cache_write_counted").notNull().default(0),
+    outputTokens: integer("output_tokens"),
+    outputCounted: integer("output_counted").notNull().default(0),
+    sourceVersion: text("source_version").notNull().default("unknown"),
+    batchSeq: integer("batch_seq").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [
+        t.producerId,
+        t.source,
+        t.account,
+        t.model,
+        t.unitKind,
+        t.accountingBasis,
+        t.intervalStart,
+        t.intervalEnd,
+        t.bucketStart,
+        t.priceableFlag,
+      ],
+    }),
+    index("idx_usage_interval_totals_lookup").on(
+      t.source,
+      t.account,
+      t.intervalStart,
+      t.intervalEnd,
+      t.bucketStart,
+    ),
+  ],
+);
+
 export const quotaObservations = sqliteTable(
   "quota_observations",
   {
