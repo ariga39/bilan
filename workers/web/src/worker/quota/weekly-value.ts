@@ -37,6 +37,7 @@ interface Interval {
   end: QuotaSample;
   startUsed: number;
   endUsed: number;
+  exhaustedAt: number | null;
   nextReset: boolean;
   previousReset: QuotaReset | null;
 }
@@ -62,6 +63,7 @@ function splitIntervals(
         end: sample,
         startUsed: used,
         endUsed: used,
+        exhaustedAt: null,
         nextReset: false,
         previousReset: reset,
       };
@@ -69,6 +71,9 @@ function splitIntervals(
     } else {
       interval.end = sample;
       interval.endUsed = used;
+    }
+    if (identity.source === "codex" && used === 100 && interval.exhaustedAt === null) {
+      interval.exhaustedAt = Date.parse(sample.sampled_at);
     }
   }
   return intervals;
@@ -103,6 +108,8 @@ function intervalValue(
       const hour = Date.parse(bucket.bucket_start);
       if (
         hour < min ||
+        // Hourly totals can mix subscription and extra-credit usage at exhaustion.
+        (interval.exhaustedAt !== null && hour + HOUR_MS > interval.exhaustedAt) ||
         (interval.nextReset && hour + HOUR_MS > end) ||
         (prior !== null && hour < start && hour + HOUR_MS > prior)
       ) {

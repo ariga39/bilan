@@ -124,6 +124,41 @@ async function usage(
     .run();
 }
 
+it("stops valuing Codex hours at weekly exhaustion and resumes after reset", async () => {
+  await sample(0, 50, 10);
+  await sample(2.5, null, 10, { remaining: 0 });
+  await sample(8, 100, 10);
+  await sample(11, 0, 180);
+  await sample(15, 25, 180);
+  await usage(1, "gpt-5.1-codex", 1);
+  await usage(2, "gpt-5.1-codex", 1); // Straddles the exhaustion observation.
+  await usage(4, "credits-fixture", 1);
+  await usage(6, "gpt-5.1-codex", 1);
+  await usage(12, "gpt-5.1-codex", 1);
+
+  const response = await app.request(
+    "https://bilan.example/api/v1/quotas/weekly-value?source=codex",
+    {},
+    env,
+  );
+  expect(await response.json()).toMatchObject({
+    series: [
+      {
+        cycles: [
+          {
+            ended_at: at(8),
+            observed_usd: 1.25,
+            implied_weekly_usd: 2.5,
+            priced_ratio: 1,
+            unpriced_models: [],
+          },
+          { observed_usd: 1.25, implied_weekly_usd: 5 },
+        ],
+      },
+    ],
+  });
+});
+
 it("treats attributed auto-review usage as known zero without affecting weekly coverage or model share", async () => {
   await sample(0, 0, 10);
   await sample(4, 12, 10);
