@@ -58,7 +58,7 @@ Provisioning order:
 3. Keep `workers_dev = false` and `preview_urls = false` in both configs.
    For upgrades, apply migration 0005 before deploying either Worker. Keep both
    ingest cron triggers in the deployment config: `*/30 * * * *` for balances
-   and `0 0 * * *` for model prices at midnight UTC.
+   and `0 * * * *` for model prices at the start of each hour.
 4. Put `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, and `INGEST_PRODUCERS_JSON`
    only on `bilan-ingest`.
 5. Do not add `[vars]`, upstream keys, ingest tokens, or write routes to

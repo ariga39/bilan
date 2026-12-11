@@ -20,7 +20,7 @@ and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation ste
   `shippers/telemetre.py` for AGY and Codex quota history, and `shippers/agy.py` for AGY workstation steps and quota. All use the Python 3
   standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats; AGY workstation hooks push on demand.
 
-Usage values each hourly bucket using versioned D1 rates synced daily from models.dev. The Quotas page shows remaining quota, detected resets, and implied weekly value by subscription. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
+Usage values each hourly bucket using versioned D1 rates synced hourly from models.dev. The Quotas page shows remaining quota, detected resets, and implied weekly value by subscription. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
 
 ## Layout
 

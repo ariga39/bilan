@@ -428,7 +428,7 @@ export interface PullAdapter {
 - **v1 Adapters**:
   1. `pull-openrouter`: `GET https://openrouter.ai/api/v1/credits` (secret `OPENROUTER_API_KEY`) → `balance_snapshots` (`USD`, `credit_limit = total_credits`, `cumulative_usage = total_usage`, `total_balance = total_credits - total_usage`).
   2. `pull-deepseek`: `GET https://api.deepseek.com/user/balance` (secret `DEEPSEEK_API_KEY`) → one `balance_snapshots` row per `balance_infos` entry (`CNY` / `USD`, `total_balance`, `topped_up_balance`, `granted_balance`, `is_available`).
-  3. `pull-model-rates`: `GET https://models.dev/api.json` daily at 00:00 UTC (`0 0 * * *`, expected interval 86,400 seconds). Syncs OpenAI, Google, Anthropic, and OpenCode Go. It compares the feed to the latest effective `models.dev` or `seed` version. If neither exists at the scheduled time, it uses the latest effective manual rate as the baseline. New and changed rates are appended with the scheduled time as their effective timestamp. An unchanged feed still refreshes producer liveness.
+  3. `pull-model-rates`: `GET https://models.dev/api.json` at the start of every UTC hour (`0 * * * *`, expected interval 3,600 seconds). Syncs OpenAI, Google, Anthropic, and OpenCode Go. It compares the feed to the latest effective `models.dev` or `seed` version. If neither exists at the scheduled time, it uses the latest effective manual rate as the baseline. New and changed rates are appended with the scheduled time as their effective timestamp. An unchanged feed still refreshes producer liveness.
 
 #### Adding a Provider Plugin
 

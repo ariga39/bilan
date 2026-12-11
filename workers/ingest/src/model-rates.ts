@@ -5,12 +5,12 @@ import { pullSuccessStatement, recordPullError } from "./db";
 import { subscriptionRegistry } from "./plugins";
 import type { Env } from "./types";
 
-export const MODEL_RATES_CRON = "0 0 * * *";
+export const MODEL_RATES_CRON = "0 * * * *";
 const producer = {
   producerId: "pull-model-rates",
   provider: "models.dev",
   displayName: "Model pricing",
-  expectedIntervalSeconds: 86_400,
+  expectedIntervalSeconds: 3600,
 } as const;
 const providers = subscriptionRegistry.rateProviders;
 const objectSchema = z.record(z.string(), z.unknown());
