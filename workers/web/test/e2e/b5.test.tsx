@@ -944,7 +944,7 @@ describe("B5 multi-host acceptance", () => {
       expect(config).toContain("preview_urls = false");
     }
     expect(webConfig).not.toMatch(/OPENROUTER_API_KEY|DEEPSEEK_API_KEY|INGEST_PRODUCERS_JSON/);
-    expect(ingestConfig).toContain('crons = ["*/30 * * * *", "0 0 * * *"]');
+    expect(ingestConfig).toContain('crons = ["*/30 * * * *", "0 * * * *"]');
 
     expect((await httpCall(`${webUrl}/api/v1/ingest`, { method: "POST" })).status).toBe(404);
     for (const route of ["/", "/api/v1/overview", "/api/v1/quotas"]) {

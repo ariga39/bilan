@@ -12,7 +12,7 @@ import type { UpstreamMock } from "./mock-upstream";
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 const NOW_ISO = NOW.toISOString();
-const day = (date: number) => new Date(Date.UTC(2026, 11, date));
+const day = (date: number, hour = 0) => new Date(Date.UTC(2026, 11, date, hour));
 
 interface ProducerRow {
   producer_id: string;
@@ -105,9 +105,9 @@ async function producers(): Promise<Array<ProducerRow>> {
 }
 
 describe("scheduled model pricing", () => {
-  const dailyCron = "0 0 * * *";
+  const hourlyCron = "0 * * * *";
 
-  it("records a feed price that differs from a manual rate only on the first day", async () => {
+  it("records a feed price that differs from a manual rate only on the first sync", async () => {
     upstream = mockUpstream(() => ({
       body: {
         openai: {
@@ -115,8 +115,8 @@ describe("scheduled model pricing", () => {
         },
       },
     }));
-    await runScheduled(day(4), dailyCron);
-    await runScheduled(day(5), dailyCron);
+    await runScheduled(day(4), hourlyCron);
+    await runScheduled(day(4, 1), hourlyCron);
 
     const { results } = await env.DB.prepare(
       `SELECT source, effective_from, input_per_mtok
@@ -130,13 +130,13 @@ describe("scheduled model pricing", () => {
     expect(await producers()).toMatchObject([
       {
         producer_id: "pull-model-rates",
-        last_heartbeat_at: day(5).toISOString(),
+        last_heartbeat_at: day(4, 1).toISOString(),
         last_status: "ok",
       },
     ]);
   });
 
-  it("stores new and changed rates once, preserves the manual seed, and records daily liveness", async () => {
+  it("stores new and changed rates once, preserves the manual seed, and records hourly liveness", async () => {
     let input = 2;
     upstream = mockUpstream(() => ({
       body: {
@@ -151,18 +151,18 @@ describe("scheduled model pricing", () => {
         unlisted: { models: { ignored: { cost: { input: 0, output: 0 } } } },
       },
     }));
-    await runScheduled(day(4), dailyCron);
-    await runScheduled(day(5), dailyCron);
+    await runScheduled(day(4), hourlyCron);
+    await runScheduled(day(4, 1), hourlyCron);
     input = 3;
-    await runScheduled(day(6), dailyCron);
-    await runScheduled(day(6), dailyCron);
+    await runScheduled(day(4, 2), hourlyCron);
+    await runScheduled(day(4, 2), hourlyCron);
 
     const { results } = await env.DB.prepare(
       "SELECT model, effective_from, input_per_mtok FROM model_rates WHERE source = 'models.dev' ORDER BY effective_from",
     ).all();
     expect(results).toEqual([
       { model: "gpt-sync-test", effective_from: day(4).toISOString(), input_per_mtok: 2 },
-      { model: "gpt-sync-test", effective_from: day(6).toISOString(), input_per_mtok: 3 },
+      { model: "gpt-sync-test", effective_from: day(4, 2).toISOString(), input_per_mtok: 3 },
     ]);
     expect(
       await env.DB.prepare(
@@ -177,8 +177,8 @@ describe("scheduled model pricing", () => {
     expect(await producers()).toEqual([
       {
         producer_id: "pull-model-rates",
-        last_heartbeat_at: day(6).toISOString(),
-        last_attempt_at: day(6).toISOString(),
+        last_heartbeat_at: day(4, 2).toISOString(),
+        last_attempt_at: day(4, 2).toISOString(),
         last_status: "ok",
         last_error: null,
       },
@@ -187,7 +187,7 @@ describe("scheduled model pricing", () => {
       await env.DB.prepare(
         "SELECT expected_interval_seconds FROM producers WHERE producer_id = 'pull-model-rates'",
       ).first("expected_interval_seconds"),
-    ).toBe(86_400);
+    ).toBe(3600);
   });
 
   it("records a failed attempt without refreshing the last successful heartbeat", async () => {
@@ -199,14 +199,14 @@ describe("scheduled model pricing", () => {
             body: { anthropic: { models: { "claude-test": { cost: { input: 3, output: 15 } } } } },
           },
     );
-    await runScheduled(day(4), dailyCron);
+    await runScheduled(day(4), hourlyCron);
     fail = true;
-    await runScheduled(day(5), dailyCron);
+    await runScheduled(day(4, 1), hourlyCron);
     expect(await producers()).toEqual([
       {
         producer_id: "pull-model-rates",
         last_heartbeat_at: day(4).toISOString(),
-        last_attempt_at: day(5).toISOString(),
+        last_attempt_at: day(4, 1).toISOString(),
         last_status: "error",
         last_error: "models.dev request failed (HTTP 503)",
       },
