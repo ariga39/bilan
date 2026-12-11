@@ -20,7 +20,7 @@ Upstream tools remain the authoritative collectors (sources of truth) for their 
 ### v1 Scope (Included)
 
 1. **Read/Write Split across two Workers sharing one D1 database**:
-   - **Ingest Worker (`bilan-ingest`)** owns all writes through the unified Push API (`POST /api/v1/ingest`), scheduled OpenRouter and DeepSeek balance collection, and daily model-rate sync.
+   - **Ingest Worker (`bilan-ingest`)** owns all writes through the unified Push API (`POST /api/v1/ingest`), scheduled OpenRouter and DeepSeek balance collection, and hourly model-rate sync.
    - **Web/Read Worker (`bilan-web`)** serves the TanStack Start SSR Overview, Usage, and Quotas routes with URL search state and TanStack Query prefetch/hydration, plus the read-only query API (`GET /api/v1/*`) through a Hono server entry. Cloudflare Access protects both surfaces, with `workers_dev = false` and `preview_urls = false`. D1 is server-only.
 2. **Normalized D1 storage** for 3 orthogonal telemetry kinds (`usage_buckets`, `quota_observations` + `quota_windows`, `balance_snapshots`), producer liveness (`producers`), and versioned model rates and aliases.
 3. **In-repo shipper scripts** (`shippers/`) for `debitmetre` (Codex token usage), `orihsus` (OpenCode Go token usage + quota), `telemetre` (AGY & Codex quota observations), and `agy` (workstation planner steps and quota) that run independently on any host.
