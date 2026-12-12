@@ -123,6 +123,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM quota_windows"),
     env.DB.prepare("DELETE FROM quota_observations"),
+    env.DB.prepare("DELETE FROM repo_usage_buckets"),
     env.DB.prepare("DELETE FROM usage_buckets"),
     env.DB.prepare("DELETE FROM producers"),
   ]);
@@ -351,4 +352,147 @@ describe("POST /api/v1/ingest", () => {
     expect(["machine-a", "machine-b"]).toContain(rows[0]?.actor_id);
     expect((await producers())[0]?.last_batch_seq).toBe(1);
   });
+});
+
+const repoBucket = {
+  ...bucket(),
+  repo_key: "acme/demo",
+  repo_match_kind: "remote",
+  accounting_basis: "codex-rollout-v1",
+  unit_kind: "response",
+};
+function repoBatch(batch_seq: number, overrides: Record<string, string | number | null> = {}) {
+  return { schema_version: 1, batch_seq, repo_usage_buckets: [{ ...repoBucket, ...overrides }] };
+}
+it("requires a separate repo scope even for the same source", async () => {
+  expect((await post(repoBatch(1))).status).toBe(403);
+});
+
+const repoRows = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT producer_id,repo_key,unit_count,input_tokens,batch_seq FROM repo_usage_buckets",
+    ).all()
+  ).results;
+const REPO_TOKEN = "test-repo-token";
+it("gates replacement and tombstones on producer sequence, including absent keys", async () => {
+  expect(
+    (
+      await post(
+        repoBatch(1, { source: "agy", accounting_basis: "agy-transcript-v1", unit_kind: "step" }),
+        REPO_TOKEN,
+      )
+    ).status,
+  ).toBe(403);
+  expect((await post(repoBatch(2), REPO_TOKEN)).body).toMatchObject({ rows: 1 });
+  expect(await repoRows()).toEqual([
+    {
+      producer_id: "repo-main",
+      repo_key: "acme/demo",
+      unit_count: 2,
+      input_tokens: 100,
+      batch_seq: 2,
+    },
+  ]);
+  expect((await post(repoBatch(2, { repo_key: "acme/new" }), REPO_TOKEN)).body.status).toBe(
+    "duplicate",
+  );
+  expect((await post(repoBatch(1, { repo_key: "acme/older" }), REPO_TOKEN)).status).toBe(409);
+  expect(
+    (
+      await post(
+        repoBatch(3, {
+          unit_count: 0,
+          input_tokens: null,
+          input_counted: 0,
+          cached_tokens: null,
+          cached_counted: 0,
+          uncached_tokens: null,
+          uncached_counted: 0,
+          cache_write_tokens: null,
+          cache_write_counted: 0,
+          output_tokens: null,
+          output_counted: 0,
+          reasoning_tokens: null,
+          reasoning_counted: 0,
+        }),
+        REPO_TOKEN,
+      )
+    ).status,
+  ).toBe(200);
+  expect(await repoRows()).toEqual([
+    {
+      producer_id: "repo-main",
+      repo_key: "acme/demo",
+      unit_count: 0,
+      input_tokens: null,
+      batch_seq: 3,
+    },
+  ]);
+});
+
+it("rejects unsafe identities, mixed units and invalid repo counters before committing", async () => {
+  for (const invalid of [
+    ...[
+      "C:/src/demo",
+      String.raw`\\host\share`,
+      "/tmp/demo",
+      "file://demo",
+      "acme/demo?x",
+      "acme/demo#x",
+      "user@host/a/b",
+      "acme/../demo",
+      "acme/ demo",
+      "Acme/demo",
+      "__local__",
+      "github.com/acme/demo",
+      "./demo",
+      "alias:test",
+    ].map((repo_key) => ({ repo_key })),
+    ...["alias", "excluded", "local_no_remote", "unattributed", "other"].map((repo_match_kind) => ({
+      repo_match_kind,
+    })),
+    { repo_match_kind: "alias", repo_key: "alias:/demo" },
+    { unit_kind: "step" },
+    { accounting_basis: "opencode-local-v1" },
+    { input_counted: 3 },
+    { input_tokens: null },
+    { cached_counted: 0 },
+    { coverage_gaps: 3 },
+    { bucket_start: "2026-11-01T00:30:00Z" },
+  ]) {
+    expect((await post(repoBatch(1, invalid), REPO_TOKEN)).status, JSON.stringify(invalid)).toBe(
+      400,
+    );
+  }
+  expect(
+    (
+      await post(
+        { ...repoBatch(1), repo_usage_buckets: Array.from({ length: 501 }, () => repoBucket) },
+        REPO_TOKEN,
+      )
+    ).status,
+  ).toBe(400);
+  const valid = [
+    ["remote", "git.example.com/acme/demo"],
+    ["alias", "alias:demo"],
+    ["excluded", "__excluded__"],
+    ["local_no_remote", "__local__"],
+    ["unattributed", "__unattributed__"],
+  ];
+  expect(
+    (
+      await post(
+        {
+          ...repoBatch(1),
+          repo_usage_buckets: valid.map(([repo_match_kind, repo_key]) => ({
+            ...repoBucket,
+            repo_match_kind,
+            repo_key,
+          })),
+        },
+        REPO_TOKEN,
+      )
+    ).body,
+  ).toMatchObject({ rows: 5, status: "ok" });
 });

@@ -6,6 +6,12 @@ import { defineConfig } from "vitest/config";
 const migrations = await readD1Migrations(path.resolve(__dirname, "../../migrations"));
 
 const producers = JSON.stringify({
+  "repo-main": {
+    token_sha256: "1b3c891f2077c6496b264979e5cf1c6335badd73656e11f0d9123383c0381ec0",
+    display_name: "Repo usage",
+    expected_interval_seconds: 0,
+    scopes: [{ source: "codex", kind: "repo_usage_buckets" }],
+  },
   "debitmetre-main": {
     token_sha256: "c6c726663d39185c46966f2075416a8b8348523b809c7e09f1ea984631e98a9b",
     display_name: "debitmetre (Codex usage)",

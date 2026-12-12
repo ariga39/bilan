@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-export const INGEST_KINDS = ["usage_buckets", "quota_observations", "balance_snapshots"] as const;
+export const INGEST_KINDS = [
+  "usage_buckets",
+  "repo_usage_buckets",
+  "quota_observations",
+  "balance_snapshots",
+] as const;
 export type IngestKind = (typeof INGEST_KINDS)[number];
 
 export interface ProducerScope {
