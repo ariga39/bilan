@@ -3,6 +3,7 @@ import {
   settings,
   allowed,
   excluded,
+  excludeStored,
   revision,
   active,
   members,
@@ -80,6 +81,18 @@ export async function webhook(req: Request, env: Env) {
   const id = ins?.id;
   const owner = allowed(cfg, id, account);
   const db = env.DB;
+  const now = new Date().toISOString(),
+    nonce = crypto.randomUUID();
+  // A duplicate inserts no receipt. Only this batch's nonce can authorize its mutations.
+  const gate = `exists(select 1 from github_webhook_deliveries where revision=${revision} and receipt='${nonce}')`;
+  const batch = [
+    receipt(db, delivery, event, now, nonce),
+    ...configuredOwners(db, cfg, now, gate),
+    excludeStored(db, cfg, gate),
+    db.prepare(
+      `delete from github_pending_refreshes where ${gate} and repo_github_id in(select repo_github_id from github_repositories where is_excluded=1)`,
+    ),
+  ];
   const transfer = event === "repository" && action === "transferred";
   if (
     !owner ||
@@ -96,17 +109,13 @@ export async function webhook(req: Request, env: Env) {
         .bind(id, r.id)
         .first())
     ) {
-      return revokeTransfer(db, id, r.id, delivery, event);
+      const [record] = await db.batch([...batch, ...revoke(db, id, r.id, gate)]);
+      return Response.json({ status: record?.meta.changes ? "ok" : "duplicate" });
     }
     return new Response(null, { status: 403 });
   }
   const blocked = !lifecycle && excluded(cfg, r.full_name, r.private);
 
-  const now = new Date().toISOString(),
-    nonce = crypto.randomUUID();
-  // A duplicate inserts no receipt. Only this batch's nonce can authorize its mutations.
-  const gate = `exists(select 1 from github_webhook_deliveries where revision=${revision} and receipt='${nonce}')`;
-  const batch = [receipt(db, delivery, event, now, nonce), ...configuredOwners(db, cfg, now, gate)];
   const status =
     action === "deleted" && event === "installation"
       ? "removed"
@@ -263,23 +272,4 @@ function revoke(db: D1Database, id: number, repo: number, gate: string) {
       )
       .bind(id, repo),
   ];
-}
-async function revokeTransfer(
-  db: D1Database,
-  id: number,
-  repo: number,
-  delivery: string,
-  event: string,
-) {
-  const nonce = crypto.randomUUID();
-  const [record] = await db.batch([
-    receipt(db, delivery, event, new Date().toISOString(), nonce),
-    ...revoke(
-      db,
-      id,
-      repo,
-      `exists(select 1 from github_webhook_deliveries where revision=${revision} and receipt='${nonce}')`,
-    ),
-  ]);
-  return Response.json({ status: record?.meta.changes ? "ok" : "duplicate" });
 }

@@ -340,6 +340,7 @@ CREATE TABLE github_configured_owners (
 );
 
 CREATE TABLE github_installations (
+  sync_revision       INTEGER NOT NULL DEFAULT 0,
   installation_id     INTEGER PRIMARY KEY,
   owner_github_id     INTEGER NOT NULL,
   owner_login         TEXT NOT NULL,              -- canonical lowercase login/org
@@ -356,6 +357,7 @@ CREATE TABLE github_installations (
 );
 
 CREATE TABLE github_repositories (
+  sync_revision   INTEGER NOT NULL DEFAULT 0,
   repo_github_id  INTEGER PRIMARY KEY,            -- stable GitHub numeric repo ID
   installation_id INTEGER NOT NULL,
   repo_key        TEXT NOT NULL,                  -- canonical lowercase 'owner/repo' (mutable on rename)
@@ -376,6 +378,8 @@ CREATE INDEX idx_gh_repos_key ON github_repositories (repo_key);
 CREATE INDEX idx_gh_repos_install ON github_repositories (installation_id, is_accessible, is_excluded);
 
 CREATE TABLE github_pull_requests (
+  is_accessible       INTEGER NOT NULL DEFAULT 1,
+  seen_sweep          TEXT,                       -- last sweep that observed this PR
   github_id           TEXT PRIMARY KEY,           -- stable unique GraphQL node ID
   repo_github_id      INTEGER NOT NULL,
   repo_key            TEXT NOT NULL,              -- denormalized canonical lowercase 'owner/repo'
@@ -429,7 +433,9 @@ CREATE TABLE github_pending_refreshes (
 );
 
 CREATE TABLE github_webhook_deliveries (
-  delivery_id  TEXT PRIMARY KEY,
+  revision     INTEGER PRIMARY KEY AUTOINCREMENT,
+  receipt      TEXT NOT NULL,                    -- nonce gating mutations in this delivery batch
+  delivery_id  TEXT NOT NULL UNIQUE,
   event_name   TEXT NOT NULL,
   received_at  TEXT NOT NULL
 );

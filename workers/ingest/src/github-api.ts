@@ -199,14 +199,14 @@ export function snapshot(
   const jobArgs = [repo, p.number, id, rev];
   const guard = job
     ? `exists(select 1 from github_pending_refreshes where ${match})`
-    : `not exists(select 1 from github_pending_refreshes where repo_github_id=? and pr_number=? and pr_number>0)`;
+    : `not exists(select 1 from github_pending_refreshes where repo_github_id=? and pr_number=? and installation_id=?)`;
   const write = db
     .prepare(`insert into github_pull_requests(${cols}) select ${cols.map(() => "?")} where ${membership} and ${guard}
 on conflict(repo_github_id,pr_number) do update set ${cols.map((c) => c + "=excluded." + c)} where github_pull_requests.sync_revision<=excluded.sync_revision`)
     .bind(
       ...Object.values(data).map((v) => v ?? null),
       ...args,
-      ...(job ? jobArgs : [repo, p.number]),
+      ...(job ? jobArgs : [repo, p.number, id]),
     );
   if (!job) {
     return [write];
@@ -270,5 +270,17 @@ export async function drain(db: D1Database, id: number, cfg: Config, token: stri
       }
     }),
   );
-  return ok;
+  if (rev !== undefined) {
+    return;
+  }
+  const pending = await db
+    .prepare(
+      "select 1 from github_pending_refreshes where installation_id=? and pr_number>0 limit 1",
+    )
+    .bind(id)
+    .first();
+  if (pending) {
+    return "in_progress";
+  }
+  return ok ? "ok" : "error";
 }

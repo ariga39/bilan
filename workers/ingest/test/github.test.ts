@@ -349,3 +349,145 @@ it("publishes the full configured owner list even before the first Cron tick", a
     bindings.GITHUB_SYNC_CONFIG_JSON = original;
   }
 });
+it("backfills older closed PRs after a missed inventory addition or restoration without a webhook revision", async () => {
+  await appKey();
+  const old = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  let available = false;
+  upstream(
+    (v) => {
+      const start = v.query.split("updated:")[1]?.split("..")[0];
+      if (start && Date.parse(start) <= Date.parse(old)) {
+        return {
+          data: {
+            search: {
+              ...empty.data.search,
+              issueCount: 1,
+              nodes: [{ ...node, state: "CLOSED", updatedAt: old, closedAt: old }],
+            },
+          },
+        };
+      }
+      return empty;
+    },
+    () =>
+      Response.json({
+        repositories: available ? [repository] : [],
+        total_count: Number(available),
+      }),
+  );
+  for (const visible of [false, true, false, true]) {
+    available = visible;
+    await cron();
+    if (visible) {
+      expect(await row()).toMatchObject({ state: "CLOSED", closed_at: old });
+    } else {
+      expect(await row()).toBeNull();
+    }
+  }
+});
+const pr = (number: number) => ({ ...node, id: "PR_" + number, number });
+const orphan = (number: number) =>
+  env.DB.prepare("insert into github_pending_refreshes values(3,?,99,1,'webhook',0,?,?)").bind(
+    number,
+    timestamp,
+    timestamp,
+  );
+it("keeps coverage in progress until the eleventh queued PR has drained", async () => {
+  await appKey();
+  upstream((v) => {
+    if (v.ids) {
+      return { data: { nodes: v.ids.map((id) => pr(Number(id.slice(3)))) } };
+    }
+    return v.number ? { data: { repository: { pullRequest: pr(v.number) } } } : empty;
+  });
+  await post("repository", { action: "archived" });
+  await env.DB.batch(
+    Array.from({ length: 11 }, (_, i) =>
+      env.DB.prepare("insert into github_pending_refreshes values(3,?,2,1,'webhook',0,?,?)").bind(
+        i + 1,
+        timestamp,
+        timestamp,
+      ),
+    ),
+  );
+  await cron();
+  expect(await env.DB.prepare("select * from github_installations").first()).toMatchObject({
+    last_status: "in_progress",
+    last_full_sync_at: null,
+  });
+  expect(await count()).toBe(10);
+  await cron();
+  expect(await count()).toBe(11);
+  expect(await env.DB.prepare("select * from github_installations").first()).toMatchObject({
+    last_status: "ok",
+    last_full_sync_at: expect.any(String),
+  });
+});
+it("rechecks exclusions for all repositories on the next unrelated signed delivery", async () => {
+  const original = bindings.GITHUB_SYNC_CONFIG_JSON;
+  try {
+    upstream(() => empty);
+    await post("pull_request", { action: "opened", number: 7 });
+    const other = { ...repository, id: 4, full_name: "Acme/cli-tool" };
+    await post("repository", { action: "renamed", repository: other }, "prior");
+    bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
+      allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
+      include_private: true,
+      exclude_repos: ["ACME/worker-api"],
+    });
+    await post("repository", { action: "renamed", repository: other }, "prior");
+    expect(
+      await env.DB.prepare(
+        "select is_excluded from github_repositories where repo_github_id=3",
+      ).first("is_excluded"),
+    ).toBe(0);
+    await post("repository", { action: "archived", repository: other });
+    expect(
+      await env.DB.prepare(
+        "select is_excluded from github_repositories where repo_github_id=3",
+      ).first("is_excluded"),
+    ).toBe(1);
+    expect(await env.DB.prepare("select * from github_pending_refreshes").first()).toBeNull();
+  } finally {
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+  }
+});
+it("ignores and purges old installation jobs after a repository changes installations", async () => {
+  await appKey();
+  upstream(() => ({ data: { repository: { pullRequest: node } } }));
+  await post("pull_request", { action: "opened", number: 7 });
+
+  await orphan(9).run();
+  let injected = false;
+  upstream(async (v) => {
+    if (v.query?.includes("is:open") && !injected) {
+      injected = true;
+      await env.DB.batch([orphan(7), orphan(8)]);
+      return {
+        data: {
+          search: {
+            ...empty.data.search,
+            issueCount: 1,
+            nodes: [{ ...node, id: "PR_8", number: 8 }],
+          },
+        },
+      };
+    }
+    if (v.ids) {
+      return { data: { nodes: [{ ...node, state: "CLOSED", closedAt: timestamp }] } };
+    }
+    return empty;
+  });
+  await cron();
+  expect(
+    await env.DB.prepare("select pr_number,state from github_pull_requests order by pr_number")
+      .all()
+      .then((r) => r.results),
+  ).toEqual([
+    { pr_number: 7, state: "CLOSED" },
+    { pr_number: 8, state: "OPEN" },
+  ]);
+  expect(
+    await env.DB.prepare("select * from github_pending_refreshes where pr_number=9").first(),
+  ).toBeNull();
+});

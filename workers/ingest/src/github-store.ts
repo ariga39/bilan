@@ -71,6 +71,12 @@ export function configuredOwners(db: D1Database, cfg: Config, now: string, guard
     ),
   ];
 }
+export function excludeStored(db: D1Database, cfg: Config, gate = "1") {
+  return db
+    .prepare(`update github_repositories set is_excluded=1,sync_revision=${revision}
+where ${gate} and is_excluded=0 and ((is_private=1 and ?=0) or repo_key in(select value from json_each(?)))`)
+    .bind(Number(cfg.include_private), JSON.stringify(cfg.exclude_repos));
+}
 export function health(db: D1Database, now: string, pull: boolean, error = false) {
   return db
     .prepare(`insert into producers(producer_id,mode,display_name,scopes_json,expected_interval_seconds,last_attempt_at,last_heartbeat_at,last_status,last_error,updated_at)
