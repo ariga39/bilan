@@ -1,3 +1,4 @@
+import { HOUR_MS, utcSecondIso } from "@bilan/shared";
 import {
   repoUsageBuckets as b,
   usageBuckets as g,
@@ -6,7 +7,7 @@ import {
   githubConfiguredOwners as c,
 } from "@bilan/shared/db";
 import type { BilanDb } from "@bilan/shared/db";
-import { and, gt, gte, lt, max, eq, sql, isNull, or } from "drizzle-orm";
+import { and, gt, gte, lt, lte, max, eq, sql, isNull, or } from "drizzle-orm";
 import { loadRateBook } from "./rates";
 import type { ValueBucket } from "./rates";
 
@@ -74,9 +75,9 @@ function summarize(rows: [Bucket, ...Array<Bucket>], value: ValueBucket, missing
     coverage_gaps += row.coverage_gaps;
     models.set(row.model, (models.get(row.model) ?? 0) + row.unit_count);
     if (
-      row.cache_write_counted < row.unit_count ||
-      row.uncached_counted < row.unit_count ||
-      row.reasoning_counted < row.unit_count
+      [row.cache_write_counted, row.uncached_counted, row.reasoning_counted].some(
+        (count) => count > 0 && count < row.unit_count,
+      )
     ) {
       partial = true;
     }
@@ -209,16 +210,23 @@ async function reconcile(
     };
   }).sort((a, b) => a.source.localeCompare(b.source));
 }
-export async function readRepoUsage(db: BilanDb, start: string, end: string, repo?: string) {
-  const valid = and(gt(b.unitCount, 0), lt(b.bucketStart, end));
+export async function readRepoUsage(
+  db: BilanDb,
+  start: string,
+  end: string,
+  now: Date,
+  repo?: string,
+) {
+  const nonempty = gt(b.unitCount, 0);
+  const freshnessLimit = utcSecondIso(new Date(now.getTime() + HOUR_MS));
   const [fresh] = await db
     .select({ latest: max(b.bucketStart) })
     .from(b)
-    .where(valid);
+    .where(and(nonempty, lte(b.bucketStart, freshnessLimit)));
   const rows = await db
     .select(columns)
     .from(b)
-    .where(and(valid, gte(b.bucketStart, start)))
+    .where(and(nonempty, gte(b.bucketStart, start), lt(b.bucketStart, end)))
     .orderBy(b.repoKey, b.source);
   const named = new Map<string, ReturnType<typeof usage>>();
   const latest = fresh?.latest ?? null;
@@ -244,9 +252,9 @@ export async function readRepoUsage(db: BilanDb, start: string, end: string, rep
         or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
       ),
     )
-    .where(
-      and(eq(r.isPrivate, 1), or(eq(r.isAccessible, 0), eq(r.isExcluded, 1), isNull(c.ownerLogin))),
-    );
+    // A deleted private repo can share its key with a visible replacement.
+    .groupBy(r.repoKey).having(sql`max(${r.isPrivate}) = 1 and count(${c.ownerLogin})
+      filter (where ${r.isAccessible} = 1 and ${r.isExcluded} = 0) = 0`);
   const revoked = new Set(hidden.map((item) => item.key));
   for (const row of rows) {
     if (revoked.has(row.repoKey)) {

@@ -11,6 +11,59 @@ const summary = async (query = "") =>
   (await app.request(url + "?window=7d" + query, {}, env)).json();
 const url = "https://bilan.example.com/api/v1/activity/summary";
 
+it("keeps usage on a recreated repository only while the replacement is visible", async () => {
+  await seedOpen();
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    env.DB
+      .prepare(`insert into github_repositories(repo_github_id,installation_id,repo_key,full_name,owner,name,html_url,updated_at,is_private,is_accessible)
+ select 1,installation_id,repo_key,full_name,owner,name,html_url,updated_at,1,0 from github_repositories where repo_github_id=3`),
+  ]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: "acme/worker-api", usage: { by_source: [{ unit_count: 2 }] } }],
+    unattributed_usage: [],
+  });
+  await env.DB.exec("update github_installations set status='removed'");
+  expect(await summary()).toMatchObject({
+    repos: [],
+    unattributed_usage: [{ repo_key: "__excluded__", unit_count: 2 }],
+  });
+});
+
+it("allows up to one hour of clock skew for freshness without extending the report window", async () => {
+  const next = hour(1);
+  await env.DB.batch([
+    bucket("alias:next", "alias", 1, "demo", "codex", next),
+    bucket("alias:future", "alias", 1, "demo", "codex", hour(3)),
+  ]);
+  expect(await summary()).toMatchObject({
+    freshness: { repo_usage_latest_bucket_at: next },
+    repos: [],
+  });
+});
+
+it("keeps complete Codex and AGY usage when optional counters are uncollected", async () => {
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    bucket("acme/worker-api", "remote", 2, "demo", "agy"),
+  ]);
+  await env.DB.exec(
+    "update repo_usage_buckets set cache_write_tokens=null,cache_write_counted=0,uncached_tokens=null,uncached_counted=0,reasoning_tokens=null,reasoning_counted=0",
+  );
+  expect(await summary()).toMatchObject({
+    repos: [
+      {
+        usage: {
+          by_source: [
+            { source: "agy", is_partial: false },
+            { source: "codex", is_partial: false },
+          ],
+        },
+      },
+    ],
+  });
+});
+
 it("marks incomplete counter coverage even with fully reported input and output", async () => {
   await bucket("alias:partial", "alias").run();
   await env.DB.exec("update repo_usage_buckets set cache_write_counted=1, cache_write_tokens=10");

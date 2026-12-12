@@ -225,6 +225,7 @@ export async function readActivity(
     db,
     start,
     end,
+    now,
     repo,
   );
   const githubRows = report.map(({ github, ...metadata }) => ({
