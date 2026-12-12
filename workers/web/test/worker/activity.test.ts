@@ -1,14 +1,373 @@
 import { env } from "cloudflare:test";
 import { beforeEach, it, expect } from "vitest";
+import { seedUsageBucket } from "./seed";
 import { app } from "../../src/worker/app";
 beforeEach(async () => {
   await env.DB.exec(
-    "DELETE FROM github_pull_requests; DELETE FROM github_repositories; DELETE FROM github_installations; DELETE FROM github_configured_owners;",
+    "DELETE FROM repo_usage_buckets; DELETE FROM usage_buckets; DELETE FROM github_pull_requests; DELETE FROM github_repositories; DELETE FROM github_installations; DELETE FROM github_configured_owners;",
   );
 });
 const summary = async (query = "") =>
   (await app.request(url + "?window=7d" + query, {}, env)).json();
 const url = "https://bilan.example.com/api/v1/activity/summary";
+
+it("marks optional counters partial when only one of two hours reports them", async () => {
+  const key = "alias:scratch";
+  const earlier = hour(-2);
+  await env.DB.batch([
+    bucket(key, "alias", 2, "demo", "codex", earlier),
+    bucket(key, "alias", 2, "demo", "codex", hour(-1)),
+    env.DB.prepare(
+      "update repo_usage_buckets set cache_write_tokens=null,cache_write_counted=0 where bucket_start=?",
+    ).bind(earlier),
+  ]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: key, usage: { by_source: [{ unit_count: 4, is_partial: true }] } }],
+  });
+});
+
+it.each(["owner", "installation"])(
+  "hides unregistered GitHub remotes with only a configured %s",
+  async (config) => {
+    const key = "acme/private-tool";
+    await env.DB.batch([
+      config === "owner"
+        ? env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(
+            hour(),
+          )
+        : env.DB.prepare(
+            "insert into github_installations(installation_id,owner_github_id,owner_login,owner_type,updated_at) values(2,1,'acme','org',?)",
+          ).bind(hour()),
+      bucket(key, "remote", 4, "gpt-4.1"),
+      bucket("alias:scratch", "alias", 2, "gpt-4.1"),
+      bucket("git.example.com/acme/tool", "remote", 1, "gpt-4.1"),
+    ]);
+    const result = await summary();
+    expect(JSON.stringify(result)).not.toContain(key);
+    expect(result).toMatchObject({
+      repos: [{ repo_key: "alias:scratch" }, { repo_key: "git.example.com/acme/tool" }],
+      kpis: { attributed_estimated_usd: 3 },
+      unattributed_usage: [
+        { repo_key: "__excluded__", repo_match_kind: "excluded", unit_count: 4, estimated_usd: 4 },
+      ],
+      reconciliation: [{ local_attribution_share: { named_units: 3, total_local_units: 7 } }],
+    });
+    expect(await summary("&repo=" + key)).toMatchObject({
+      kpis: { attributed_estimated_usd: null },
+    });
+  },
+);
+it("redacts known private keys after GitHub configuration is removed", async () => {
+  await seedOpen();
+  await env.DB.exec(
+    "update github_repositories set is_private=1; delete from github_installations; delete from github_configured_owners",
+  );
+  await env.DB.batch([bucket("acme/worker-api"), bucket("octocat/demo-app")]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: "octocat/demo-app" }],
+    unattributed_usage: [{ repo_key: "__excluded__", unit_count: 2 }],
+  });
+});
+
+it("keeps usage on a recreated repository only while the replacement is visible", async () => {
+  await seedOpen();
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    env.DB
+      .prepare(`insert into github_repositories(repo_github_id,installation_id,repo_key,full_name,owner,name,html_url,updated_at,is_private,is_accessible)
+ select 1,installation_id,repo_key,full_name,owner,name,html_url,updated_at,1,0 from github_repositories where repo_github_id=3`),
+  ]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: "acme/worker-api", usage: { by_source: [{ unit_count: 2 }] } }],
+    unattributed_usage: [],
+  });
+  await env.DB.exec("update github_installations set status='removed'");
+  expect(await summary()).toMatchObject({
+    repos: [],
+    unattributed_usage: [{ repo_key: "__excluded__", unit_count: 2 }],
+  });
+});
+
+it("allows up to one hour of clock skew for freshness without extending the report window", async () => {
+  const next = hour(1);
+  await env.DB.batch([
+    bucket("alias:next", "alias", 1, "demo", "codex", next),
+    bucket("alias:future", "alias", 1, "demo", "codex", hour(3)),
+  ]);
+  expect(await summary()).toMatchObject({
+    freshness: { repo_usage_latest_bucket_at: next },
+    repos: [],
+  });
+});
+
+it("keeps complete Codex and AGY usage when optional counters are uncollected", async () => {
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    bucket("acme/worker-api", "remote", 2, "demo", "agy"),
+  ]);
+  await env.DB.exec(
+    "update repo_usage_buckets set cache_write_tokens=null,cache_write_counted=0,uncached_tokens=null,uncached_counted=0,reasoning_tokens=null,reasoning_counted=0",
+  );
+  expect(await summary()).toMatchObject({
+    repos: [
+      {
+        usage: {
+          by_source: [
+            { source: "agy", is_partial: false },
+            { source: "codex", is_partial: false },
+          ],
+        },
+      },
+    ],
+  });
+});
+
+it("marks incomplete counter coverage even with fully reported input and output", async () => {
+  await bucket("alias:partial", "alias").run();
+  await env.DB.exec("update repo_usage_buckets set cache_write_counted=1, cache_write_tokens=10");
+  expect(await summary()).toMatchObject({
+    repos: [{ usage: { by_source: [{ is_partial: true, input_tokens: 1_000_000 }] } }],
+  });
+});
+
+it("separates local share from uncapped fleet ratios and withholds incomplete inputs", async () => {
+  await env.DB.batch([
+    bucket("alias:scratch", "alias", 3),
+    bucket("__local__", "local_no_remote"),
+    bucket("__unattributed__", "unattributed", 1, "demo", "agy"),
+  ]);
+  await seedUsageBucket({ bucketStart: hour(), unitCount: 0 });
+  expect(await summary()).toMatchObject({
+    reconciliation: [
+      {
+        source: "agy",
+        client_vs_gateway_fleet_comparison: { status: "unavailable", unit_ratio_pct: null },
+      },
+      {
+        source: "codex",
+        client_vs_gateway_fleet_comparison: {
+          status: "unavailable",
+          unit_ratio_pct: null,
+          token_ratio_pct: null,
+        },
+      },
+    ],
+  });
+  await seedUsageBucket({
+    bucketStart: hour(-1),
+    unitCount: 4,
+    inputTokens: 1_000_000,
+    inputCounted: 4,
+  });
+  await seedUsageBucket({ bucketStart: hour(-2), unitCount: 20, accountingBasis: "other" });
+  expect(await summary("&repo=alias:scratch")).toMatchObject({
+    reconciliation: [
+      {
+        source: "agy",
+        local_attribution_share: { named_units: 0, total_local_units: 1 },
+        client_vs_gateway_fleet_comparison: { status: "unavailable" },
+      },
+      {
+        source: "codex",
+        local_attribution_share: {
+          named_units: 3,
+          total_local_units: 5,
+          named_input_tokens: 1_500_000,
+          total_local_input_tokens: 2_500_000,
+          unit_share_pct: 60,
+          token_share_pct: 60,
+        },
+        client_vs_gateway_fleet_comparison: {
+          status: "ok",
+          gateway_units: 4,
+          gateway_input_tokens: 1_000_000,
+          unit_ratio_pct: 125,
+          token_ratio_pct: 250,
+          scope_note: expect.stringContaining("debitmetre-audit-v1"),
+        },
+      },
+    ],
+  });
+  await env.DB.exec("update usage_buckets set input_counted=1 where unit_count=4");
+  expect(await summary()).toMatchObject({
+    reconciliation: [
+      {},
+      { client_vs_gateway_fleet_comparison: { gateway_input_tokens: null, token_ratio_pct: null } },
+    ],
+  });
+  await env.DB.exec(
+    "update usage_buckets set input_counted=4 where unit_count=4; update repo_usage_buckets set input_counted=0,input_tokens=null,coverage_gaps=1 where repo_key='__local__'",
+  );
+  expect(await summary()).toMatchObject({
+    unattributed_usage: [{ repo_key: "__local__", input_tokens: null, is_partial: true }, {}],
+    reconciliation: [
+      {},
+      {
+        local_attribution_share: { total_local_input_tokens: null, token_share_pct: null },
+        client_vs_gateway_fleet_comparison: { token_ratio_pct: null },
+      },
+    ],
+  });
+});
+
+it("values aliases by hour and rolls up only USD across Codex responses and Antigravity steps", async () => {
+  const key = "acme/worker-api";
+  await env.DB.batch([
+    env.DB.prepare("insert into model_rate_aliases values('openai','gpt-demo','gpt-example')"),
+    ...[2, 4].map((price, index) =>
+      env.DB.prepare(
+        "insert into model_rates values('openai','gpt-example',?,'manual',?,1,null,null,?)",
+      ).bind(hour(index - 2), price, hour()),
+    ),
+    bucket(key, "remote", 2, "gpt-demo", "codex", hour(-2)),
+    bucket(key, "remote", 2, "gpt-demo"),
+    bucket(key, "remote", 3, "gpt-demo", "agy"),
+    bucket(key, "remote", 1, "missing", "agy"),
+    bucket("alias:scratch", "alias", 1, "missing"),
+    bucket("alias:auto", "alias", 1, "codex-auto-review"),
+  ]);
+  const result = await summary();
+  expect(result).toMatchObject({
+    kpis: { attributed_estimated_usd: 12, attributed_valuation_status: "partial" },
+    repos: [
+      {
+        repo_key: key,
+        usage: {
+          estimated_usd: 12,
+          valuation_status: "partial",
+          missing_models: ["missing"],
+          by_source: [
+            {
+              source: "agy",
+              accounting_basis: "agy-transcript-v1",
+              unit_kind: "step",
+              unit_count: 4,
+              priced_units: 3,
+              eligible_units: 4,
+              estimated_usd: 6,
+              valuation_status: "partial",
+              top_models: ["gpt-demo", "missing"],
+            },
+            {
+              source: "codex",
+              accounting_basis: "codex-rollout-v1",
+              unit_kind: "response",
+              unit_count: 4,
+              priced_units: 4,
+              eligible_units: 4,
+              estimated_usd: 6,
+              valuation_status: "complete",
+              input_tokens: 2_000_000,
+              output_tokens: 0,
+              cached_tokens: 0,
+              is_partial: false,
+            },
+          ],
+        },
+      },
+      {
+        usage: {
+          estimated_usd: 0,
+          valuation_status: "complete",
+          by_source: [{ priced_units: 0, eligible_units: 0 }],
+        },
+      },
+      { usage: { estimated_usd: null, valuation_status: "unavailable" } },
+    ],
+  });
+  expect(result).not.toHaveProperty("repos.0.usage.priced_units");
+  expect(result).not.toHaveProperty("repos.0.usage.unit_count");
+  expect(await summary("&repo=alias:scratch")).toMatchObject({
+    kpis: { attributed_estimated_usd: null, attributed_valuation_status: "unavailable" },
+  });
+});
+
+it("redacts private usage before grouping, including on a filtered request", async () => {
+  await seedOpen();
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    bucket("__excluded__", "excluded", 3),
+    env.DB.prepare("update github_repositories set is_private=1"),
+  ]);
+  for (const update of [
+    "update github_repositories set is_excluded=1",
+    "update github_repositories set is_excluded=0,is_accessible=0",
+    "update github_installations set status='suspended'; update github_repositories set is_accessible=1",
+  ]) {
+    await env.DB.exec(update);
+    const result = await summary("&repo=acme/worker-api");
+    expect(JSON.stringify(result)).not.toContain("worker-api");
+    expect(result).toMatchObject({
+      repos: [],
+      unattributed_usage: [
+        { repo_key: "__excluded__", repo_match_kind: "excluded", source: "codex", unit_count: 5 },
+      ],
+    });
+  }
+});
+
+const hour = (offset = 0) =>
+  new Date(Date.now() + offset * 3_600_000).toISOString().slice(0, 13) + ":00:00Z";
+function bucket(
+  key: string,
+  kind = "remote",
+  units = 2,
+  model = "demo",
+  source = "codex",
+  at = hour(-1),
+) {
+  return env.DB.prepare(`insert into repo_usage_buckets(producer_id,actor_kind,source,accounting_basis,unit_kind,repo_key,repo_match_kind,unit_count,model,bucket_start,input_tokens,input_counted,cached_tokens,cached_counted,output_tokens,output_counted,uncached_tokens,uncached_counted,cache_write_tokens,cache_write_counted,reasoning_tokens,reasoning_counted,updated_at)
+ values('machine-a','machine',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+    source,
+    source === "agy" ? "agy-transcript-v1" : "codex-rollout-v1",
+    source === "agy" ? "step" : "response",
+    key,
+    kind,
+    units,
+    model,
+    at,
+    units * 500_000,
+    units,
+    0,
+    units,
+    0,
+    units,
+    units * 500_000,
+    units,
+    0,
+    units,
+    0,
+    units,
+    at,
+  );
+}
+it("joins named usage to active repos and ignores tombstones and future buckets", async () => {
+  await seedOpen();
+  const at = hour(-1);
+  await env.DB.batch([
+    bucket("acme/worker-api"),
+    bucket("alias:scratch", "alias"),
+    bucket("git.example.com/acme/tool"),
+    bucket("acme/empty", "remote", 0, "demo", "codex", hour()),
+    bucket("acme/future", "remote", 1, "demo", "codex", hour(3)),
+  ]);
+  expect(await summary()).toMatchObject({
+    freshness: { repo_usage_latest_bucket_at: at },
+    repos: [
+      {
+        repo_key: "acme/worker-api",
+        github: { open_now_count: 13 },
+        usage: { by_source: [{ unit_count: 2 }] },
+      },
+      { repo_key: "alias:scratch", github: null, html_url: null, is_private: false },
+      {
+        full_name: "git.example.com/acme/tool",
+        github: null,
+        usage: { by_source: [{ source: "codex" }] },
+      },
+    ],
+  });
+});
 it("reports uninstalled owners as incomplete via a read-only API with no GitHub bindings", async () => {
   expect(Object.keys(env).filter((k) => k.startsWith("GITHUB_"))).toEqual([]);
   expect((await app.request(url, { method: "POST" }, env)).status).toBe(404);

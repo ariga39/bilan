@@ -8,6 +8,7 @@ import {
   producers,
   quotaObservations,
   quotaWindows,
+  repoUsageBuckets,
   usageBuckets,
   usageIntervalTotals,
 } from "./schema";
@@ -19,6 +20,7 @@ export {
   producers,
   quotaObservations,
   quotaWindows,
+  repoUsageBuckets,
   usageBuckets,
   usageIntervalTotals,
 };
@@ -30,6 +32,7 @@ const schema = {
   producers,
   quotaObservations,
   quotaWindows,
+  repoUsageBuckets,
   usageBuckets,
   usageIntervalTotals,
 };

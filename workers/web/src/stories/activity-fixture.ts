@@ -28,6 +28,124 @@ const open = (
   reasons: [],
 });
 
+type Source = NonNullable<ActivitySummary["repos"][number]["usage"]>["by_source"][number];
+const codex: Source = {
+  source: "codex",
+  accounting_basis: "codex-rollout-v1",
+  unit_kind: "response",
+  unit_count: 30,
+  priced_units: 30,
+  eligible_units: 30,
+  coverage_gaps: 0,
+  input_tokens: 1_000_000,
+  cached_tokens: 400_000,
+  output_tokens: 200_000,
+  is_partial: false,
+  estimated_usd: 10,
+  valuation_status: "complete",
+  top_models: ["gpt-demo"],
+};
+const agy: Source = {
+  source: "agy",
+  accounting_basis: "agy-transcript-v1",
+  unit_kind: "step",
+  unit_count: 45,
+  priced_units: 40,
+  eligible_units: 45,
+  coverage_gaps: 1,
+  input_tokens: 200_000,
+  cached_tokens: 60_000,
+  output_tokens: 20_000,
+  is_partial: true,
+  estimated_usd: 2.5,
+  valuation_status: "partial",
+  top_models: ["gemini-demo", "gemini-preview"],
+};
+
+const reconciliation: ActivitySummary["reconciliation"] = [
+  {
+    source: "codex",
+    unit_kind: "response",
+    accounting_basis: "codex-rollout-v1",
+    local_attribution_share: {
+      named_units: 34,
+      total_local_units: 40,
+      unit_share_pct: 85,
+      named_input_tokens: 2_000_000,
+      total_local_input_tokens: 2_200_000,
+      token_share_pct: 90.91,
+    },
+    client_vs_gateway_fleet_comparison: {
+      status: "ok",
+      gateway_units: 35,
+      gateway_input_tokens: 2_000_000,
+      unit_ratio_pct: 114.29,
+      token_ratio_pct: 110,
+      scope_note:
+        "Fleet-wide comparison of codex-rollout-v1 and debitmetre-audit-v1. Coverage can differ, so subtraction is invalid.",
+    },
+  },
+  {
+    source: "agy",
+    unit_kind: "step",
+    accounting_basis: "agy-transcript-v1",
+    local_attribution_share: {
+      named_units: 45,
+      total_local_units: 50,
+      unit_share_pct: 90,
+      named_input_tokens: 200_000,
+      total_local_input_tokens: 250_000,
+      token_share_pct: 80,
+    },
+    client_vs_gateway_fleet_comparison: {
+      status: "unavailable",
+      gateway_units: null,
+      gateway_input_tokens: null,
+      unit_ratio_pct: null,
+      token_ratio_pct: null,
+      scope_note: "No matching gateway for this source.",
+    },
+  },
+];
+const unattributed: ActivitySummary["unattributed_usage"] = [
+  {
+    ...codex,
+    repo_key: "__local__",
+    repo_match_kind: "local_no_remote",
+    unit_count: 2,
+    eligible_units: 2,
+    priced_units: 2,
+    input_tokens: 50_000,
+    cached_tokens: 0,
+    output_tokens: 10_000,
+    estimated_usd: 0.5,
+  },
+  {
+    ...codex,
+    repo_key: "__excluded__",
+    repo_match_kind: "excluded",
+    unit_count: 4,
+    eligible_units: 4,
+    priced_units: 4,
+    input_tokens: 150_000,
+    cached_tokens: 0,
+    output_tokens: 30_000,
+    estimated_usd: 1.5,
+  },
+  {
+    ...agy,
+    repo_key: "__unattributed__",
+    repo_match_kind: "unattributed",
+    unit_count: 5,
+    eligible_units: 5,
+    priced_units: 0,
+    input_tokens: 50_000,
+    cached_tokens: null,
+    output_tokens: null,
+    estimated_usd: null,
+    valuation_status: "unavailable",
+  },
+];
 export function activityFixture(input: ActivityInput, scenario: string): ActivitySummary {
   const complete = scenario !== "stale";
   const allFeed =
@@ -102,29 +220,68 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
     actionable = allActionable.filter(matches),
     pending = allPending.filter(matches);
   const merged = feed.some((p) => p.state === "MERGED") ? 1 : 0;
-  const repos = Array.from(new Set(allFeed.map((p) => p.repo_key)), (repo_key) => {
-    const demo = repo_key === "octocat/demo-app";
-    const attention_count = allActionable.filter((p) => p.repo_key === repo_key).length;
-    return {
-      repo_key,
-      full_name: repo_key,
-      html_url: "https://github.com/" + repo_key,
-      is_private: 0,
-      usage: null,
-      github: {
-        merged_count: demo ? 1 : 0,
-        opened_count: demo ? 2 : 1,
-        closed_unmerged_count: demo ? 1 : 0,
-        open_now_count: attention_count + (demo ? 0 : 2),
-        attention_count,
-        merged_additions: demo ? 124 : null,
-        merged_deletions: demo ? 18 : null,
-        additions_complete: true,
-        latest_activity_at: FIXED_NOW,
+  const valued = scenario === "repo-valuation";
+  const repos: ActivitySummary["repos"] = Array.from(
+    new Set(allFeed.map((p) => p.repo_key)),
+    (repo_key) => {
+      const demo = repo_key === "octocat/demo-app";
+      const attention_count = allActionable.filter((p) => p.repo_key === repo_key).length;
+      return {
+        repo_key,
+        full_name: repo_key,
+        html_url: "https://github.com/" + repo_key,
+        is_private: 0,
+        usage:
+          valued && demo
+            ? {
+                by_source: [codex, agy],
+                estimated_usd: 12.5,
+                valuation_status: "partial",
+                missing_models: ["gemini-preview"],
+              }
+            : null,
+        github: {
+          merged_count: demo ? 1 : 0,
+          opened_count: demo ? 2 : 1,
+          closed_unmerged_count: demo ? 1 : 0,
+          open_now_count: attention_count + (demo ? 0 : 2),
+          attention_count,
+          merged_additions: demo ? 124 : null,
+          merged_deletions: demo ? 18 : null,
+          additions_complete: true,
+          latest_activity_at: FIXED_NOW,
+        },
+      };
+    },
+  );
+  if (valued) {
+    repos.push({
+      repo_key: "alias:scratch",
+      full_name: "alias:scratch",
+      html_url: null,
+      is_private: false,
+      github: null,
+      usage: {
+        estimated_usd: 16,
+        valuation_status: "complete",
+        missing_models: [],
+        by_source: [
+          {
+            ...codex,
+            unit_count: 4,
+            priced_units: 4,
+            eligible_units: 4,
+            estimated_usd: 16,
+            output_tokens: 800_000,
+          },
+        ],
       },
-    };
-  });
+    });
+  }
+  const values = repos.filter(matches).flatMap((row) => (row.usage ? [row.usage] : []));
   return {
+    reconciliation: valued ? reconciliation : [],
+    unattributed_usage: valued ? unattributed : [],
     ...input,
     attention: { actionable, pending, pending_count: pending.length },
     repos,
@@ -147,9 +304,20 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
     freshness: {
       github_latest_sync_at: FIXED_NOW,
       github_latest_activity_at: n ? FIXED_NOW : null,
-      repo_usage_latest_bucket_at: null,
+      repo_usage_latest_bucket_at: valued ? "2026-11-27T12:00:00Z" : null,
     },
     kpis: {
+      attributed_estimated_usd: values.length
+        ? values.reduce(
+            (total, v) => (v.estimated_usd === null ? total : total + v.estimated_usd),
+            0,
+          )
+        : null,
+      attributed_valuation_status: !values.length
+        ? null
+        : values.some((v) => v.valuation_status === "partial")
+          ? "partial"
+          : "complete",
       merged_count: merged,
       opened_count: feed.length,
       closed_unmerged_count: merged,

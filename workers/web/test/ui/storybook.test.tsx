@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OpenCodeOverview } from "@bilan/opencode/ui";
 import type { QuotaSubject } from "@bilan/shared";
 
+import { RepoValuation, RepoValuationMobile } from "@/stories/Activity.stories";
 import { AgyStates } from "@/stories/providers/agy.stories";
 import { CodexStates } from "@/stories/providers/codex.stories";
 import { DeepSeekStates } from "@/stories/providers/deepseek.stories";
@@ -369,6 +370,43 @@ it.each(["empty", "stale"] as const)(
       expect(screen.queryByText("All open PRs clear")).toBeNull();
       expect(screen.getByText(/Partial coverage/)).toBeTruthy();
     }
+  },
+);
+it("shows repo valuation and separate token totals, sorting missing values last", async () => {
+  render(<StoryRouter view="activity" scenario="repo-valuation" />);
+  const table = within(await screen.findByRole("table", { name: "GitHub Repo Report" }));
+  expect(table.getByText("AI Usage")).toBeTruthy();
+  const demo = within(table.getByRole("row", { name: /octocat\/demo-app/ }));
+  expect(demo.getByText(/Codex · 30 responses · 1.2M tok/)).toBeTruthy();
+  expect(demo.getByText(/Antigravity · 45 steps · 280K tok/)).toBeTruthy();
+  expect(demo.getByText("≥$12.50")).toBeTruthy();
+  expect(demo.getAllByText("partial")).toHaveLength(2);
+  expect(screen.getByText("≥$28.50")).toBeTruthy();
+  fireEvent.click(table.getByRole("button", { name: "Sort by Est. API Value" }));
+  expect(table.getAllByRole("row")[1]?.textContent).toContain("alias:scratch");
+  expect(within(table.getByRole("row", { name: /alias:scratch/ })).getAllByText("—")).toHaveLength(
+    7,
+  );
+  fireEvent.click(table.getByRole("button", { name: "alias:scratch" }));
+  await screen.findByText("alias:scratch ×");
+  expect(screen.getAllByText("$16.00")).toHaveLength(2);
+});
+it.each([RepoValuation, RepoValuationMobile])(
+  "shows split fleet coverage and exclusions in repo valuation stories",
+  async (story) => {
+    render(<StoryRouter view="activity" scenario={story.args?.scenario ?? "empty"} />);
+    const footer = within(await screen.findByRole("region", { name: "Coverage & Unattributed" }));
+    expect(footer.getByText("Local attribution share")).toBeTruthy();
+    expect(footer.getByText("Client vs gateway fleet comparison")).toBeTruthy();
+    expect(footer.getByText(/85% of local Codex responses/)).toBeTruthy();
+    expect(footer.getByText(/90% of local Antigravity steps/)).toBeTruthy();
+    expect(footer.getByText(/114.3%/)).toBeTruthy();
+    expect(footer.getByText(/Antigravity · Unavailable/)).toBeTruthy();
+    for (const label of ["Local (no remote)", "Excluded repos", "Unattributed"]) {
+      expect(footer.getByText(label)).toBeTruthy();
+    }
+    expect(footer.getByText(/Codex · 2 responses · 60K tok/)).toBeTruthy();
+    expect(footer.getByText("$0.50")).toBeTruthy();
   },
 );
 it("sorts repos and switches or clears the feed filter without losing other rows", async () => {

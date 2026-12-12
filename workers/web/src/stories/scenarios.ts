@@ -14,7 +14,7 @@ export const STORYBOOK_SCENARIOS = [
   "usage-agy-mixed",
   "usage-sparse",
 ] as const;
-export type StorybookScenario = (typeof STORYBOOK_SCENARIOS)[number];
+export type StorybookScenario = (typeof STORYBOOK_SCENARIOS)[number] | "repo-valuation";
 
 export function buildScenarioOverview(
   base: OverviewResponse,

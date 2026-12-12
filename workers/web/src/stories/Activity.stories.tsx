@@ -10,6 +10,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Desktop: Story = {};
 export const Mobile: Story = { globals: { viewport: { value: "mobile" } } };
+export const RepoValuation: Story = { args: { scenario: "repo-valuation" } };
+export const RepoValuationMobile: Story = { ...RepoValuation, ...Mobile };
 export const Empty: Story = { args: { scenario: "empty" } };
 export const Stale: Story = { args: { scenario: "stale" } };
 export const ClearMobile: Story = { ...Mobile, ...Empty };

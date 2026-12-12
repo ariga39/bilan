@@ -17,6 +17,7 @@ import {
 } from "@bilan/shared/db";
 import type { SQLWrapper } from "drizzle-orm";
 import { desc, sql, eq, and, or, isNull } from "drizzle-orm";
+import { readRepoUsage, visibleRepository } from "./repo-usage";
 import type { Env } from "./types";
 async function activityContext(
   binding: Env["DB"],
@@ -43,6 +44,8 @@ async function activityContext(
         sql`${i.installationId}=(select installation_id from github_installations where owner_login=${c.ownerLogin} and (expected_install_id is null or installation_id=expected_install_id) order by status='active' desc,updated_at desc limit 1)`,
       ),
     );
+  const githubConfigured =
+    owners.length > 0 || (await db.select({ id: i.installationId }).from(i).limit(1)).length > 0;
   const complete =
     owners.length > 0 &&
     owners.every(
@@ -67,15 +70,7 @@ async function activityContext(
     merged = within(p.mergedAt),
     closed = within(p.closedAt);
   const recent = or(opened, merged, closed, within(p.updatedAt));
-  const visible = and(
-    eq(p.isAccessible, 1),
-    eq(r.isAccessible, 1),
-    eq(r.isExcluded, 0),
-    eq(i.status, "active"),
-    eq(i.ownerLogin, r.owner),
-    eq(i.ownerType, c.ownerType),
-    or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
-  );
+  const visible = and(eq(p.isAccessible, 1), visibleRepository);
   const from = db
     .$with("visible")
     .as(
@@ -112,7 +107,20 @@ async function activityContext(
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
     .where(scoped);
-  return { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery };
+  return {
+    db,
+    from,
+    owners,
+    githubConfigured,
+    complete,
+    now,
+    start,
+    end,
+    metrics,
+    recent,
+    scoped,
+    statsQuery,
+  };
 }
 const classification = {
   is_draft: p.isDraft,
@@ -124,11 +132,11 @@ const classification = {
   head_sha: p.headSha,
 };
 export async function readActivityToday(binding: Env["DB"], timezone: string) {
-  const { db, from, owners, complete, statsQuery } = await activityContext(binding, {
+  const { db, from, githubConfigured, complete, statsQuery } = await activityContext(binding, {
     window: "today",
     timezone,
   });
-  if (!owners.length && !(await db.select({ id: i.installationId }).from(i).limit(1)).length) {
+  if (!githubConfigured) {
     return null;
   }
   const [stats] = await statsQuery;
@@ -155,8 +163,20 @@ export async function readActivity(
   input: { timezone: string; window: string; repo?: string | undefined },
 ) {
   const { window, timezone, repo } = input;
-  const { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery } =
-    await activityContext(binding, input);
+  const {
+    db,
+    from,
+    owners,
+    githubConfigured,
+    complete,
+    now,
+    start,
+    end,
+    metrics,
+    recent,
+    scoped,
+    statsQuery,
+  } = await activityContext(binding, input);
   const [stats] = await statsQuery;
   const open = await db
     .with(from)
@@ -220,9 +240,17 @@ export async function readActivity(
     .where(or(recent, eq(p.state, "OPEN")))
     .groupBy(r.repoGithubId)
     .orderBy(desc(metrics.merged_count), desc(metrics.open_now_count), r.repoKey);
-  const repos = report.map(({ github, ...metadata }) => ({
+  const { named, latest, unattributed_usage, reconciliation, attributed } = await readRepoUsage(
+    db,
+    start,
+    end,
+    now,
+    githubConfigured,
+    repo,
+  );
+  const githubRows = report.map(({ github, ...metadata }) => ({
     ...metadata,
-    usage: null,
+    usage: named.get(metadata.repo_key) ?? null,
     github: {
       ...github,
       attention_count: byRepo.get(metadata.repo_key) ?? 0,
@@ -231,6 +259,20 @@ export async function readActivity(
         (github.merged_additions !== null && github.merged_deletions !== null),
     },
   }));
+  const seen = new Set(githubRows.map((row) => row.repo_key));
+  const repos = [
+    ...githubRows,
+    ...Array.from(named)
+      .filter(([key]) => !seen.has(key))
+      .map(([repo_key, usage]) => ({
+        repo_key,
+        full_name: repo_key,
+        html_url: null,
+        is_private: false,
+        github: null,
+        usage,
+      })),
+  ];
   const feed = await db
     .with(from)
     .select({
@@ -270,13 +312,17 @@ export async function readActivity(
     freshness: {
       github_latest_activity_at,
       github_latest_sync_at,
-      repo_usage_latest_bucket_at: null,
+      repo_usage_latest_bucket_at: latest,
     },
     repos,
+    unattributed_usage,
+    reconciliation,
     attention: { actionable, pending_count: pending.length, pending },
     kpis: {
       attention_count: actionable.length,
       ...counts,
+      attributed_estimated_usd: attributed?.estimated_usd ?? null,
+      attributed_valuation_status: attributed?.valuation_status ?? null,
       additions_complete:
         counts.merged_count === 0 ||
         (counts.merged_additions !== null && counts.merged_deletions !== null),
