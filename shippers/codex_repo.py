@@ -176,7 +176,10 @@ def collect(config, state, backfill, since):
         signature = [file_identity(info), info.st_size, info.st_mtime_ns]
         name = str(path.relative_to(sessions))
         old = state["files"].get(name, {})
-        if not backfill and old.get("signature") == signature:
+        # Only the scanned date range is current for this file signature.
+        unchanged = old.get("signature") == signature
+        prior_since = old.get("since") if unchanged else None
+        if not backfill and prior_since is not None and since >= prior_since:
             continue
         changed = True
         rows = scan(path, config, since)
@@ -193,7 +196,8 @@ def collect(config, state, backfill, since):
                 totals[key] = row.copy()
             touched.add(key)
         rows.update({k: r for k, r in old.get("rows", {}).items() if r["bucket_start"] < since})
-        state["files"][name] = {"signature": signature, "rows": rows}
+        scanned_since = since if prior_since is None else min(prior_since, since)
+        state["files"][name] = {"signature": signature, "since": scanned_since, "rows": rows}
     # Previously shipped keys need tombstones even when now excluded.
     rows = [totals[k] for k in sorted(touched)]
     for key in touched:

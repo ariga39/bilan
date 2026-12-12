@@ -247,3 +247,28 @@ class CodexRepo(unittest.TestCase):
                 ("__excluded__", "excluded", 3, 30),
             ],
         )
+
+    def test_wider_scan_includes_unchanged_files_in_older_hour(self):
+        self.write("a", count(1), {**count(2), "timestamp": "2026-11-02T00:15:00Z"})
+        self.push("--since", "2026-11-02")
+        (recent,) = self.rows()
+        self.assertEqual(recent["bucket_start"], "2026-11-02T00:00:00Z")
+
+        self.write("b", count(1))
+        self.push()
+        hours = {r["bucket_start"]: r for r in self.rows()}
+        older = hours["2026-11-01T02:00:00Z"]
+        self.assertEqual((older["unit_count"], older["input_tokens"]), (2, 20))
+
+    def test_narrow_scan_of_changed_file_invalidates_prior_coverage(self):
+        self.write("a", count(1))
+        self.push()
+        self.write("a", count(1), count(2), {**count(3), "timestamp": "2026-11-02T00:15:00Z"})
+        self.push("--since", "2026-11-02")
+        (recent,) = self.rows()
+        self.assertEqual(recent["bucket_start"], "2026-11-02T00:00:00Z")
+
+        self.write("b", count(1))
+        self.push("--since", "2026-11-01")
+        hours = {r["bucket_start"]: r["unit_count"] for r in self.rows()}
+        self.assertEqual(hours["2026-11-01T02:00:00Z"], 3)
