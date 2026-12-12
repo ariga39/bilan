@@ -528,10 +528,12 @@ quota tests.
    another host; see “Migrating a shipper to another host” above.
 
 4. Attach a separate HTTPS hostname for `bilan-ingest` (for example
-   `ingest.example.com`) and expose only `POST /api/v1/ingest` there. Do not
-   attach the dashboard hostname or Access login flow to the ingest hostname;
-   its authorization boundary is the scoped Bearer token. The Worker itself
-   returns 404 for every other method/path, so it has zero read/UI routes.
+   `ingest.example.com`). Permit `POST /api/v1/ingest` for shippers using scoped
+   Bearer tokens. When GitHub sync is enabled, also permit
+   `POST /api/v1/webhooks/github`. The Worker verifies the HMAC-SHA256 signature
+   in `X-Hub-Signature-256` and checks the owner and installation allowlist.
+   Keep both endpoints outside the dashboard Access login flow. All other
+   methods and paths return 404.
 
 5. Before attaching a custom domain to `bilan-web`, create the Cloudflare
    Access self-hosted application for that exact dashboard hostname and all

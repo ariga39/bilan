@@ -337,3 +337,13 @@ describe("Storybook fixtures", () => {
     },
   );
 });
+it("opens Activity from navigation and filters latest PR states with a coverage warning", async () => {
+  render(<StoryRouter view="overview" scenario="stale" timezone="UTC" />);
+  fireEvent.click(await screen.findByRole("link", { name: "Activity" }));
+  expect(await screen.findByText("PR Activity Feed")).toBeTruthy();
+  expect(screen.getByText(/Sync incomplete/)).toBeTruthy();
+  expect(screen.getByText(/acme\/worker-api/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Merged" }));
+  expect(screen.queryByText(/acme\/worker-api/)).toBeNull();
+  expect(screen.getByText(/octocat\/demo-app/)).toBeTruthy();
+});

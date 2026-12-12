@@ -3,10 +3,9 @@
 `bilan-web` is the only browser-facing surface. It must be reachable only
 through a custom HTTPS hostname protected by Cloudflare Access (Zero Trust).
 
-`bilan-ingest` is a separate write plane. It exposes only the authenticated
-`POST /api/v1/ingest` route on its own HTTPS hostname (for example
-`ingest.example.com`). It has zero read/UI routes and must never share the
-dashboard hostname.
+`bilan-ingest` accepts shipper uploads and signed GitHub App webhooks on
+its own HTTPS hostname (for example `ingest.example.com`). It has zero
+read/UI routes and must never share the dashboard hostname.
 
 ## Shipped configuration
 
@@ -22,10 +21,8 @@ API key bindings and no write routes. Do not add `OPENROUTER_API_KEY`,
 `DEEPSEEK_API_KEY`, or `INGEST_PRODUCERS_JSON` to this Worker.
 
 `workers/ingest/wrangler.toml` sets `workers_dev = false`,
-`preview_urls = false`, a cron trigger, and the D1 binding. Its HTTP surface is
-only `POST /api/v1/ingest`, authenticated by a hashed scoped Bearer token from
-`INGEST_PRODUCERS_JSON`. Every other method or path returns 404; it exposes no
-read or UI routes.
+`preview_urls = false`, Cron triggers, and the D1 binding. It accepts two POST routes.
+All other methods and paths return 404.
 
 ## Hostname and route split
 
@@ -33,9 +30,8 @@ read or UI routes.
   route it exclusively to `bilan-web`. Protect the whole hostname, including
   `/api/v1/*`, with a Cloudflare Access self-hosted application.
 - **Ingest hostname** (for example `ingest.example.com`): route it exclusively
-  to `bilan-ingest`. Expose only `POST /api/v1/ingest`, using HTTPS and the
-  scoped Bearer token. Do not attach the dashboard Access application or serve
-  dashboard/read routes here.
+  to `bilan-ingest`. Allow only the HTTPS endpoints described below. Keep the
+  dashboard Access application and all read routes on the dashboard hostname.
 - Never attach the dashboard hostname to `bilan-ingest`, and never attach the
   ingest hostname to `bilan-web`. Do not create a hostname that serves both.
 
@@ -68,13 +64,15 @@ upstream/ingest secret.
 
 1. Attach a separate custom HTTPS hostname to `bilan-ingest`; do not reuse the
    dashboard hostname.
-2. Expose only `POST /api/v1/ingest` if the platform route configuration allows
-   it. The Worker itself also returns 404 for every other method/path.
-3. Do not put an Access login flow in front of the shipper endpoint. Its
-   authorization boundary is the scoped, hashed Bearer token mapped to one
-   logical `producer_id` and explicit `(source, kind)` scopes.
-4. Keep `INGEST_PRODUCERS_JSON` only on `bilan-ingest`. Tokens are stored as
-   SHA-256 hashes, never plaintext.
+2. Permit `POST /api/v1/ingest` for shippers. The scoped Bearer token maps to
+   one logical `producer_id` and explicit `(source, kind)` scopes. Store only
+   SHA-256 token hashes in `INGEST_PRODUCERS_JSON`.
+3. When GitHub sync is enabled, also permit `POST /api/v1/webhooks/github`.
+   Configure this HTTPS URL in the GitHub App. The Worker verifies
+   `X-Hub-Signature-256` using HMAC-SHA256 over the raw request body with
+   `GITHUB_WEBHOOK_SECRET` and enforces the owner and installation allowlist.
+4. Keep both endpoints outside the Access login flow. Store all shipper
+   and GitHub credentials only on `bilan-ingest`.
 5. Do not attach any dashboard/read route or UI asset to this hostname.
 
 ## Verification
@@ -102,6 +100,8 @@ Also verify the split boundaries:
 - `https://ingest.example.com/api/v1/overview` returns 404.
 - `POST https://ingest.example.com/api/v1/ingest` without a Bearer token returns
   401; with a valid scoped token the same route accepts a valid envelope.
+- An unsigned `POST https://ingest.example.com/api/v1/webhooks/github` returns
+  401. A correctly signed GitHub App ping returns 200.
 - No `workers.dev` or preview hostname bypasses Access or exposes ingest.
 - `bilan-ingest` has no custom route for the dashboard hostname.
 - Secrets exist only on `bilan-ingest` (`wrangler secret list` for each

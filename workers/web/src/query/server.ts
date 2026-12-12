@@ -13,7 +13,6 @@ import { createDb } from "@bilan/shared/db";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
-
 import { isBalanceProvider, isQuotaSource, isWeeklyQuotaSource } from "../plugins";
 import type { BalanceProvider } from "../plugins";
 import { readBalanceHistory, readOverview, readUsageRange } from "@/worker/public-reads";
@@ -21,6 +20,8 @@ import { getQuotaResets } from "@/worker/quota/resets";
 import { getQuotaHistory } from "@/worker/quota/history";
 import { getWeeklyQuotaValue } from "@/worker/quota/weekly-value";
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "./dashboard";
+import { readActivity } from "../worker/activity";
+import type { ActivityInput } from "./dashboard";
 
 const getOverviewData = createServerFn({ method: "GET" })
   .validator((input: UsageInput) => {
@@ -109,7 +110,23 @@ const getQuotaResetsData = createServerFn({ method: "GET" })
     return getQuotaResets(createDb(env.DB), data);
   });
 
+const getActivity = createServerFn({ method: "GET" })
+  .validator((input: ActivityInput) => {
+    if (
+      !isValidTimeZone(input.timezone) ||
+      !["today", "7d", "30d"].includes(input.window) ||
+      (input.repo !== undefined && typeof input.repo !== "string")
+    ) {
+      throw Error("invalid_activity_query");
+    }
+    return input;
+  })
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    return readActivity(env.DB, data);
+  });
 export const dashboardServerSource: DashboardDataSource = {
+  activity: (input) => getActivity({ data: input }),
   quotaResets: (input) => getQuotaResetsData({ data: input }),
   quotaHistory: (input) => getQuotaHistoryData({ data: input }),
   weeklyQuota: (input) => getWeeklyQuotaData({ data: input }),

@@ -9,7 +9,7 @@ import type { UsageRangeWindow } from "@bilan/shared";
 import { quotaTabDescriptors } from "./client-plugins";
 import type { QuotaSource } from "./plugins";
 
-export type DashboardView = "overview" | "usage" | "quotas";
+export type DashboardView = "overview" | "activity" | "usage" | "quotas";
 
 export interface TimezoneSearch {
   tz?: string;

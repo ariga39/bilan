@@ -39,3 +39,12 @@ export function createDb(d1: D1Database) {
 }
 
 export type BilanDb = ReturnType<typeof createDb>;
+export {
+  githubConfiguredOwners,
+  githubInstallations,
+  githubRepositories,
+  githubPullRequests,
+  githubPendingRefreshes,
+  githubWebhookDeliveries,
+  syncCursors,
+} from "./schema";
