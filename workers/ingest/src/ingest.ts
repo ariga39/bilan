@@ -3,6 +3,7 @@ import type {
   QuotaObservationInput,
   QuotaWindowInput,
   UsageBucketInput,
+  RepoBucketInput,
 } from "./validate";
 import { MAX_INGEST_BYTES, ingestRowCount, parseEnvelope } from "./validate";
 import type { Env } from "./types";
@@ -21,17 +22,19 @@ const INSERT_PRODUCER = `INSERT INTO producers (
 ) VALUES (?, 'push', ?, ?, ?, 0, NULL, NULL, NULL, NULL, ?)
 ON CONFLICT(producer_id) DO NOTHING`;
 
-const UPSERT_USAGE = `INSERT INTO usage_buckets (
-  producer_id, source, account, actor_kind, actor_id, model, effort, bucket_start,
+function usageSql(repo: boolean) {
+  const table = repo ? "repo_usage_buckets" : "usage_buckets";
+  return `INSERT INTO ${table} (
+  producer_id, source, ${repo ? "repo_key, repo_match_kind" : "account"}, actor_kind, actor_id, model, effort, bucket_start,
   unit_kind, unit_count, coverage_gaps,
   input_tokens, input_counted, cached_tokens, cached_counted,
   uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
   output_tokens, output_counted, reasoning_tokens, reasoning_counted,
   accounting_basis, source_version, batch_seq, updated_at
 )
-SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+SELECT ?, ?, ${repo ? "?, ?," : "?,"} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE (SELECT last_batch_seq FROM producers WHERE producer_id = ?) < ?
-ON CONFLICT(producer_id, source, account, actor_kind, actor_id, model, effort, bucket_start)
+ON CONFLICT(producer_id, source, ${repo ? "accounting_basis, repo_key" : "account"}, actor_kind, actor_id, model, effort, bucket_start)
 DO UPDATE SET
   unit_kind = excluded.unit_kind,
   unit_count = excluded.unit_count,
@@ -48,11 +51,14 @@ DO UPDATE SET
   output_counted = excluded.output_counted,
   reasoning_tokens = excluded.reasoning_tokens,
   reasoning_counted = excluded.reasoning_counted,
-  accounting_basis = excluded.accounting_basis,
+  ${repo ? "repo_match_kind = excluded.repo_match_kind" : "accounting_basis = excluded.accounting_basis"},
   source_version = excluded.source_version,
   batch_seq = excluded.batch_seq,
   updated_at = excluded.updated_at
-WHERE excluded.batch_seq >= usage_buckets.batch_seq`;
+WHERE excluded.batch_seq >= ${table}.batch_seq`;
+}
+const UPSERT_USAGE = usageSql(false);
+const UPSERT_REPO_USAGE = usageSql(true);
 
 const INSERT_QUOTA_OBSERVATION = `INSERT INTO quota_observations (
   producer_id, sample_id, source, account, observer_machine, sampled_at,
@@ -95,14 +101,15 @@ type CommitResult = "ok" | "duplicate" | "stale";
 function usageStatement(
   env: Env,
   producer: ProducerConfig,
-  bucket: UsageBucketInput,
+  bucket: UsageBucketInput | RepoBucketInput,
   sequence: number,
   now: string,
 ): D1PreparedStatement {
-  return env.DB.prepare(UPSERT_USAGE).bind(
+  const repo = "repo_key" in bucket;
+  return env.DB.prepare(repo ? UPSERT_REPO_USAGE : UPSERT_USAGE).bind(
     producer.producerId,
     bucket.source,
-    bucket.account,
+    ...(repo ? [bucket.repo_key, bucket.repo_match_kind] : [bucket.account]),
     bucket.actor_kind,
     bucket.actor_id,
     bucket.model,
@@ -201,7 +208,7 @@ export async function commitIngestBatch(
     ),
   ];
 
-  for (const bucket of envelope.usage_buckets) {
+  for (const bucket of [...envelope.usage_buckets, ...envelope.repo_usage_buckets]) {
     statements.push(usageStatement(env, producer, bucket, envelope.batch_seq, now));
   }
 
@@ -313,6 +320,11 @@ export async function handleIngest(request: Request, env: Env): Promise<IngestRe
   }
   for (const bucket of envelope.value.usage_buckets) {
     if (!scopeAllows(producer, bucket.source, "usage_buckets")) {
+      return { status: 403, body: { error: "forbidden_scope" } };
+    }
+  }
+  for (const bucket of envelope.value.repo_usage_buckets) {
+    if (!scopeAllows(producer, bucket.source, "repo_usage_buckets")) {
       return { status: 403, body: { error: "forbidden_scope" } };
     }
   }
