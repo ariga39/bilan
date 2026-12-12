@@ -17,6 +17,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { useMemo } from "react";
 
+import { activityFixture } from "./activity-fixture";
 import { DashboardPending } from "@/shell/dashboard-shell";
 
 import {
@@ -126,6 +127,7 @@ function createDataSource(
 ): DashboardDataSource {
   if (scenario === "loading") {
     return {
+      activity: pending,
       overview: pending<OverviewResponse>,
 
       range: pending<UsageRangeResponse>,
@@ -137,6 +139,7 @@ function createDataSource(
   }
   if (scenario === "failure") {
     return {
+      activity: failure,
       overview: failure,
 
       range: failure,
@@ -188,6 +191,7 @@ function createDataSource(
         ),
       };
     },
+    activity: async (input) => activityFixture(input, scenario),
     overview: async (input) => visibleOverview(overviewFor(input, scenario)),
 
     range: async (input) => visibleRange(rangeFor(input, scenario)),
@@ -198,7 +202,7 @@ function createDataSource(
 
 export interface StoryArgs {
   scenario: StorybookScenario;
-  view?: "overview" | "usage" | "quotas";
+  view?: "activity" | "overview" | "usage" | "quotas";
   quotaStory?: QuotaStory;
   quotaView?: QuotaSourceSlug | "resets";
   timezone?: string;
@@ -224,11 +228,13 @@ export function StoryRouter({
       context: { queryClient, dataSource: createDataSource(scenario, quotaStory) },
       history: createMemoryHistory({
         initialEntries: [
-          view === "usage"
-            ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE }, range)
-            : view === "quotas"
-              ? `/quotas/${quotaView}?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`
-              : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`,
+          view === "activity"
+            ? "/activity?tz=" + encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)
+            : view === "usage"
+              ? usageHref({ tz: timezone ?? FIXTURE_TIMEZONE }, range)
+              : view === "quotas"
+                ? `/quotas/${quotaView}?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`
+                : `/?tz=${encodeURIComponent(timezone ?? FIXTURE_TIMEZONE)}`,
         ],
       }),
       defaultPreload: "intent",

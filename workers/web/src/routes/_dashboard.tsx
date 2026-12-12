@@ -20,6 +20,7 @@ export const Route = createFileRoute("/_dashboard")({
     const pathname = location.pathname.replace(/\/$/u, "") || "/";
     const incoming = new URLSearchParams(location.searchStr);
     if (
+      pathname.startsWith("/activity") ||
       pathname === "/usage" ||
       pathname === "/quotas" ||
       (pathname === "/" && incoming.get("view") === "usage")
@@ -43,7 +44,14 @@ function DashboardLayout() {
   const search = Route.useSearch();
   const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/" });
   const [section, segment, range] = pathname.split("/").slice(1);
-  const view = section === "usage" ? "usage" : section === "quotas" ? "quotas" : "overview";
+  const view =
+    section === "activity"
+      ? "activity"
+      : section === "usage"
+        ? "usage"
+        : section === "quotas"
+          ? "quotas"
+          : "overview";
   const window = isUsageRangeWindow(segment) ? segment : "24h";
   const platform = section === "quotas" && segment ? subscriptionPluginBySlug(segment) : undefined;
   const quotaSource = platform && isQuotaSource(platform.id) ? platform.id : undefined;
@@ -77,17 +85,20 @@ function DashboardLayout() {
   const resetsFetching = useIsFetching({ queryKey: ["quota-resets"] });
   const overviewFetching =
     useIsFetching({ queryKey: ["overview"] }) + useIsFetching({ queryKey: ["balance-history"] });
+  const activityFetching = useIsFetching({ queryKey: ["activity"] });
   const rangeFetching = useIsFetching({ queryKey: ["usage-range"] });
   const selected =
     view === "quotas" ? (onResets ? resets : quotas) : view === "usage" ? usage : overview;
   const refreshing =
-    (view === "quotas"
-      ? onResets
-        ? resetsFetching
-        : platformFetching
-      : view === "usage"
-        ? rangeFetching
-        : overviewFetching) > 0;
+    (view === "activity"
+      ? activityFetching
+      : view === "quotas"
+        ? onResets
+          ? resetsFetching
+          : platformFetching
+        : view === "usage"
+          ? rangeFetching
+          : overviewFetching) > 0;
 
   return (
     <div className="min-h-screen overflow-x-clip">
@@ -96,17 +107,19 @@ function DashboardLayout() {
           view={view}
           search={search}
           usageWindow={window}
-          generatedAt={selected.data?.generated_at ?? null}
+          generatedAt={view === "activity" ? null : (selected.data?.generated_at ?? null)}
           refreshing={refreshing}
           onRefresh={() => {
             const keys =
-              view === "usage"
-                ? [["usage-range"]]
-                : view === "overview"
-                  ? [["overview"], ["balance-history"]]
-                  : onResets
-                    ? [["quota-resets"]]
-                    : [quotaHistoryKey, weeklyQuotaKey];
+              view === "activity"
+                ? [["activity"]]
+                : view === "usage"
+                  ? [["usage-range"]]
+                  : view === "overview"
+                    ? [["overview"], ["balance-history"]]
+                    : onResets
+                      ? [["quota-resets"]]
+                      : [quotaHistoryKey, weeklyQuotaKey];
             for (const queryKey of keys) {
               void queryClient.invalidateQueries({ queryKey, type: "active" });
             }

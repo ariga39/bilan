@@ -68,7 +68,12 @@ function utcOffsetMs(date: Date, timeZone: string): number {
   return asUtc - date.getTime();
 }
 
-function localMidnightUtc(year: number, monthIndex: number, day: number, timeZone: string): number {
+export function localMidnightUtc(
+  year: number,
+  monthIndex: number,
+  day: number,
+  timeZone: string,
+): number {
   const target = Date.UTC(year, monthIndex, day, 0, 0, 0, 0);
   let guess = target;
   for (let attempt = 0; attempt < 4; attempt += 1) {

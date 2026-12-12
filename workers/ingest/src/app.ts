@@ -1,3 +1,4 @@
+import { webhook } from "./github";
 import { Hono } from "hono";
 
 import { handleIngest } from "./ingest";
@@ -11,4 +12,5 @@ app.post("/api/v1/ingest", async (context) => {
   return context.json(result.body, result.status);
 });
 
+app.post("/api/v1/webhooks/github", (c) => webhook(c.req.raw, c.env));
 app.all("*", (context) => context.json({ error: "not_found" }, 404));

@@ -22,7 +22,10 @@ import {
 import type { DashboardDataSource, UsageInput, UsageRangeInput } from "../../src/query/dashboard";
 import { routeTree } from "../../src/routeTree.gen";
 
-type FixtureDataSource = Omit<DashboardDataSource, "quotaHistory" | "quotaResets" | "weeklyQuota"> &
+type FixtureDataSource = Omit<
+  DashboardDataSource,
+  "activity" | "quotaHistory" | "quotaResets" | "weeklyQuota"
+> &
   Partial<Pick<DashboardDataSource, "quotaHistory" | "quotaResets" | "weeklyQuota">>;
 
 interface PendingUsageRange {
@@ -42,6 +45,9 @@ function createRouterFor(
     context: {
       queryClient,
       dataSource: {
+        activity: async () => {
+          throw Error("Unexpected activity request");
+        },
         quotaHistory: async () => ({
           generated_at: FIXED_NOW,
           series: [],
@@ -214,6 +220,9 @@ describe("shipped dashboard route", () => {
       context: {
         queryClient,
         dataSource: {
+          activity: async () => {
+            throw Error("Unexpected activity request");
+          },
           quotaHistory: async () => ({
             generated_at: FIXED_NOW,
             series: [],

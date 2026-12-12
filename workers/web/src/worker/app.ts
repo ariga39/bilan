@@ -10,6 +10,7 @@ import {
   isValidTimeZone,
 } from "@bilan/shared";
 import { createDb } from "@bilan/shared/db";
+import { readActivity } from "./activity";
 import { Hono } from "hono";
 
 import { isBalanceProvider, isQuotaSource, isWeeklyQuotaSource } from "../plugins";
@@ -42,6 +43,14 @@ function parseUsageQuery(context: {
   return { timezone, month };
 }
 
+app.get("/api/v1/activity/summary", async (c) => {
+  const { tz: timezone = DEFAULT_TIMEZONE, window = "today", repo } = c.req.query();
+  if (!isValidTimeZone(timezone) || !["today", "7d", "30d"].includes(window)) {
+    return c.json({ error: "invalid_activity_query" }, 400);
+  }
+  c.header("cache-control", "no-store");
+  return c.json(await readActivity(c.env.DB, { timezone, window, repo }));
+});
 app.get("/api/v1/overview", async (context) => {
   const usageQuery = parseUsageQuery(context);
   if (usageQuery === null) {

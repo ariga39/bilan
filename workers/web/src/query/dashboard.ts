@@ -14,9 +14,9 @@ import type {
 } from "@bilan/shared";
 import { queryOptions } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-
 import { isWeeklyQuotaSource } from "../plugins";
 import type { BalanceProvider, QuotaSource } from "../plugins";
+import type { ActivitySummary } from "../worker/activity";
 
 export interface UsageInput {
   timezone: string;
@@ -28,7 +28,19 @@ export interface UsageRangeInput {
   window: UsageRangeWindow;
 }
 
+export interface ActivityInput {
+  timezone: string;
+  window: string;
+  repo?: string | undefined;
+}
+export const activityQueryOptions = (source: DashboardDataSource, input: ActivityInput) =>
+  queryOptions({
+    queryKey: ["activity", input],
+    queryFn: () => source.activity(input),
+    staleTime: 60_000,
+  });
 export interface DashboardDataSource {
+  activity(input: ActivityInput): Promise<ActivitySummary>;
   overview(input: UsageInput): Promise<OverviewResponse>;
   range(input: UsageRangeInput): Promise<UsageRangeResponse>;
   quotaHistory(input: QuotaHistoryInput): Promise<QuotaHistoryResponse>;

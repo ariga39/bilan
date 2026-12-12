@@ -1,3 +1,4 @@
+import { syncGithub } from "./github-sync";
 import type { BalanceSnapshotInput } from "@bilan/shared";
 import { PullError } from "@bilan/shared/pull";
 
@@ -49,7 +50,8 @@ export async function runScheduledPulls(
   }
   const enabled = configuredPullAdapters(env);
 
-  await Promise.allSettled(
-    enabled.map((adapter) => runAdapter(env, adapter, sampledAt, fetchImpl)),
-  );
+  await Promise.allSettled([
+    ...enabled.map((adapter) => runAdapter(env, adapter, sampledAt, fetchImpl)),
+    ...(controller.cron === "*/30 * * * *" ? [syncGithub(env, sampledAt)] : []),
+  ]);
 }

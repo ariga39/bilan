@@ -14,7 +14,7 @@ function NavLink({
   search,
   window,
 }: {
-  to: "/" | "/usage/$window" | "/quotas";
+  to: "/" | "/activity/$window" | "/usage/$window" | "/quotas";
   active: boolean;
   label: string;
   search: TimezoneSearch;
@@ -23,7 +23,7 @@ function NavLink({
   return (
     <Link
       to={to}
-      params={{ window: window ?? "24h" }}
+      params={{ window: to === "/activity/$window" ? "today" : (window ?? "24h") }}
       search={search}
       aria-current={active ? "page" : undefined}
       className={cn(
@@ -69,6 +69,12 @@ export function DashboardHeader({
           <Sparkles className="grimoire-twinkle size-4 text-starlight-amber" aria-hidden="true" />
           <nav aria-label="Dashboard views" className="flex flex-wrap items-center gap-1.5">
             <NavLink to="/" active={view === "overview"} label="Overview" search={search} />
+            <NavLink
+              to="/activity/$window"
+              active={view === "activity"}
+              label="Activity"
+              search={search}
+            />
             <NavLink
               to="/usage/$window"
               active={view === "usage"}
