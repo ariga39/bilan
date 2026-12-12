@@ -43,7 +43,7 @@ export async function request(
       "User-Agent": "bilan",
       "Content-Type": "application/json",
     },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     body: body ? JSON.stringify(body) : null,
   });

@@ -170,7 +170,9 @@ function upstream<T>(
   graph: (v: Variables) => T,
   inventory: () => Response = () => Response.json({ repositories: [repository], total_count: 1 }),
 ) {
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const { url } = request;
     if (url.includes("/app/installations?")) {
       return Response.json([installation]);
     }
@@ -180,11 +182,7 @@ function upstream<T>(
     if (url.endsWith("access_tokens")) {
       return Response.json({ token: "temporary" });
     }
-    return Response.json(
-      await graph(
-        (await new Response(String(init.body)).json<{ variables: Variables }>()).variables,
-      ),
-    );
+    return Response.json(await graph((await request.json<{ variables: Variables }>()).variables));
   });
 }
 it("keeps a closed private PR through inventory page failure, purges it after confirmed removal", async () => {
