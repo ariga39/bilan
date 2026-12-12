@@ -117,6 +117,7 @@ export function OverviewDashboard({
   refreshError?: string | null;
   onOpenUsage: () => void;
 }) {
+  const today = overview.activity_today;
   const historyProviders: Array<BalanceProvider> = [
     ...new Set(overview.balances.map((balance) => balance.provider)),
   ].filter(isBalanceProvider);
@@ -143,6 +144,40 @@ export function OverviewDashboard({
         <QuotaCards quota={overview.quotas} />
       </section>
 
+      {today && (
+        <a
+          href={"/activity/today" + (search.tz ? "?tz=" + encodeURIComponent(search.tz) : "")}
+          className="block rounded-xl hover:ring-1 hover:ring-starlight-gold/50"
+        >
+          <Card className="flex flex-wrap items-center justify-between gap-4 p-4 sm:flex-row">
+            <div>
+              <h3 className="font-semibold text-starlight-parchment">Today&apos;s Activity</h3>
+              {!today.coverage_complete && (
+                <span className="rounded bg-amber-300/10 px-2 py-1 text-xs text-amber-200">
+                  Sync incomplete
+                </span>
+              )}
+            </div>
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {(
+                [
+                  ["Merged PRs", today.merged_today],
+                  ["Opened PRs", today.opened_today],
+                  ["Needs Attention", today.attention_count],
+                  ["Active Repos", today.active_repos_today],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="font-semibold text-starlight-star tabular-nums">
+                    {!today.coverage_complete && !value ? "—" : value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+        </a>
+      )}
       <UsageEntry
         overview={usageOverview}
         href={usageHref(search)}

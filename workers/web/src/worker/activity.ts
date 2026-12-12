@@ -1,4 +1,6 @@
 import {
+  attentionReasons,
+  attentionPriority,
   localDateInTimeZone,
   localMidnightUtc,
   HOUR_MS,
@@ -14,9 +16,9 @@ import {
   githubInstallations as i,
 } from "@bilan/shared/db";
 import type { SQLWrapper } from "drizzle-orm";
-import { sql, eq, and, or, isNull } from "drizzle-orm";
+import { desc, sql, eq, and, or, isNull } from "drizzle-orm";
 import type { Env } from "./types";
-export async function readActivity(
+async function activityContext(
   binding: Env["DB"],
   input: { timezone: string; window: string; repo?: string | undefined },
 ) {
@@ -73,7 +75,6 @@ export async function readActivity(
     eq(i.ownerLogin, r.owner),
     eq(i.ownerType, c.ownerType),
     or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
-    repo ? eq(r.repoKey, repo.toLowerCase()) : undefined,
   );
   const from = db
     .$with("visible")
@@ -86,26 +87,150 @@ export async function readActivity(
         .innerJoin(c, eq(c.ownerLogin, i.ownerLogin))
         .where(visible),
     );
-  const [stats] = await db
+  const scoped = repo ? eq(from.key, repo.toLowerCase()) : undefined;
+  const metrics = {
+    merged_count: sql<number>`count(*) filter(where ${merged})`,
+    opened_count: sql<number>`count(*) filter(where ${opened})`,
+    closed_unmerged_count: sql<number>`count(*) filter(where ${closed} and ${p.mergedAt} is null)`,
+    open_now_count: sql<number>`count(*) filter(where ${p.state}='OPEN')`,
+    merged_additions: sql<
+      number | null
+    >`case when count(*) filter(where ${merged} and ${p.additions} is null)=0 then sum(${p.additions}) filter(where ${merged}) end`,
+    merged_deletions: sql<
+      number | null
+    >`case when count(*) filter(where ${merged} and ${p.deletions} is null)=0 then sum(${p.deletions}) filter(where ${merged}) end`,
+  };
+  const statsQuery = db
     .with(from)
     .select({
       total_count: sql<number>`count(*) filter(where ${recent})`,
-      merged_count: sql<number>`count(*) filter(where ${merged})`,
-      opened_count: sql<number>`count(*) filter(where ${opened})`,
-      closed_unmerged_count: sql<number>`count(*) filter(where ${closed} and ${p.mergedAt} is null)`,
-      open_now_count: sql<number>`count(*) filter(where ${p.state}='OPEN')`,
+      ...metrics,
       active_repo_count: sql<number>`count(distinct ${p.repoGithubId}) filter(where ${recent})`,
-      merged_additions: sql<
-        number | null
-      >`case when count(*) filter(where ${merged} and ${p.additions} is null)=0 then sum(${p.additions}) filter(where ${merged}) end`,
-      merged_deletions: sql<
-        number | null
-      >`case when count(*) filter(where ${merged} and ${p.deletions} is null)=0 then sum(${p.deletions}) filter(where ${merged}) end`,
       github_latest_activity_at: sql<string | null>`max(${p.updatedAt})`,
       github_latest_sync_at: sql<string | null>`max(${p.syncedAt})`,
     })
     .from(p)
-    .innerJoin(from, eq(p.githubId, from.id));
+    .innerJoin(from, eq(p.githubId, from.id))
+    .where(scoped);
+  return { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery };
+}
+const classification = {
+  is_draft: p.isDraft,
+  mergeable: p.mergeable,
+  merge_state_status: p.mergeStateStatus,
+  review_decision: p.reviewDecision,
+  ci_state: p.ciState,
+  ci_head_sha: p.ciHeadSha,
+  head_sha: p.headSha,
+};
+export async function readActivityToday(binding: Env["DB"], timezone: string) {
+  const { db, from, owners, complete, statsQuery } = await activityContext(binding, {
+    window: "today",
+    timezone,
+  });
+  if (!owners.length && !(await db.select({ id: i.installationId }).from(i).limit(1)).length) {
+    return null;
+  }
+  const [stats] = await statsQuery;
+  if (!stats) {
+    throw Error("Missing activity summary");
+  }
+  const live = await db
+    .with(from)
+    .select(classification)
+    .from(p)
+    .innerJoin(from, eq(p.githubId, from.id))
+    .where(eq(p.state, "OPEN"));
+  return {
+    merged_today: stats.merged_count,
+    opened_today: stats.opened_count,
+    attention_count: live.filter((pr) => attentionReasons(pr).length).length,
+    active_repos_today: stats.active_repo_count,
+    coverage_complete: complete,
+    synced_at: stats.github_latest_sync_at,
+  };
+}
+export async function readActivity(
+  binding: Env["DB"],
+  input: { timezone: string; window: string; repo?: string | undefined },
+) {
+  const { window, timezone, repo } = input;
+  const { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery } =
+    await activityContext(binding, input);
+  const [stats] = await statsQuery;
+  const open = await db
+    .with(from)
+    .select({
+      github_id: p.githubId,
+      repo_key: from.key,
+      pr_number: p.prNumber,
+      title: p.title,
+      html_url: p.htmlUrl,
+      head_ref: p.headRef,
+      is_draft: p.isDraft,
+      author_login: p.authorLogin,
+      additions: p.additions,
+      deletions: p.deletions,
+      updated_at: p.updatedAt,
+      mergeable: p.mergeable,
+      merge_state_status: p.mergeStateStatus,
+      review_decision: p.reviewDecision,
+      ci_state: p.ciState,
+      ci_head_sha: p.ciHeadSha,
+      head_sha: p.headSha,
+      failed_checks_json: p.failedChecksJson,
+    })
+    .from(p)
+    .innerJoin(from, eq(p.githubId, from.id))
+    .where(eq(p.state, "OPEN"))
+    .orderBy(desc(p.updatedAt), p.githubId);
+  const byRepo = new Map<string, number>();
+  const classified = open.map(({ failed_checks_json, ...pr }) => {
+    const checks: unknown = failed_checks_json ? JSON.parse(failed_checks_json) : [];
+    return {
+      ...pr,
+      failed_checks: Array.isArray(checks)
+        ? checks.filter((name): name is string => typeof name === "string")
+        : [],
+      reasons: attentionReasons(pr),
+    };
+  });
+  for (const pr of classified) {
+    if (pr.reasons.length) {
+      byRepo.set(pr.repo_key, (byRepo.get(pr.repo_key) ?? 0) + 1);
+    }
+  }
+  const queue = classified.filter((pr) => !repo || pr.repo_key === repo.toLowerCase());
+  const actionable = attentionPriority.flatMap((reason) =>
+    queue.filter((pr) => pr.reasons[0] === reason),
+  );
+  const pending = queue.filter((pr) => !pr.reasons.length);
+  const report = await db
+    .with(from)
+    .select({
+      repo_key: r.repoKey,
+      full_name: r.fullName,
+      html_url: r.htmlUrl,
+      is_private: r.isPrivate,
+      github: { ...metrics, latest_activity_at: sql<string>`max(${p.updatedAt})` },
+    })
+    .from(p)
+    .innerJoin(from, eq(p.githubId, from.id))
+    .innerJoin(r, eq(p.repoGithubId, r.repoGithubId))
+    .where(or(recent, eq(p.state, "OPEN")))
+    .groupBy(r.repoGithubId)
+    .orderBy(desc(metrics.merged_count), desc(metrics.open_now_count), r.repoKey);
+  const repos = report.map(({ github, ...metadata }) => ({
+    ...metadata,
+    usage: null,
+    github: {
+      ...github,
+      attention_count: byRepo.get(metadata.repo_key) ?? 0,
+      additions_complete:
+        github.merged_count === 0 ||
+        (github.merged_additions !== null && github.merged_deletions !== null),
+    },
+  }));
   const feed = await db
     .with(from)
     .select({
@@ -127,7 +252,7 @@ export async function readActivity(
     })
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
-    .where(recent)
+    .where(and(recent, scoped))
     .orderBy(sql`coalesce(${p.mergedAt},${p.closedAt},${p.updatedAt}) desc`, p.githubId)
     .limit(100);
   if (!stats) {
@@ -147,7 +272,10 @@ export async function readActivity(
       github_latest_sync_at,
       repo_usage_latest_bucket_at: null,
     },
+    repos,
+    attention: { actionable, pending_count: pending.length, pending },
     kpis: {
+      attention_count: actionable.length,
       ...counts,
       additions_complete:
         counts.merged_count === 0 ||

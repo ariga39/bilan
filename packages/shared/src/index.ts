@@ -130,6 +130,17 @@ export interface QuotaResponse {
 }
 
 export interface OverviewResponse {
+  activity_today?:
+    | {
+        merged_today: number;
+        opened_today: number;
+        attention_count: number;
+        active_repos_today: number;
+        coverage_complete: boolean;
+        synced_at: string | null;
+      }
+    | null
+    | undefined;
   generated_at: string;
   producers: Array<ProducerHealth>;
   balances: Array<BalanceView>;
@@ -339,3 +350,4 @@ export function cacheHitRate(
   return counters.cached_tokens / totalInput;
 }
 export * from "./quota-history";
+export * from "./attention";

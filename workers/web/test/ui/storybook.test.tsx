@@ -342,8 +342,62 @@ it("opens Activity from navigation and filters latest PR states with a coverage 
   fireEvent.click(await screen.findByRole("link", { name: "Activity" }));
   expect(await screen.findByText("PR Activity Feed")).toBeTruthy();
   expect(screen.getByText(/Sync incomplete/)).toBeTruthy();
-  expect(screen.getByText(/acme\/worker-api/)).toBeTruthy();
+  expect(screen.getByText(/acme\/worker-api #41 · open/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Merged" }));
-  expect(screen.queryByText(/acme\/worker-api/)).toBeNull();
-  expect(screen.getByText(/octocat\/demo-app/)).toBeTruthy();
+  expect(screen.queryByText(/acme\/worker-api #41 · open/)).toBeNull();
+  expect(screen.getByText(/octocat\/demo-app #42 · merged/)).toBeTruthy();
 });
+it("shows priority badges and lets readers inspect drafts without treating pending checks as ready", async () => {
+  render(<StoryRouter view="activity" scenario="populated" />);
+  expect(await screen.findByText("Needs Attention Queue")).toBeTruthy();
+  for (const badge of ["Conflict", "CI failed: lint", "Changes requested", "Ready to merge"]) {
+    expect(screen.getByText(badge)).toBeTruthy();
+  }
+  fireEvent.click(screen.getByText("Pending & Drafts (2)"));
+  expect(screen.getByText("Draft")).toBeTruthy();
+  expect(screen.getByText("Blocked")).toBeTruthy();
+  expect(screen.getByText("Checks pending")).toBeTruthy();
+});
+it.each(["empty", "stale"] as const)(
+  "reports a clear queue only with complete coverage (%s)",
+  async (scenario) => {
+    render(<StoryRouter view="activity" scenario={scenario} />);
+    await screen.findByText("PR Activity Feed");
+    if (scenario === "empty") {
+      expect(screen.getByText("All open PRs clear")).toBeTruthy();
+    } else {
+      expect(screen.queryByText("All open PRs clear")).toBeNull();
+      expect(screen.getByText(/Partial coverage/)).toBeTruthy();
+    }
+  },
+);
+it("sorts repos and switches or clears the feed filter without losing other rows", async () => {
+  render(<StoryRouter view="activity" scenario="populated" timezone="UTC" />);
+  const table = within(await screen.findByRole("table", { name: "GitHub Repo Report" }));
+  expect(table.getAllByRole("row")[1]?.textContent).toContain("octocat/demo-app");
+  fireEvent.click(table.getByRole("button", { name: "Sort by Open" }));
+  expect(table.getAllByRole("row")[1]?.textContent).toContain("acme/worker-api");
+  fireEvent.click(table.getByRole("button", { name: "acme/worker-api" }));
+  await screen.findByText("acme/worker-api ×");
+  expect(screen.queryByText(/Improve keyboard navigation/)).toBeNull();
+  fireEvent.click(table.getByRole("button", { name: "octocat/demo-app" }));
+  await screen.findByText("octocat/demo-app ×");
+  expect(screen.queryByText(/Retry transient/)).toBeNull();
+  fireEvent.click(table.getByRole("button", { name: "octocat/demo-app" }));
+  expect(await screen.findByText(/acme\/worker-api #41 · open/)).toBeTruthy();
+});
+it.each(["populated", "empty", "stale"] as const)(
+  "links today's activity with the selected timezone when configured (%s)",
+  async (scenario) => {
+    render(<StoryRouter view="overview" scenario={scenario} timezone="UTC" />);
+    await screen.findByRole("link", { name: "Activity" });
+    const link = screen.queryByRole("link", { name: /Today's Activity/ });
+    if (scenario === "empty") {
+      expect(link).toBeNull();
+      return;
+    }
+    expect(link?.getAttribute("href")).toBe("/activity/today?tz=UTC");
+    expect(link?.textContent).toContain("Needs Attention");
+    expect(link?.textContent?.includes("Sync incomplete")).toBe(scenario === "stale");
+  },
+);

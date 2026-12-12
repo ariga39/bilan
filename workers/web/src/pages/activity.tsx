@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Card, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
+import { Card, formatAge, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, ExternalLink } from "lucide-react";
 import type { ActivitySummary } from "../worker/activity";
 function Diff({ added, deleted }: { added: number | null; deleted: number | null }) {
@@ -14,21 +14,107 @@ function Diff({ added, deleted }: { added: number | null; deleted: number | null
     </span>
   );
 }
+type OpenPR = ActivitySummary["attention"]["pending"][number];
+function badges(pr: OpenPR) {
+  const labels = {
+    merge_conflict: "Conflict",
+    ci_failed: pr.failed_checks.length ? "CI failed: " + pr.failed_checks.join(", ") : "CI failed",
+    changes_requested: "Changes requested",
+    ready_to_merge: "Ready to merge",
+  };
+  if (pr.reasons.length) {
+    return pr.reasons.map((reason) => labels[reason]);
+  }
+  const statuses: Array<string> = [];
+  if (pr.is_draft) {
+    statuses.push("Draft");
+  }
+  if (pr.ci_state === "PENDING" || !pr.head_sha || pr.ci_head_sha !== pr.head_sha) {
+    statuses.push("Checks pending");
+  }
+  if (pr.merge_state_status === "BLOCKED") {
+    statuses.push("Blocked");
+  }
+  if (pr.merge_state_status === "BEHIND") {
+    statuses.push("Behind");
+  }
+  if (pr.review_decision === "REVIEW_REQUIRED") {
+    statuses.push("Review required");
+  }
+  return statuses.length ? statuses : ["Pending"];
+}
+function OpenList({
+  prs,
+  now,
+  date,
+}: {
+  prs: Array<OpenPR>;
+  now: string;
+  date: Intl.DateTimeFormat;
+}) {
+  return (
+    <ul>
+      {prs.map((pr) => (
+        <li
+          key={pr.github_id}
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-starlight-gold/15 p-4"
+        >
+          <div className="min-w-0 flex-1 basis-64 wrap-anywhere">
+            <p className="text-xs text-muted-foreground">
+              {pr.repo_key} #{pr.pr_number} · <code>{pr.head_ref}</code>
+            </p>
+            <a
+              href={pr.html_url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm font-semibold hover:underline"
+            >
+              {pr.title} <ExternalLink className="inline size-3 opacity-60" />
+            </a>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {badges(pr).map((label) => (
+                <span
+                  key={label}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-xs",
+                    !pr.reasons.length
+                      ? "bg-muted text-muted-foreground"
+                      : pr.reasons.includes("ready_to_merge")
+                        ? "bg-emerald-300/10 text-emerald-300"
+                        : "bg-amber-300/10 text-amber-200",
+                  )}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="flex gap-4 text-xs text-muted-foreground">
+            <Diff added={pr.additions} deleted={pr.deletions} />
+            <time dateTime={pr.updated_at} title={date.format(new Date(pr.updated_at))}>
+              {formatAge((Date.parse(now) - Date.parse(pr.updated_at)) / 1000)}
+            </time>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
 export function Activity({
   data,
   repo,
   changeWindow,
   changeTimezone,
-  clearRepo,
+  changeRepo,
 }: {
   data: ActivitySummary;
   repo: string | undefined;
   changeWindow: (w: string) => void;
   changeTimezone: (tz: string) => void;
-  clearRepo: () => void;
+  changeRepo: (repo?: string) => void;
 }) {
   const [filter, setFilter] = useState("All");
-  const { kpis: k, sync_coverage: coverage } = data;
+  const { attention, kpis: k, sync_coverage: coverage } = data;
   const rows = data.feed.filter(
     (p) =>
       filter === "All" ||
@@ -53,7 +139,7 @@ export function Activity({
             <button
               type="button"
               className="rounded-full border px-3 py-1 text-xs break-all"
-              onClick={clearRepo}
+              onClick={() => changeRepo()}
             >
               {repo} ×
             </button>
@@ -105,8 +191,8 @@ export function Activity({
           [
             ["Merged PRs", k.merged_count],
             ["Opened PRs", k.opened_count],
-            ["Open now", k.open_now_count],
-            ["Active repos", k.active_repo_count],
+            ["Needs Attention", k.attention_count],
+            ["Active Repos", k.active_repo_count],
           ] as const
         ).map(([label, value]) => (
           <Card key={label} className="gap-2 p-4">
@@ -122,6 +208,33 @@ export function Activity({
           </Card>
         ))}
       </div>
+      <Card className="gap-0 py-0">
+        {attention.actionable.length ? (
+          <h3 className="p-4 font-semibold">Needs Attention Queue</h3>
+        ) : (
+          <p className="p-4 text-sm">
+            {coverage.complete
+              ? "All open PRs clear"
+              : "Partial coverage · More open PRs may need attention."}
+          </p>
+        )}
+        <OpenList prs={attention.actionable} now={data.generated_at} date={date} />
+        {attention.pending_count > 0 && (
+          <details className="border-t">
+            <summary className="cursor-pointer p-4 text-sm text-muted-foreground">
+              Pending &amp; Drafts ({attention.pending_count})
+            </summary>
+            <OpenList prs={attention.pending} now={data.generated_at} date={date} />
+          </details>
+        )}
+      </Card>
+      <RepoReport
+        rows={data.repos}
+        selected={repo?.toLowerCase()}
+        changeRepo={changeRepo}
+        date={date}
+        complete={coverage.complete}
+      />
       <Card className="gap-0 overflow-hidden py-0">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <h3 className="font-semibold">PR Activity Feed</h3>
@@ -186,5 +299,129 @@ export function Activity({
         )}
       </Card>
     </>
+  );
+}
+const columns = [
+  ["repo_key", "Repository"],
+  ["merged_count", "Merged"],
+  ["opened_count", "Opened"],
+  ["open_now_count", "Open"],
+  ["attention_count", "Attention"],
+  ["merged_additions", "+A"],
+  ["merged_deletions", "−D"],
+  ["latest_activity_at", "Latest activity"],
+] as const;
+type Column = (typeof columns)[number][0];
+function RepoReport({
+  rows,
+  selected,
+  changeRepo,
+  date,
+  complete,
+}: {
+  rows: ActivitySummary["repos"];
+  selected: string | undefined;
+  changeRepo: (repo?: string) => void;
+  date: Intl.DateTimeFormat;
+  complete: boolean;
+}) {
+  const [sort, setSort] = useState<{ key: Column; asc: boolean }>({
+    key: "merged_count",
+    asc: false,
+  });
+  const sorted = [...rows].sort((a, b) => {
+    const x = sort.key === "repo_key" ? a.repo_key : a.github[sort.key],
+      y = sort.key === "repo_key" ? b.repo_key : b.github[sort.key];
+    if (x === y) {
+      return 0;
+    }
+    if (x === null) {
+      return 1;
+    }
+    if (y === null) {
+      return -1;
+    }
+    return (x < y ? -1 : 1) * (sort.asc ? 1 : -1);
+  });
+  const count = (n: number) => (!complete && !n ? "—" : n);
+  return (
+    <Card className="min-w-0 gap-0 overflow-hidden py-0">
+      <h3 className="p-4 font-semibold" id="repo-report">
+        GitHub Repo Report
+      </h3>
+      <div className="overflow-x-auto">
+        <table
+          aria-labelledby="repo-report"
+          className="w-full text-right text-sm whitespace-nowrap tabular-nums"
+        >
+          <thead className="text-xs text-muted-foreground">
+            <tr>
+              {columns.map(([key, label]) => {
+                const active = sort.key === key;
+                return (
+                  <th
+                    key={key}
+                    scope="col"
+                    className="first:text-left"
+                    aria-sort={active ? (sort.asc ? "ascending" : "descending") : undefined}
+                  >
+                    <button
+                      type="button"
+                      className="cursor-pointer px-3 py-2 hover:text-foreground"
+                      aria-label={"Sort by " + label}
+                      onClick={() => setSort({ key, asc: active ? !sort.asc : key === "repo_key" })}
+                    >
+                      {label}
+                      {active ? (sort.asc ? " ↑" : " ↓") : ""}
+                    </button>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map(({ repo_key, github: g }) => {
+              const active = selected === repo_key;
+              return (
+                <tr
+                  key={repo_key}
+                  onClick={() => changeRepo(active ? undefined : repo_key)}
+                  className={cn(
+                    "cursor-pointer border-t border-starlight-gold/15 hover:bg-muted/50 [&>td]:px-3 [&>td]:py-3",
+                    active && "bg-starlight-gold/10 text-starlight-star",
+                  )}
+                >
+                  <th scope="row" className="px-3 text-left font-medium">
+                    <button
+                      type="button"
+                      className="cursor-pointer hover:underline"
+                      aria-pressed={active}
+                    >
+                      {repo_key}
+                    </button>
+                  </th>
+                  <td>{count(g.merged_count)}</td>
+                  <td>{count(g.opened_count)}</td>
+                  <td>{count(g.open_now_count)}</td>
+                  <td>{count(g.attention_count)}</td>
+                  <td className="text-emerald-300">
+                    {g.merged_additions === null ? "—" : "+" + g.merged_additions}
+                  </td>
+                  <td className="text-rose-300">
+                    {g.merged_deletions === null ? "—" : "−" + g.merged_deletions}
+                  </td>
+                  <td className="text-xs text-muted-foreground">
+                    {date.format(new Date(g.latest_activity_at))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {!rows.length && (
+        <p className="p-4 text-sm text-muted-foreground">No repositories to show.</p>
+      )}
+    </Card>
   );
 }

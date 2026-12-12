@@ -190,6 +190,16 @@ function createOverviewResponseSchema(
 ): z.ZodType<OverviewResponse> {
   return z.object({
     generated_at: z.string(),
+    activity_today: z
+      .object({
+        merged_today: z.number(),
+        opened_today: z.number(),
+        attention_count: z.number(),
+        active_repos_today: z.number(),
+        coverage_complete: z.boolean(),
+        synced_at: z.string().nullable(),
+      })
+      .nullish(),
     producers: z.array(producerHealthSchema),
     balances: z.array(balanceViewSchema),
     usage: monthlyUsageSchema,
