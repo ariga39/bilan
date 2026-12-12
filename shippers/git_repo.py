@@ -64,6 +64,7 @@ def resolve_repo(
     exclude_repos=()
 ):
     """Return only a canonical key and its match kind, never the raw remote."""
+    exclude_repos = {key.lower() for key in exclude_repos}
     active = cwd or session_cwd
     url = None
     try:

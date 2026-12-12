@@ -194,11 +194,8 @@ def collect(config, state, backfill, since):
             touched.add(key)
         rows.update({k: r for k, r in old.get("rows", {}).items() if r["bucket_start"] < since})
         state["files"][name] = {"signature": signature, "rows": rows}
-    rows = [
-        totals[k]
-        for k in sorted(touched)
-        if totals[k]["repo_key"] not in config.get("exclude_repos", [])
-    ]
+    # Previously shipped keys need tombstones even when now excluded.
+    rows = [totals[k] for k in sorted(touched)]
     for key in touched:
         if not totals[key]["unit_count"]:
             del totals[key]

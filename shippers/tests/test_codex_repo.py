@@ -223,3 +223,27 @@ class CodexRepo(unittest.TestCase):
         self.push()
         (row,) = self.rows()
         self.assertEqual(row["unit_count"], 1)
+
+    def test_backfill_moves_previously_shipped_usage_to_excluded(self):
+        self.write("a", count(1), count(2))
+        self.meta["payload"]["git"]["repository_url"] = "https://github.com/acme/other"
+        self.write("b", count(1))
+        self.push()
+        self.assertEqual(
+            {r["repo_key"]: r["unit_count"] for r in self.rows()},
+            {"acme/demo": 2, "acme/other": 1},
+        )
+
+        self.settings["exclude_repos"] = ["acme/demo", "Acme/Other"]
+        self.push("--backfill")
+        self.assertCountEqual(
+            [
+                (r["repo_key"], r["repo_match_kind"], r["unit_count"], r["input_tokens"])
+                for r in self.rows()
+            ],
+            [
+                ("acme/demo", "remote", 0, None),
+                ("acme/other", "remote", 0, None),
+                ("__excluded__", "excluded", 3, 30),
+            ],
+        )
