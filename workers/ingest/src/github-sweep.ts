@@ -68,8 +68,8 @@ export async function sweep(
       .prepare("insert or replace into sync_cursors values(?,?,?,?)")
       .bind(producer, saved?.completed_watermark ?? null, JSON.stringify(state), now);
   await save().run();
-  // Each installation gets its own independent GraphQL page budget.
-  for (let page = 0; page < 5; page++) {
+  // Allow up to 240 search results per installation, close to the previous 250.
+  for (let page = 0; page < 12; page++) {
     if (state.phase === "stale") {
       const stale = await db
         .prepare(`select p.github_id from github_pull_requests p join github_repositories r using(repo_github_id) join github_installations i using(installation_id)
