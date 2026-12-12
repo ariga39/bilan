@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Card, formatAge, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
+import { inputIncludingCache } from "@bilan/shared";
+import { subscriptionPlugin } from "../plugins";
+import { formatCompactNumber, Card, formatAge, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, ExternalLink } from "lucide-react";
 import type { ActivitySummary } from "../worker/activity";
 function Diff({ added, deleted }: { added: number | null; deleted: number | null }) {
@@ -205,6 +207,15 @@ export function Activity({
                 <Diff added={k.merged_additions} deleted={k.merged_deletions} />
               )}
             </div>
+            {label === "Active Repos" && (
+              <div className="text-xs text-muted-foreground">
+                Est. API value{" "}
+                <Estimate
+                  amount={k.attributed_estimated_usd}
+                  status={k.attributed_valuation_status}
+                />
+              </div>
+            )}
           </Card>
         ))}
       </div>
@@ -229,7 +240,7 @@ export function Activity({
         )}
       </Card>
       <RepoReport
-        rows={data.repos}
+        data={data}
         selected={repo?.toLowerCase()}
         changeRepo={changeRepo}
         date={date}
@@ -301,8 +312,56 @@ export function Activity({
     </>
   );
 }
+type Source = ActivitySummary["unattributed_usage"][number];
+function Estimate({
+  amount,
+  status,
+}: {
+  amount: number | null;
+  status: Source["valuation_status"] | null;
+}) {
+  if (amount === null) {
+    return "—";
+  }
+  const partial = status === "partial";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
+      <span className="text-starlight-star">
+        {partial ? "≥" : ""}${amount.toFixed(2)}
+      </span>
+      {partial && (
+        <span className="rounded bg-amber-300/10 px-1 text-xs text-amber-200">partial</span>
+      )}
+    </span>
+  );
+}
+function sourceName(source: string) {
+  return source === "agy" ? "Antigravity" : source === "codex" ? "Codex" : source;
+}
+function UsagePill({ item }: { item: Omit<Source, "repo_key" | "repo_match_kind"> }) {
+  const input = inputIncludingCache(
+    item.input_tokens,
+    item.cached_tokens,
+    subscriptionPlugin(item.source)?.usage.tokenAccounting,
+  );
+  const tokens =
+    input === null || item.output_tokens === null
+      ? "—"
+      : formatCompactNumber(input + item.output_tokens);
+  return (
+    <span
+      title={item.accounting_basis}
+      className="rounded-lg bg-muted px-2 py-1 text-xs tabular-nums"
+    >
+      {sourceName(item.source)} · {item.unit_count} {item.unit_kind}
+      {item.unit_count === 1 ? "" : "s"} · {tokens} tok
+      {item.is_partial && <span className="ml-1 text-amber-200">partial</span>}
+    </span>
+  );
+}
 const columns = [
   ["repo_key", "Repository"],
+  ["estimated_usd", "Est. API Value"],
   ["merged_count", "Merged"],
   ["opened_count", "Opened"],
   ["open_now_count", "Open"],
@@ -312,26 +371,106 @@ const columns = [
   ["latest_activity_at", "Latest activity"],
 ] as const;
 type Column = (typeof columns)[number][0];
+function percentage(value: number | null) {
+  return value === null
+    ? "Unavailable"
+    : value.toLocaleString("en", { maximumFractionDigits: 1 }) + "%";
+}
+function Coverage({ data }: { data: ActivitySummary }) {
+  const labels = new Map([
+    ["__local__", "Local (no remote)"],
+    ["__excluded__", "Excluded repos"],
+    ["__unattributed__", "Unattributed"],
+  ]);
+  return (
+    <section
+      aria-labelledby="coverage-heading"
+      className="border-t border-starlight-gold/20 bg-muted/20 p-4 text-xs tabular-nums"
+    >
+      <h4 id="coverage-heading" className="text-sm font-semibold">
+        Coverage &amp; Unattributed
+      </h4>
+      <div className="my-4 grid gap-4 md:grid-cols-2">
+        <div className="space-y-2">
+          <h5 className="font-medium text-starlight-star">Local attribution share</h5>
+          {data.reconciliation.map(
+            ({ source, accounting_basis, unit_kind, local_attribution_share: local }) => (
+              <div key={[source, accounting_basis, unit_kind].join("/")}>
+                <p>
+                  Named repos · {percentage(local.unit_share_pct)} of local {sourceName(source)}{" "}
+                  {unit_kind}s
+                </p>
+                <p className="text-muted-foreground">
+                  {local.named_units} of {local.total_local_units} {unit_kind}s · Input tokens{" "}
+                  {percentage(local.token_share_pct)}
+                </p>
+              </div>
+            ),
+          )}
+        </div>
+        <div className="space-y-2">
+          <h5 className="font-medium text-starlight-star">Client vs gateway fleet comparison</h5>
+          {data.reconciliation.map(
+            ({
+              source,
+              accounting_basis,
+              unit_kind,
+              client_vs_gateway_fleet_comparison: fleet,
+            }) => (
+              <div key={[source, accounting_basis, unit_kind].join("/")}>
+                <p>
+                  {sourceName(source)} · {percentage(fleet.unit_ratio_pct)}
+                  {fleet.status === "ok" &&
+                    ` by unit · Input tokens ${percentage(fleet.token_ratio_pct)}`}
+                </p>
+                <p className="text-muted-foreground">{fleet.scope_note}</p>
+              </div>
+            ),
+          )}
+        </div>
+      </div>
+      {data.unattributed_usage.map((item) => (
+        <div
+          key={[item.repo_key, item.source, item.accounting_basis, item.unit_kind].join("/")}
+          className="flex flex-wrap items-center gap-2 border-t border-starlight-gold/15 py-2"
+        >
+          <span className="w-36">{labels.get(item.repo_key)}</span>
+          <UsagePill item={item} />
+          <span className="ml-auto">
+            <Estimate amount={item.estimated_usd} status={item.valuation_status} />
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
 function RepoReport({
-  rows,
+  data,
   selected,
   changeRepo,
   date,
   complete,
 }: {
-  rows: ActivitySummary["repos"];
+  data: ActivitySummary;
   selected: string | undefined;
   changeRepo: (repo?: string) => void;
   date: Intl.DateTimeFormat;
   complete: boolean;
 }) {
+  const rows = data.repos;
   const [sort, setSort] = useState<{ key: Column; asc: boolean }>({
     key: "merged_count",
     asc: false,
   });
+  const cell = (row: ActivitySummary["repos"][number]) =>
+    sort.key === "repo_key"
+      ? row.repo_key
+      : sort.key === "estimated_usd"
+        ? (row.usage?.estimated_usd ?? null)
+        : (row.github?.[sort.key] ?? null);
   const sorted = [...rows].sort((a, b) => {
-    const x = sort.key === "repo_key" ? a.repo_key : a.github[sort.key],
-      y = sort.key === "repo_key" ? b.repo_key : b.github[sort.key];
+    const x = cell(a),
+      y = cell(b);
     if (x === y) {
       return 0;
     }
@@ -343,7 +482,7 @@ function RepoReport({
     }
     return (x < y ? -1 : 1) * (sort.asc ? 1 : -1);
   });
-  const count = (n: number) => (!complete && !n ? "—" : n);
+  const count = (n: number | undefined) => (n === undefined || (!complete && !n) ? "—" : n);
   return (
     <Card className="min-w-0 gap-0 overflow-hidden py-0">
       <h3 className="p-4 font-semibold" id="repo-report">
@@ -377,10 +516,13 @@ function RepoReport({
                   </th>
                 );
               })}
+              <th scope="col" className="px-3 text-left">
+                AI Usage
+              </th>
             </tr>
           </thead>
           <tbody>
-            {sorted.map(({ repo_key, github: g }) => {
+            {sorted.map(({ repo_key, github: g, usage }) => {
               const active = selected === repo_key;
               return (
                 <tr
@@ -400,18 +542,39 @@ function RepoReport({
                       {repo_key}
                     </button>
                   </th>
-                  <td>{count(g.merged_count)}</td>
-                  <td>{count(g.opened_count)}</td>
-                  <td>{count(g.open_now_count)}</td>
-                  <td>{count(g.attention_count)}</td>
+                  <td>
+                    {usage ? (
+                      <Estimate amount={usage.estimated_usd} status={usage.valuation_status} />
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>{count(g?.merged_count)}</td>
+                  <td>{count(g?.opened_count)}</td>
+                  <td>{count(g?.open_now_count)}</td>
+                  <td>{count(g?.attention_count)}</td>
                   <td className="text-emerald-300">
-                    {g.merged_additions === null ? "—" : "+" + g.merged_additions}
+                    {!g || g.merged_additions === null ? "—" : "+" + g.merged_additions}
                   </td>
                   <td className="text-rose-300">
-                    {g.merged_deletions === null ? "—" : "−" + g.merged_deletions}
+                    {!g || g.merged_deletions === null ? "—" : "−" + g.merged_deletions}
                   </td>
                   <td className="text-xs text-muted-foreground">
-                    {date.format(new Date(g.latest_activity_at))}
+                    {g ? date.format(new Date(g.latest_activity_at)) : "—"}
+                  </td>
+                  <td className="text-left">
+                    {usage ? (
+                      <div className="flex flex-col items-start gap-1">
+                        {usage.by_source.map((item) => (
+                          <UsagePill
+                            key={[item.source, item.accounting_basis, item.unit_kind].join("/")}
+                            item={item}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               );
@@ -422,6 +585,7 @@ function RepoReport({
       {!rows.length && (
         <p className="p-4 text-sm text-muted-foreground">No repositories to show.</p>
       )}
+      {data.reconciliation.length > 0 && <Coverage data={data} />}
     </Card>
   );
 }

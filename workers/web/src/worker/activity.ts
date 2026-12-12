@@ -17,6 +17,7 @@ import {
 } from "@bilan/shared/db";
 import type { SQLWrapper } from "drizzle-orm";
 import { desc, sql, eq, and, or, isNull } from "drizzle-orm";
+import { readRepoUsage } from "./repo-usage";
 import type { Env } from "./types";
 async function activityContext(
   binding: Env["DB"],
@@ -220,9 +221,15 @@ export async function readActivity(
     .where(or(recent, eq(p.state, "OPEN")))
     .groupBy(r.repoGithubId)
     .orderBy(desc(metrics.merged_count), desc(metrics.open_now_count), r.repoKey);
-  const repos = report.map(({ github, ...metadata }) => ({
+  const { named, latest, unattributed_usage, reconciliation, attributed } = await readRepoUsage(
+    db,
+    start,
+    end,
+    repo,
+  );
+  const githubRows = report.map(({ github, ...metadata }) => ({
     ...metadata,
-    usage: null,
+    usage: named.get(metadata.repo_key) ?? null,
     github: {
       ...github,
       attention_count: byRepo.get(metadata.repo_key) ?? 0,
@@ -231,6 +238,20 @@ export async function readActivity(
         (github.merged_additions !== null && github.merged_deletions !== null),
     },
   }));
+  const seen = new Set(githubRows.map((row) => row.repo_key));
+  const repos = [
+    ...githubRows,
+    ...Array.from(named)
+      .filter(([key]) => !seen.has(key))
+      .map(([repo_key, usage]) => ({
+        repo_key,
+        full_name: repo_key,
+        html_url: null,
+        is_private: false,
+        github: null,
+        usage,
+      })),
+  ];
   const feed = await db
     .with(from)
     .select({
@@ -270,13 +291,17 @@ export async function readActivity(
     freshness: {
       github_latest_activity_at,
       github_latest_sync_at,
-      repo_usage_latest_bucket_at: null,
+      repo_usage_latest_bucket_at: latest,
     },
     repos,
+    unattributed_usage,
+    reconciliation,
     attention: { actionable, pending_count: pending.length, pending },
     kpis: {
       attention_count: actionable.length,
       ...counts,
+      attributed_estimated_usd: attributed?.estimated_usd ?? null,
+      attributed_valuation_status: attributed?.valuation_status ?? null,
       additions_complete:
         counts.merged_count === 0 ||
         (counts.merged_additions !== null && counts.merged_deletions !== null),
