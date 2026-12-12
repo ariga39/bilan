@@ -405,15 +405,15 @@ class AgyDirectPush(unittest.TestCase):
             for name in ("input", "cached", "output", "uncached", "cache_write", "reasoning"):
                 self.assertIsNone(old[name + "_tokens"])
                 self.assertEqual(old[name + "_counted"], 0)
-        local = rows["__local__"]
-        self.assertEqual((local["repo_match_kind"], local["unit_count"]), ("local_no_remote", 2))
-        self.assertEqual((local["input_tokens"], local["cached_tokens"]), (20, 0))
-        self.assertIsNone(local["uncached_tokens"])
+        unattributed = rows["__unattributed__"]
+        self.assertEqual((unattributed["repo_match_kind"], unattributed["unit_count"]), ("unattributed", 2))
+        self.assertEqual((unattributed["input_tokens"], unattributed["cached_tokens"]), (20, 0))
+        self.assertIsNone(unattributed["uncached_tokens"])
         self.assertEqual(rows["__excluded__"]["unit_count"], 1)
         self.append_step("c", 6)
         self.cli("agy", {}, "--backfill")
         (row,) = json.loads(received[2])["repo_usage_buckets"]
-        self.assertEqual((row["repo_key"], row["unit_count"]), ("__local__", 3))
+        self.assertEqual((row["repo_key"], row["unit_count"]), ("__unattributed__", 3))
 
     def test_reenable_replays_disabled_steps_without_recounting_account_usage(self):
         self.settings["ship_repo_usage"] = True

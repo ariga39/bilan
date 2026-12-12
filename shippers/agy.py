@@ -60,7 +60,7 @@ def apply_repo_policy(row, excluded, hosts):
     if kind == "remote":
         host = key.split("/", 1)[0] if key.count("/") == 2 else "github.com"
         if host not in hosts:
-            return "__local__", "local_no_remote"
+            return UNATTRIBUTED
     return key, kind
 
 
