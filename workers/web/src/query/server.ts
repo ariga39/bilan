@@ -1,6 +1,7 @@
 /* oxlint-disable typescript/no-unsafe-call, typescript/no-unsafe-return -- TanStack Start server-function boundary with framework-generated types */
 import {
   isQuotaHistoryWindow,
+  isPRStateFilter,
   isQuotaRange,
   isQuotaResetLimit,
   isQuotaWeekCount,
@@ -115,6 +116,7 @@ const getActivity = createServerFn({ method: "GET" })
     if (
       !isValidTimeZone(input.timezone) ||
       !["today", "7d", "30d"].includes(input.window) ||
+      (input.state !== undefined && !isPRStateFilter(input.state)) ||
       (input.repo !== undefined && typeof input.repo !== "string")
     ) {
       throw Error("invalid_activity_query");

@@ -218,7 +218,7 @@ Runs inside `bilan-ingest`'s existing `*/30 * * * *` Cron slot (under `Promise.a
 
 ### 3.2 "Needs Attention" Classification Rules (Strict, Computed Purely on Read)
 
-Raw factual columns are stored in D1; actionable flags are computed deterministically in `packages/shared` for every accessible `state = 'OPEN'` PR:
+The queue and its counts include accessible open PRs **created within the selected window**. Overview uses today in the selected timezone. Updates to older PRs cannot bring them back into the queue. Classification uses the current D1 snapshot and these rules in `packages/shared`.
 
 | Reason Code | Condition | Priority |
 | :--- | :--- | :---: |
@@ -230,7 +230,7 @@ Raw factual columns are stored in D1; actionable flags are computed deterministi
 - **Why strict `ready_to_merge`?** Requiring affirmative `MERGEABLE` + `CLEAN` + current-head `SUCCESS|NONE` prevents falsely marking an `APPROVED` PR as ready when branch protection is `BLOCKED`, base is `BEHIND`, mergeability is `UNKNOWN`, or a CI rerun is `PENDING`.
 - A single PR may carry multiple negative reasons simultaneously (`merge_conflict` + `ci_failed` + `changes_requested`); all matching badges are returned.
 - Open PRs with none of the four reasons (including `PENDING` checks, `BLOCKED`/`BEHIND`/`UNKNOWN` states, or quiet drafts) are classified as `pending` (shown behind a `Show pending & drafts` toggle with their factual badges).
-- **No false "All clear"**: The UI suppresses the "All open PRs clear" banner whenever any configured owner's installation is errored, suspended, or has not completed a fresh sync, showing an explicit partial-coverage notice instead.
+- An empty queue can report that no new PRs need attention only with fresh, complete sync coverage.
 
 ### 3.3 Visibility, Exclusion & Revocation Policy
 
@@ -526,14 +526,14 @@ All endpoints stay strictly read-only (`GET`, `cache-control: no-store`), accept
      - `sync_coverage`: `{ complete: boolean, owners: Array<{ owner_login, owner_type, status, last_full_sync_at, last_status, last_error }> }` (kept strictly separate from PR activity timestamps!)
      - `freshness`: `{ github_latest_sync_at, github_latest_activity_at, repo_usage_latest_bucket_at }`
      - `kpis`: `{ merged_count, opened_count, closed_unmerged_count, open_now_count, attention_count, active_repo_count, merged_additions, merged_deletions, additions_complete }`
-     - `attention`: live open PR queue (independent of `today/7d/30d`), split into `actionable[]` (sorted by priority then `updated_at DESC`) and `pending_count` / `pending[]`
+     - `attention` and `open_now_count` cover PRs opened in the window that remain open. The queue splits into `actionable[]` (priority then `updated_at DESC`) and `pending_count` / `pending[]`. Merge and closure counts use the actual merge and closure timestamps.
      - `repos[]`: Repo Report rows (full outer union of accessible GitHub repos active in the window and named `repo_usage_buckets` active in the window):
        - `repo_key`, `full_name`, `html_url` (nullable for non-GitHub/alias repos), `is_private`
        - `github`: `{ merged_count, opened_count, closed_unmerged_count, open_now_count, attention_count, merged_additions, merged_deletions, latest_activity_at } | null`
        - `usage`: `{ estimated_usd, valuation_status, missing_models, by_source: Array<{ source, accounting_basis, unit_kind, unit_count, priced_units, eligible_units, coverage_gaps, input_tokens, cached_tokens, output_tokens, is_partial, estimated_usd, top_models }> } | null`
      - `unattributed_usage`: explicit breakdown of `__local__`, `__excluded__`, and `__unattributed__` per `(source, accounting_basis, unit_kind)`
      - `reconciliation[]`: per-source `local_attribution_share` and `client_vs_gateway_comparison` (§4.3)
-     - `feed[]`: **deduplicated latest-state PR snapshot feed** (one row per PR whose `created_at`, `merged_at`, `closed_at`, or `updated_at` falls in `[range_start, range_end)`, ordered by `COALESCE(merged_at, closed_at, updated_at) DESC`, bounded default 100 with `total_count`).
+     - `feed[]` shows PRs created in `[range_start, range_end)`, newest first. Optional `state=open|draft|merged|closed` filters the feed and `total_count` before the 100-row limit. Open includes drafts. Period KPIs stay independent of this filter.
 
 2. **`GET /api/v1/overview`**:
    - Adds optional lightweight `activity_today` summary (`null` when GitHub sync has never run): `{ merged_today, opened_today, attention_count, active_repos_today, coverage_complete, synced_at }`.
@@ -551,13 +551,12 @@ All endpoints stay strictly read-only (`GET`, `cache-control: no-store`), accept
   1. **Toolbar**: `Today / 7d / 30d` pills + active repo filter chip + timezone selector.
   2. **Sync Coverage Notice** (only shown when any configured owner is stale, errored, or incomplete).
   3. **KPI Strip**: `Merged PRs` (+ `+A / -D`), `Opened PRs`, `Needs Attention`, `Active Repos` (+ attributed API-equiv USD when available).
-  4. **Needs Attention Queue** (live open PRs; collapses to `"All open PRs clear"` **only** when `sync_coverage.complete === true` and `actionable.length === 0`):
+  4. **New PRs** with repository and state filters. Optional repository groups follow the newest PR in each group.
+  5. **Needs Attention Queue** for open PRs created during the window, collapsed by default.
      - Shows repo + `#num`, title (GitHub link), head branch, priority badges (`Conflict`, `CI failed: <check>`, `Changes requested`, `Ready to merge`), diff stats, relative age, plus collapsible `Pending & Drafts (N)`.
-  5. **Repo Report Table**:
-     - Sortable table combining PR output and per-source AI usage (`Est. API Value`, Codex / AGY / OpenCode pills with units & partial badges). Clicking a row filters the PR Feed below by `?repo=<repo_key>` *(expandable trend drawer added in Slice 4)*.
+  6. **Repo Report Table**:
+     - Sortable table combining PR output and per-source AI usage (`Est. API Value`, Codex / AGY / OpenCode pills with units & partial badges). Clicking a row filters the feed by `?repo=<repo_key>`.
      - **Coverage & Unattributed** footer directly underneath showing `local_attribution_share`, `client_vs_gateway_comparison`, and `__local__` / `__excluded__` / `__unattributed__`.
-  6. **PR Activity Feed**:
-     - State filter pills (`All | Merged | Opened | Open | Closed`), reverse-chronological deduplicated PR list.
 - **Overview (`/`) Integration**:
   - Compact `Today's Activity` card linking to `/activity/today` when GitHub data exists; collapses cleanly when unconfigured.
 - **Storybook Coverage (paired with every UI slice, not deferred)**:

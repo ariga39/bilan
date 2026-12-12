@@ -338,24 +338,49 @@ describe("Storybook fixtures", () => {
     },
   );
 });
+it("leads with new PRs, groups them by repository and supports a repository filter", async () => {
+  render(<StoryRouter view="activity" scenario="populated" timezone="UTC" />);
+  const region = await screen.findByRole("region", { name: "New PRs" });
+  const feed = within(region);
+  expect(
+    region.compareDocumentPosition(screen.getByText(/Needs Attention Queue/)) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(feed.getAllByRole("link")[0]?.textContent).toContain("Improve keyboard navigation");
+  expect(screen.getByText(/Needs Attention Queue/).closest("details")?.open).toBe(false);
+  fireEvent.click(feed.getByRole("button", { name: "Group by repo" }));
+  const group = within(feed.getByRole("group", { name: "octocat/demo-app" }));
+  expect(group.getAllByRole("link").map((a) => a.textContent?.trim())).toEqual([
+    "Improve keyboard navigation in the command palette",
+    "Remove the legacy settings panel",
+  ]);
+  fireEvent.change(feed.getByRole("combobox", { name: "Repository" }), {
+    target: { value: "acme/worker-api" },
+  });
+  await screen.findByText("acme/worker-api ×");
+  expect(feed.queryByText(/Improve keyboard navigation/)).toBeNull();
+  fireEvent.click(feed.getByRole("button", { name: "Draft" }));
+  expect(await feed.findByText(/acme\/worker-api #41 · draft/)).toBeTruthy();
+});
 it("opens Activity from navigation and filters latest PR states with a coverage warning", async () => {
   render(<StoryRouter view="overview" scenario="stale" timezone="UTC" />);
   fireEvent.click(await screen.findByRole("link", { name: "Activity" }));
-  expect(await screen.findByText("PR Activity Feed")).toBeTruthy();
+  expect(await screen.findByText("New PRs")).toBeTruthy();
   expect(screen.getByText(/Sync incomplete/)).toBeTruthy();
-  expect(screen.getByText(/acme\/worker-api #41 · open/)).toBeTruthy();
+  expect(screen.getByText(/acme\/worker-api #41 · draft/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Merged" }));
-  expect(screen.queryByText(/acme\/worker-api #41 · open/)).toBeNull();
+  await screen.findByRole("button", { name: "Merged", pressed: true });
+  expect(screen.queryByText(/acme\/worker-api #41 · draft/)).toBeNull();
   expect(screen.getByText(/octocat\/demo-app #42 · merged/)).toBeTruthy();
 });
 it("shows priority badges and lets readers inspect drafts without treating pending checks as ready", async () => {
   render(<StoryRouter view="activity" scenario="populated" />);
-  expect(await screen.findByText("Needs Attention Queue")).toBeTruthy();
+  fireEvent.click(await screen.findByText(/Needs Attention Queue/));
   for (const badge of ["Conflict", "CI failed: lint", "Changes requested", "Ready to merge"]) {
     expect(screen.getByText(badge)).toBeTruthy();
   }
   fireEvent.click(screen.getByText("Pending & Drafts (2)"));
-  expect(screen.getByText("Draft")).toBeTruthy();
+  expect(screen.getByText("Draft", { selector: "span" })).toBeTruthy();
   expect(screen.getByText("Blocked")).toBeTruthy();
   expect(screen.getByText("Checks pending")).toBeTruthy();
 });
@@ -363,11 +388,12 @@ it.each(["empty", "stale"] as const)(
   "reports a clear queue only with complete coverage (%s)",
   async (scenario) => {
     render(<StoryRouter view="activity" scenario={scenario} />);
-    await screen.findByText("PR Activity Feed");
+    await screen.findByText("New PRs");
+    fireEvent.click(screen.getByText(/Needs Attention Queue/));
     if (scenario === "empty") {
-      expect(screen.getByText("All open PRs clear")).toBeTruthy();
+      expect(screen.getByText("No new PRs need attention in this period.")).toBeTruthy();
     } else {
-      expect(screen.queryByText("All open PRs clear")).toBeNull();
+      expect(screen.queryByText("No new PRs need attention in this period.")).toBeNull();
       expect(screen.getByText(/Partial coverage/)).toBeTruthy();
     }
   },
@@ -422,7 +448,7 @@ it("sorts repos and switches or clears the feed filter without losing other rows
   await screen.findByText("octocat/demo-app ×");
   expect(screen.queryByText(/Retry transient/)).toBeNull();
   fireEvent.click(table.getByRole("button", { name: "octocat/demo-app" }));
-  expect(await screen.findByText(/acme\/worker-api #41 · open/)).toBeTruthy();
+  expect(await screen.findByText(/acme\/worker-api #41 · draft/)).toBeTruthy();
 });
 it.each(["populated", "empty", "stale"] as const)(
   "links today's activity with the selected timezone when configured (%s)",
