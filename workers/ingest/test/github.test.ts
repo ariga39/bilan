@@ -241,6 +241,29 @@ it("delayed Cron hydration cannot overwrite a later pending status or dequeue it
     sync_revision: 3,
   });
 });
+it("limits open and updated PR searches to public repositories when private sync is disabled", async () => {
+  await appKey();
+  const original = bindings.GITHUB_SYNC_CONFIG_JSON;
+  try {
+    bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
+      allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
+      include_private: false,
+    });
+    const searches: Array<string> = [];
+    upstream((v) => {
+      searches.push(v.query);
+      return empty;
+    });
+    await cron();
+    expect(searches).toContainEqual(expect.stringContaining("is:open"));
+    expect(searches).toContainEqual(expect.stringContaining("updated:"));
+    for (const query of searches) {
+      expect(query.split(" ")).toContain("is:public");
+    }
+  } finally {
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+  }
+});
 it("resumes oversized windows and stops at a one-second tie without advancing coverage", async () => {
   await appKey();
   const widths: Array<number> = [];

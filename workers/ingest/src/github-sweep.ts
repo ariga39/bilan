@@ -113,12 +113,14 @@ order by p.github_id limit 50`)
       state.phase = "updated";
     }
     const qualifier = state.phase === "open" ? "is:open created" : "updated";
-    const query = `is:pr ${cfg.allowed_owners.find((o) => o.login === login.toLowerCase())?.type}:${login} ${qualifier}:${iso(state.window_start)}..${iso(state.window_end)}`;
+    const visibility = cfg.include_private ? "" : "is:public ";
+    const query = `is:pr ${visibility}${cfg.allowed_owners.find((o) => o.login === login.toLowerCase())?.type}:${login} ${qualifier}:${iso(state.window_start)}..${iso(state.window_end)}`;
+    // Large pages with nested CI contexts can exceed GitHub's query timeout.
     const {
       data: { search },
     } = await graph<Search>(
       token,
-      `query($query:String!,$cursor:String){search(type:ISSUE,query:$query,first:50,after:$cursor){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{${fields}}}}}`,
+      `query($query:String!,$cursor:String){search(type:ISSUE,query:$query,first:20,after:$cursor){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{${fields}}}}}`,
       { query, cursor: state.cursor },
     );
     if (search.issueCount > 900) {
