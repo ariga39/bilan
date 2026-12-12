@@ -11,7 +11,11 @@ export const Route = createFileRoute("/_dashboard/activity/$window")({
       throw notFound();
     }
   },
-  loaderDeps: ({ search }) => ({ timezone: displayTimezone(search), repo: search.repo }),
+  loaderDeps: ({ search }) => ({
+    timezone: displayTimezone(search),
+    repo: search.repo,
+    state: search.state,
+  }),
   loader: async ({ context, params, deps }) => {
     await context.queryClient.ensureQueryData(
       activityQueryOptions(context.dataSource, { ...deps, window: params.window }),
@@ -31,6 +35,7 @@ function ActivityRoute() {
     ...activityQueryOptions(dataSource, {
       timezone: displayTimezone(search),
       repo: search.repo,
+      state: search.state,
       window,
     }),
     refetchInterval: 60_000,
@@ -41,6 +46,16 @@ function ActivityRoute() {
       <Activity
         data={data}
         repo={search.repo}
+        state={search.state}
+        changeState={(state) => {
+          const next = { ...search };
+          if (state) {
+            next.state = state;
+          } else {
+            delete next.state;
+          }
+          void navigate({ search: next, resetScroll: false });
+        }}
         changeWindow={(next) =>
           void navigate({ to: "/activity/$window", params: { window: next }, search })
         }

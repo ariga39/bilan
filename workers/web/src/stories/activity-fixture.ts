@@ -165,6 +165,7 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
                 "Remove the legacy settings panel",
               ][index] ?? "Pull request",
             state,
+            is_draft: Number(index === 1),
             html_url: "https://github.com/" + repo_key + "/pull/" + pr_number,
             created_at: FIXED_NOW,
             updated_at: FIXED_NOW,
@@ -219,6 +220,11 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
   const feed = allFeed.filter(matches),
     actionable = allActionable.filter(matches),
     pending = allPending.filter(matches);
+  const matchingFeed = feed.filter(
+    (pr) =>
+      !input.state ||
+      (input.state === "draft" ? pr.is_draft : pr.state === input.state.toUpperCase()),
+  );
   const merged = feed.some((p) => p.state === "MERGED") ? 1 : 0;
   const valued = scenario === "repo-valuation";
   const repos: ActivitySummary["repos"] = Array.from(
@@ -328,7 +334,7 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
       merged_deletions: merged ? 18 : null,
       additions_complete: true,
     },
-    total_count: feed.length,
-    feed,
+    total_count: matchingFeed.length,
+    feed: matchingFeed,
   };
 }

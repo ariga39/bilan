@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { inputIncludingCache } from "@bilan/shared";
+import { inputIncludingCache, prStates } from "@bilan/shared";
+import type { PRStateFilter } from "@bilan/shared";
 import { subscriptionPlugin } from "../plugins";
 import { formatCompactNumber, Card, formatAge, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, ExternalLink } from "lucide-react";
@@ -105,25 +106,32 @@ function OpenList({
 export function Activity({
   data,
   repo,
+  state,
+  changeState,
   changeWindow,
   changeTimezone,
   changeRepo,
 }: {
   data: ActivitySummary;
   repo: string | undefined;
+  state: PRStateFilter | undefined;
+  changeState: (state?: PRStateFilter) => void;
   changeWindow: (w: string) => void;
   changeTimezone: (tz: string) => void;
   changeRepo: (repo?: string) => void;
 }) {
-  const [filter, setFilter] = useState("All");
+  const [grouped, setGrouped] = useState(false);
   const { attention, kpis: k, sync_coverage: coverage } = data;
-  const rows = data.feed.filter(
-    (p) =>
-      filter === "All" ||
-      (filter === "Opened"
-        ? p.created_at >= data.range_start && p.created_at < data.range_end
-        : p.state === filter.toUpperCase()),
-  );
+  const groups = new Map<string, ActivitySummary["feed"]>();
+  for (const pr of data.feed) {
+    const key = grouped ? pr.repo_key : "";
+    const rows = groups.get(key);
+    if (rows) {
+      rows.push(pr);
+    } else {
+      groups.set(key, [pr]);
+    }
+  }
   const date = new Intl.DateTimeFormat("en", {
     timeZone: data.timezone,
     month: "short",
@@ -219,25 +227,152 @@ export function Activity({
           </Card>
         ))}
       </div>
-      <Card className="gap-0 py-0">
-        {attention.actionable.length ? (
-          <h3 className="p-4 font-semibold">Needs Attention Queue</h3>
-        ) : (
-          <p className="p-4 text-sm">
+      <Card
+        role="region"
+        aria-labelledby="new-pr-title"
+        className="min-w-0 gap-0 overflow-hidden py-0"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <h3 id="new-pr-title" className="font-semibold">
+              New PRs
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Newest first ·{" "}
+              {data.total_count > data.feed.length
+                ? `Showing ${data.feed.length} of ${data.total_count}`
+                : `${data.total_count} shown`}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <SelectPills<PRStateFilter | "all">
+              label="PR state"
+              values={[
+                { value: "all", label: "All" },
+                ...prStates.map((value) => ({
+                  value,
+                  label: value.charAt(0).toUpperCase() + value.slice(1),
+                })),
+              ]}
+              current={state ?? "all"}
+              onChange={(value) => changeState(value === "all" ? undefined : value)}
+            />
+            <select
+              aria-label="Repository"
+              value={repo ?? ""}
+              onChange={(event) => changeRepo(event.target.value || undefined)}
+              className="h-8 max-w-full min-w-0 rounded-lg border border-starlight-gold/30 bg-starlight-night px-2 text-xs sm:max-w-56"
+            >
+              <option value="">All repositories</option>
+              {data.repos.map((r) => (
+                <option key={r.repo_key} value={r.repo_key}>
+                  {r.repo_key}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              aria-pressed={grouped}
+              onClick={() => setGrouped(!grouped)}
+              className="h-8 rounded-lg border border-starlight-gold/30 px-3 text-xs hover:bg-muted aria-pressed:bg-starlight-gold/15 aria-pressed:text-starlight-star"
+            >
+              Group by repo
+            </button>
+          </div>
+        </div>
+        <div className="max-h-[65vh] overflow-y-auto">
+          {Array.from(groups, ([key, rows]) => (
+            <div key={key} role={key ? "group" : undefined} aria-label={key || undefined}>
+              {key && (
+                <h4 className="sticky top-0 flex justify-between gap-2 border-t bg-starlight-night px-4 py-2 text-sm font-medium wrap-anywhere text-starlight-star">
+                  {key}
+                  <span className="text-xs text-muted-foreground">{rows.length}</span>
+                </h4>
+              )}
+              <ul>
+                {rows.map((p) => {
+                  const merged = p.state === "MERGED",
+                    closed = p.state === "CLOSED",
+                    Icon = merged ? GitMerge : closed ? GitPullRequestClosed : GitPullRequest;
+                  const at = p.created_at;
+                  const draft = p.state === "OPEN" && p.is_draft === 1;
+                  return (
+                    <li
+                      key={p.github_id}
+                      className="flex items-start gap-3 border-t border-starlight-gold/15 px-4 py-4"
+                    >
+                      <Icon
+                        aria-label={p.state}
+                        className={cn(
+                          "mt-1 size-4 shrink-0",
+                          merged
+                            ? "text-violet-300"
+                            : closed
+                              ? "text-rose-300"
+                              : "text-emerald-300",
+                        )}
+                      />
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <a
+                            className="text-sm font-semibold wrap-anywhere hover:underline"
+                            href={p.html_url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {p.title} <ExternalLink className="inline size-3 opacity-60" />
+                          </a>
+                          <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
+                            {p.repo_key} #{p.pr_number} · {draft ? "draft" : p.state.toLowerCase()}
+                            {p.author_login && " · @" + p.author_login}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+                          <Diff added={p.additions} deleted={p.deletions} />
+                          <time dateTime={at} title="Created">
+                            {date.format(new Date(at))}
+                          </time>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {!data.feed.length && (
+          <p className="border-t p-6 text-center text-sm text-muted-foreground">
             {coverage.complete
-              ? "All open PRs clear"
-              : "Partial coverage · More open PRs may need attention."}
+              ? "No matching PRs opened in this period."
+              : "No matching PRs loaded yet."}
           </p>
         )}
-        <OpenList prs={attention.actionable} now={data.generated_at} date={date} />
-        {attention.pending_count > 0 && (
-          <details className="border-t">
-            <summary className="cursor-pointer p-4 text-sm text-muted-foreground">
-              Pending &amp; Drafts ({attention.pending_count})
-            </summary>
-            <OpenList prs={attention.pending} now={data.generated_at} date={date} />
-          </details>
-        )}
+      </Card>
+      <Card className="gap-0 py-0">
+        <details>
+          <summary className="cursor-pointer p-4 font-semibold">
+            Needs Attention Queue (
+            {!coverage.complete && !attention.actionable.length ? "—" : attention.actionable.length}
+            )
+          </summary>
+          {!attention.actionable.length && (
+            <p className="p-4 text-sm">
+              {coverage.complete
+                ? "No new PRs need attention in this period."
+                : "Partial coverage · More open PRs may need attention."}
+            </p>
+          )}
+          <OpenList prs={attention.actionable} now={data.generated_at} date={date} />
+          {attention.pending_count > 0 && (
+            <details className="border-t">
+              <summary className="cursor-pointer p-4 text-sm text-muted-foreground">
+                Pending &amp; Drafts ({attention.pending_count})
+              </summary>
+              <OpenList prs={attention.pending} now={data.generated_at} date={date} />
+            </details>
+          )}
+        </details>
       </Card>
       <RepoReport
         data={data}
@@ -246,69 +381,6 @@ export function Activity({
         date={date}
         complete={coverage.complete}
       />
-      <Card className="gap-0 overflow-hidden py-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <h3 className="font-semibold">PR Activity Feed</h3>
-          <SelectPills
-            label="PR state"
-            values={["All", "Merged", "Opened", "Open", "Closed"]}
-            current={filter}
-            onChange={setFilter}
-          />
-        </div>
-        {data.total_count > data.feed.length && (
-          <p className="px-4 pb-3 text-xs text-muted-foreground">
-            Filtering the latest {data.feed.length} of {data.total_count} PRs
-          </p>
-        )}
-        <ul>
-          {rows.map((p) => {
-            const merged = p.state === "MERGED",
-              closed = p.state === "CLOSED",
-              Icon = merged ? GitMerge : closed ? GitPullRequestClosed : GitPullRequest;
-            const at = p.merged_at ?? p.closed_at ?? p.updated_at;
-            return (
-              <li
-                key={p.github_id}
-                className="flex items-start gap-3 border-t border-starlight-gold/15 px-4 py-4"
-              >
-                <Icon
-                  aria-label={p.state}
-                  className={cn(
-                    "mt-1 size-4 shrink-0",
-                    merged ? "text-violet-300" : closed ? "text-rose-300" : "text-emerald-300",
-                  )}
-                />
-                <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <a
-                      className="text-sm font-semibold wrap-anywhere hover:underline"
-                      href={p.html_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {p.title} <ExternalLink className="inline size-3 opacity-60" />
-                    </a>
-                    <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
-                      {p.repo_key} #{p.pr_number} · {p.state.toLowerCase()}
-                      {p.author_login && " · @" + p.author_login}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                    <Diff added={p.additions} deleted={p.deletions} />
-                    <time dateTime={at}>{date.format(new Date(at))}</time>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {!rows.length && (
-          <p className="border-t p-6 text-center text-sm text-muted-foreground">
-            No matching pull requests.
-          </p>
-        )}
-      </Card>
     </>
   );
 }

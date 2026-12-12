@@ -19,10 +19,8 @@ import type { SQLWrapper } from "drizzle-orm";
 import { desc, sql, eq, and, or, isNull } from "drizzle-orm";
 import { readRepoUsage, visibleRepository } from "./repo-usage";
 import type { Env } from "./types";
-async function activityContext(
-  binding: Env["DB"],
-  input: { timezone: string; window: string; repo?: string | undefined },
-) {
+import type { ActivityInput } from "../query/dashboard";
+async function activityContext(binding: Env["DB"], input: ActivityInput) {
   const db = createDb(binding),
     now = new Date();
   const owners = await db
@@ -69,7 +67,12 @@ async function activityContext(
   const opened = within(p.createdAt),
     merged = within(p.mergedAt),
     closed = within(p.closedAt);
-  const recent = or(opened, merged, closed, within(p.updatedAt));
+  const recent = or(opened, merged, closed);
+  const openInWindow = and(opened, eq(p.state, "OPEN"));
+  const feedMatch =
+    input.state === "draft"
+      ? and(openInWindow, eq(p.isDraft, 1))
+      : and(opened, input.state && eq(p.state, input.state.toUpperCase()));
   const visible = and(eq(p.isAccessible, 1), visibleRepository);
   const from = db
     .$with("visible")
@@ -87,7 +90,7 @@ async function activityContext(
     merged_count: sql<number>`count(*) filter(where ${merged})`,
     opened_count: sql<number>`count(*) filter(where ${opened})`,
     closed_unmerged_count: sql<number>`count(*) filter(where ${closed} and ${p.mergedAt} is null)`,
-    open_now_count: sql<number>`count(*) filter(where ${p.state}='OPEN')`,
+    open_now_count: sql<number>`count(*) filter(where ${openInWindow})`,
     merged_additions: sql<
       number | null
     >`case when count(*) filter(where ${merged} and ${p.additions} is null)=0 then sum(${p.additions}) filter(where ${merged}) end`,
@@ -98,7 +101,7 @@ async function activityContext(
   const statsQuery = db
     .with(from)
     .select({
-      total_count: sql<number>`count(*) filter(where ${recent})`,
+      total_count: sql<number>`count(*) filter(where ${feedMatch})`,
       ...metrics,
       active_repo_count: sql<number>`count(distinct ${p.repoGithubId}) filter(where ${recent})`,
       github_latest_activity_at: sql<string | null>`max(${p.updatedAt})`,
@@ -118,6 +121,8 @@ async function activityContext(
     end,
     metrics,
     recent,
+    feedMatch,
+    openInWindow,
     scoped,
     statsQuery,
   };
@@ -132,10 +137,13 @@ const classification = {
   head_sha: p.headSha,
 };
 export async function readActivityToday(binding: Env["DB"], timezone: string) {
-  const { db, from, githubConfigured, complete, statsQuery } = await activityContext(binding, {
-    window: "today",
-    timezone,
-  });
+  const { db, from, githubConfigured, complete, statsQuery, openInWindow } = await activityContext(
+    binding,
+    {
+      window: "today",
+      timezone,
+    },
+  );
   if (!githubConfigured) {
     return null;
   }
@@ -148,7 +156,7 @@ export async function readActivityToday(binding: Env["DB"], timezone: string) {
     .select(classification)
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
-    .where(eq(p.state, "OPEN"));
+    .where(openInWindow);
   return {
     merged_today: stats.merged_count,
     opened_today: stats.opened_count,
@@ -158,10 +166,7 @@ export async function readActivityToday(binding: Env["DB"], timezone: string) {
     synced_at: stats.github_latest_sync_at,
   };
 }
-export async function readActivity(
-  binding: Env["DB"],
-  input: { timezone: string; window: string; repo?: string | undefined },
-) {
+export async function readActivity(binding: Env["DB"], input: ActivityInput) {
   const { window, timezone, repo } = input;
   const {
     db,
@@ -174,6 +179,8 @@ export async function readActivity(
     end,
     metrics,
     recent,
+    feedMatch,
+    openInWindow,
     scoped,
     statsQuery,
   } = await activityContext(binding, input);
@@ -202,7 +209,7 @@ export async function readActivity(
     })
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
-    .where(eq(p.state, "OPEN"))
+    .where(openInWindow)
     .orderBy(desc(p.updatedAt), p.githubId);
   const byRepo = new Map<string, number>();
   const classified = open.map(({ failed_checks_json, ...pr }) => {
@@ -237,7 +244,7 @@ export async function readActivity(
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
     .innerJoin(r, eq(p.repoGithubId, r.repoGithubId))
-    .where(or(recent, eq(p.state, "OPEN")))
+    .where(recent)
     .groupBy(r.repoGithubId)
     .orderBy(desc(metrics.merged_count), desc(metrics.open_now_count), r.repoKey);
   const { named, latest, unattributed_usage, reconciliation, attributed } = await readRepoUsage(
@@ -282,6 +289,7 @@ export async function readActivity(
       title: p.title,
       html_url: p.htmlUrl,
       state: p.state,
+      is_draft: p.isDraft,
       author_login: p.authorLogin,
       author_github_id: p.authorGithubId,
       author_is_bot: p.authorIsBot,
@@ -294,8 +302,8 @@ export async function readActivity(
     })
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
-    .where(and(recent, scoped))
-    .orderBy(sql`coalesce(${p.mergedAt},${p.closedAt},${p.updatedAt}) desc`, p.githubId)
+    .where(and(feedMatch, scoped))
+    .orderBy(desc(p.createdAt), p.githubId)
     .limit(100);
   if (!stats) {
     throw Error("Missing activity summary");

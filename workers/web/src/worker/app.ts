@@ -1,5 +1,6 @@
 import {
   DEFAULT_TIMEZONE,
+  isPRStateFilter,
   currentMonthInTimeZone,
   isQuotaRange,
   isQuotaHistoryWindow,
@@ -44,12 +45,16 @@ function parseUsageQuery(context: {
 }
 
 app.get("/api/v1/activity/summary", async (c) => {
-  const { tz: timezone = DEFAULT_TIMEZONE, window = "today", repo } = c.req.query();
-  if (!isValidTimeZone(timezone) || !["today", "7d", "30d"].includes(window)) {
+  const { tz: timezone = DEFAULT_TIMEZONE, window = "today", repo, state } = c.req.query();
+  if (
+    !isValidTimeZone(timezone) ||
+    !["today", "7d", "30d"].includes(window) ||
+    (state !== undefined && !isPRStateFilter(state))
+  ) {
     return c.json({ error: "invalid_activity_query" }, 400);
   }
   c.header("cache-control", "no-store");
-  return c.json(await readActivity(c.env.DB, { timezone, window, repo }));
+  return c.json(await readActivity(c.env.DB, { timezone, window, repo, state }));
 });
 app.get("/api/v1/overview", async (context) => {
   const usageQuery = parseUsageQuery(context);

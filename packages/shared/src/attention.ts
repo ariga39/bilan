@@ -1,3 +1,9 @@
+export const prStates = ["open", "draft", "merged", "closed"] as const;
+export type PRStateFilter = (typeof prStates)[number];
+export function isPRStateFilter(value: unknown): value is PRStateFilter {
+  return prStates.some((state) => state === value);
+}
+
 export const attentionPriority = [
   "merge_conflict",
   "ci_failed",

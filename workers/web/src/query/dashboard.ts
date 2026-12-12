@@ -2,6 +2,7 @@ import { DEFAULT_QUOTA_RESET_LIMIT } from "@bilan/shared";
 import type {
   BalanceHistoryResponse,
   OverviewResponse,
+  PRStateFilter,
   QuotaHistoryResponse,
   QuotaHistoryInput,
   QuotaRange,
@@ -32,6 +33,7 @@ export interface ActivityInput {
   timezone: string;
   window: string;
   repo?: string | undefined;
+  state?: PRStateFilter | undefined;
 }
 export const activityQueryOptions = (source: DashboardDataSource, input: ActivityInput) =>
   queryOptions({
