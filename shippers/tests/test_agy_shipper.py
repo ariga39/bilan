@@ -357,3 +357,84 @@ class AgyDirectPush(unittest.TestCase):
         self.assertGreater(sum(map(len, received)), 512 * 1024)
         self.assertLessEqual(max(map(len, received)), 512 * 1024)
         self.assertEqual(sum(len(json.loads(b).get("repo_usage_buckets", [])) for b in received), 250)
+
+    def test_late_enable_excludes_previously_captured_private_repo(self):
+        received = self.receiver()
+        git = self.root / "workspace/.git"
+        git.mkdir(parents=True)
+        (git / "config").write_text('[remote "origin"]\nurl = https://github.com/org/private.git\n')
+        self.cli("agy_statusline", {"conversation_id": "c", "cwd": str(git.parent)})
+        timeline = json.loads((self.state / "repo_timeline.json").read_text())
+        captured = timeline["conversations"]["c"]["events"][0]
+        self.assertEqual(captured["repo_key"], "org/private")
+        self.append_step("c", 1, created_at=captured["observed_at"])
+        self.cli("agy")
+        self.settings.update(ship_repo_usage=True, exclude_repos=["Org/Private"])
+        self.config.write_text(json.dumps(self.settings))
+        self.cli("agy", {}, "--backfill")
+        self.assertNotIn(b"org/private", received[-1])
+        (row,) = json.loads(received[-1])["repo_usage_buckets"]
+        self.assertEqual((row["repo_key"], row["repo_match_kind"]), ("__excluded__", "excluded"))
+        self.assertEqual(row["unit_count"], 1)
+
+    def test_policy_change_replaces_shipped_totals_and_tombstones_old_keys(self):
+        self.settings.update(ship_repo_usage=True, allowed_hosts=["github.com", "git.example.test"])
+        received = self.receiver()
+        self.repo_timeline()
+        path = self.state / "repo_timeline.json"
+        timeline = json.loads(path.read_text())
+        timeline["conversations"]["c"]["events"].append({
+            "observed_at": "2026-11-01T00:05:00Z",
+            "repo_key": "git.example.test/org/c",
+            "repo_match_kind": "remote",
+        })
+        path.write_text(json.dumps(timeline))
+        for index in (2, 4, 5):
+            self.append_step("c", index)
+        self.cli("agy")
+        self.settings.update(exclude_repos=["alias:b"], allowed_hosts=[])
+        self.config.write_text(json.dumps(self.settings))
+        self.cli("agy", {}, "--no-heartbeat")
+        self.assertEqual(len(received), 2)
+        update = json.loads(received[1])
+        self.assertEqual(update["usage_buckets"], [])
+        rows = {r["repo_key"]: r for r in update["repo_usage_buckets"]}
+        for key in ("org/a", "alias:b", "git.example.test/org/c"):
+            old = rows[key]
+            self.assertEqual((old["unit_count"], old["coverage_gaps"]), (0, 0))
+            for name in ("input", "cached", "output", "uncached", "cache_write", "reasoning"):
+                self.assertIsNone(old[name + "_tokens"])
+                self.assertEqual(old[name + "_counted"], 0)
+        local = rows["__local__"]
+        self.assertEqual((local["repo_match_kind"], local["unit_count"]), ("local_no_remote", 2))
+        self.assertEqual((local["input_tokens"], local["cached_tokens"]), (20, 0))
+        self.assertIsNone(local["uncached_tokens"])
+        self.assertEqual(rows["__excluded__"]["unit_count"], 1)
+        self.append_step("c", 6)
+        self.cli("agy", {}, "--backfill")
+        (row,) = json.loads(received[2])["repo_usage_buckets"]
+        self.assertEqual((row["repo_key"], row["unit_count"]), ("__local__", 3))
+
+    def test_reenable_replays_disabled_steps_without_recounting_account_usage(self):
+        self.settings["ship_repo_usage"] = True
+        received = self.receiver()
+        self.repo_timeline()
+        self.append_step("c", 2)
+        self.cli("agy")
+        self.settings["ship_repo_usage"] = False
+        self.config.write_text(json.dumps(self.settings))
+        self.append_step("c", 3)
+        self.cli("agy")
+        disabled = json.loads(received[1])
+        self.assertNotIn("repo_usage_buckets", disabled)
+        self.assertEqual(disabled["usage_buckets"][0]["unit_count"], 2)
+        self.settings["ship_repo_usage"] = True
+        self.config.write_text(json.dumps(self.settings))
+        self.cli("agy", {}, "--no-heartbeat")
+        self.assertEqual(len(received), 3)
+        resumed = json.loads(received[2])
+        self.assertEqual(resumed["usage_buckets"], [])
+        (row,) = resumed["repo_usage_buckets"]
+        self.assertEqual((row["repo_key"], row["unit_count"], row["input_tokens"]), ("org/a", 2, 20))
+        self.cli("agy", {}, "--backfill", "--no-heartbeat")
+        self.assertEqual(len(received), 3)

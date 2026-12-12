@@ -53,14 +53,24 @@ def account_events(directory):
     return streams, sorted(event for stream in streams.values() for event in stream)
 
 
-def repo_events(directory):
+def apply_repo_policy(row, excluded, hosts):
+    key, kind = row["repo_key"], row["repo_match_kind"]
+    if kind in ("remote", "alias") and key.lower() in excluded:
+        return "__excluded__", "excluded"
+    if kind == "remote":
+        host = key.split("/", 1)[0] if key.count("/") == 2 else "github.com"
+        if host not in hosts:
+            return "__local__", "local_no_remote"
+    return key, kind
+
+
+def repo_events(directory, excluded, hosts):
     timeline = load_json_file(directory / "repo_timeline.json") or {}
     return {
         conversation: sorted(
             (
                 parse_utc_timestamp(event["observed_at"]),
-                event["repo_key"],
-                event["repo_match_kind"],
+                *apply_repo_policy(event, excluded, hosts),
             )
             for event in stream["events"]
         )
@@ -128,12 +138,48 @@ def records(path, cursors, backfill=False):
     cursors[key] = {"identity": identity, "offset": end}
 
 
+def reclassify_buckets(buckets, excluded, hosts):
+    # Move previously shipped totals even if their transcripts have been removed.
+    touched = {}
+    for key, row in list(buckets.items()):
+        repo, kind = apply_repo_policy(row, excluded, hosts)
+        if repo == row["repo_key"]:
+            continue
+        machine, model, hour = row["actor_id"], row["model"], row["bucket_start"]
+        touched[key] = new_bucket(
+            machine,
+            model,
+            hour,
+            row["source_version"],
+            repo_key=row["repo_key"],
+            repo_match_kind=row["repo_match_kind"],
+        )
+        del buckets[key]
+        target = json.dumps([machine, repo, model, hour])
+        if target not in buckets:
+            buckets[target] = dict(row, repo_key=repo, repo_match_kind=kind)
+        else:
+            total = buckets[target]
+            for field, value in row.items():
+                if value is None:
+                    continue
+                if field in ("unit_count", "coverage_gaps") or field.endswith(
+                    ("_tokens", "_counted")
+                ):
+                    total[field] = value if total[field] is None else total[field] + value
+        touched[target] = buckets[target]
+    return touched
+
+
 def collect(config, directory, state, roots, backfill):
     timelines, global_events = account_events(directory)
     machine = config["machine"]
-    ship_repos = config.get("ship_repo_usage", False)
+    ship_repos = state["ship_repo_usage"]
+    repo_touched = {}
     if ship_repos:
-        repos = repo_events(directory)
+        excluded = {key.lower() for key in config.get("exclude_repos", [])}
+        hosts = set(config.get("allowed_hosts", ["github.com"]))
+        repos = repo_events(directory, excluded, hosts)
         boundary = config.get("repo_cutover_at") or state.get("repo_cutover_at")
         if not boundary:
             first = min((events[0][0] for events in repos.values() if events), default=None)
@@ -141,9 +187,9 @@ def collect(config, directory, state, roots, backfill):
             state["repo_cutover_at"] = boundary
         cutover = parse_utc_timestamp(boundary)
         state.setdefault("repo_steps", {})
-        state.setdefault("repo_buckets", {})
+        buckets = state.setdefault("repo_buckets", {})
+        repo_touched = reclassify_buckets(buckets, excluded, hosts)
     touched = {}
-    repo_touched = {}
     for root in roots:
         for path in sorted(
             Path(root).expanduser().glob("*/.system_generated/logs/transcript.jsonl")
@@ -287,7 +333,11 @@ def run(args):
         previous_files = state["files"]
         previous_cutover = state.get("repo_cutover_at")
         anonymize_cursors(state)
-        rows, repo_rows, samples = collect(config, directory, state, roots, args.backfill)
+        was_enabled = state.get("ship_repo_usage")
+        enabled = bool(config.get("ship_repo_usage", False))
+        state["ship_repo_usage"] = enabled
+        replay = args.backfill or (enabled and not was_enabled)
+        rows, repo_rows, samples = collect(config, directory, state, roots, replay)
         queue = list(batches(state["batch_seq"], rows, repo_rows, samples))
         if not queue and not args.no_heartbeat and not pending:
             queue = [envelope(state["batch_seq"] + 1, [])]
@@ -296,7 +346,11 @@ def run(args):
             pending = {"batches": queue, "acked": 0, "next": state}
             atomic_write_json(outbox, pending)
             flush(config, directory, pending, outbox, state_path)
-        elif previous_files != state["files"] or previous_cutover != state.get("repo_cutover_at"):
+        elif (
+            previous_files != state["files"]
+            or previous_cutover != state.get("repo_cutover_at")
+            or was_enabled != enabled
+        ):
             atomic_write_json(state_path, state)
 
 
