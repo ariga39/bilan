@@ -68,8 +68,8 @@ export async function sweep(
       .prepare("insert or replace into sync_cursors values(?,?,?,?)")
       .bind(producer, saved?.completed_watermark ?? null, JSON.stringify(state), now);
   await save().run();
-  // Each installation gets its own independent GraphQL page budget.
-  for (let page = 0; page < 5; page++) {
+  // Allow up to 240 search results per installation, close to the previous 250.
+  for (let page = 0; page < 12; page++) {
     if (state.phase === "stale") {
       const stale = await db
         .prepare(`select p.github_id from github_pull_requests p join github_repositories r using(repo_github_id) join github_installations i using(installation_id)
@@ -113,12 +113,14 @@ order by p.github_id limit 50`)
       state.phase = "updated";
     }
     const qualifier = state.phase === "open" ? "is:open created" : "updated";
-    const query = `is:pr ${cfg.allowed_owners.find((o) => o.login === login.toLowerCase())?.type}:${login} ${qualifier}:${iso(state.window_start)}..${iso(state.window_end)}`;
+    const visibility = cfg.include_private ? "" : "is:public ";
+    const query = `is:pr ${visibility}${cfg.allowed_owners.find((o) => o.login === login.toLowerCase())?.type}:${login} ${qualifier}:${iso(state.window_start)}..${iso(state.window_end)}`;
+    // Large pages with nested CI contexts can exceed GitHub's query timeout.
     const {
       data: { search },
     } = await graph<Search>(
       token,
-      `query($query:String!,$cursor:String){search(type:ISSUE,query:$query,first:50,after:$cursor){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{${fields}}}}}`,
+      `query($query:String!,$cursor:String){search(type:ISSUE,query:$query,first:20,after:$cursor){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{${fields}}}}}`,
       { query, cursor: state.cursor },
     );
     if (search.issueCount > 900) {

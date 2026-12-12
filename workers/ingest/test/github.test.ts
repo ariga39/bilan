@@ -164,13 +164,15 @@ const cron = () =>
     bindings,
     createExecutionContext(),
   );
-type Variables = { query: string; ids: Array<string>; number: number };
+type Variables = { query: string; ids: Array<string>; number: number; cursor?: string };
 const empty = { data: { search: { issueCount: 0, pageInfo: { hasNextPage: false }, nodes: [] } } };
 function upstream<T>(
   graph: (v: Variables) => T,
   inventory: () => Response = () => Response.json({ repositories: [repository], total_count: 1 }),
 ) {
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const { url } = request;
     if (url.includes("/app/installations?")) {
       return Response.json([installation]);
     }
@@ -180,11 +182,7 @@ function upstream<T>(
     if (url.endsWith("access_tokens")) {
       return Response.json({ token: "temporary" });
     }
-    return Response.json(
-      await graph(
-        (await new Response(String(init.body)).json<{ variables: Variables }>()).variables,
-      ),
-    );
+    return Response.json(await graph((await request.json<{ variables: Variables }>()).variables));
   });
 }
 it("keeps a closed private PR through inventory page failure, purges it after confirmed removal", async () => {
@@ -242,6 +240,50 @@ it("delayed Cron hydration cannot overwrite a later pending status or dequeue it
   expect(await env.DB.prepare("select * from github_pending_refreshes").first()).toMatchObject({
     sync_revision: 3,
   });
+});
+it("limits open and updated PR searches to public repositories when private sync is disabled", async () => {
+  await appKey();
+  const original = bindings.GITHUB_SYNC_CONFIG_JSON;
+  try {
+    bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
+      allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
+      include_private: false,
+    });
+    const searches: Array<string> = [];
+    upstream((v) => {
+      searches.push(v.query);
+      return empty;
+    });
+    await cron();
+    expect(searches).toContainEqual(expect.stringContaining("is:open"));
+    expect(searches).toContainEqual(expect.stringContaining("updated:"));
+    for (const query of searches) {
+      expect(query.split(" ")).toContain("is:public");
+    }
+  } finally {
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+  }
+});
+it("finishes a normal sweep of 140 open PRs and recent changes in one tick", async () => {
+  await appKey();
+  upstream((v) => {
+    if (!v.query.includes("is:open")) {
+      return {
+        data: {
+          search: { ...empty.data.search, issueCount: 1, nodes: [{ ...pr(141), state: "CLOSED" }] },
+        },
+      };
+    }
+    const index = Number(v.cursor ?? 0);
+    const nodes = Array.from({ length: 20 }, (_, offset) => pr(20 * index + offset + 1));
+    const pageInfo = { hasNextPage: index < 6, endCursor: String(index + 1) };
+    return { data: { search: { issueCount: 140, nodes, pageInfo } } };
+  });
+  await cron();
+  expect(await count()).toBe(140);
+  expect(
+    await env.DB.prepare("select last_status from github_installations").first("last_status"),
+  ).toBe("ok");
 });
 it("resumes oversized windows and stops at a one-second tie without advancing coverage", async () => {
   await appKey();
