@@ -63,17 +63,17 @@ class AgyDirectPush(unittest.TestCase):
         self.assertEqual(samples[-1]["windows"][0]["remaining_percent"], 40)
         self.assertIsNone(samples[-1]["windows"][1]["resets_at"])
 
-    def test_switch_partial_lines_and_full_bucket_replay_after_rejection(self):
+    def receiver(self, *responses):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         received = []
-        statuses = [None, 302, 500, 200, 200]
+        statuses = list(responses)
 
         class Receiver(BaseHTTPRequestHandler):
             def do_POST(self):
                 received.append(self.rfile.read(int(self.headers["Content-Length"])))
-                status = statuses.pop(0)
+                status = statuses.pop(0) if statuses else 200
                 if status is None:
                     return
                 self.send_response(status)
@@ -88,6 +88,10 @@ class AgyDirectPush(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.settings["endpoint"] = "http://127.0.0.1:%d/api/v1/ingest" % server.server_port
         self.config.write_text(json.dumps(self.settings))
+        return received
+
+    def test_switch_partial_lines_and_full_bucket_replay_after_rejection(self):
+        received = self.receiver(None, 302, 500)
         self.state.mkdir()
         (self.state / "account_timeline.json").write_text(
             json.dumps(
@@ -194,3 +198,162 @@ class AgyDirectPush(unittest.TestCase):
         while (self.state / "pending.json").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual((self.state / "quota_spool.jsonl").stat().st_size, 0)
+
+    def test_repo_capture_without_email_and_change_only(self):
+        work = self.root / "private-worktree"
+        work.mkdir()
+        (work / ".git").write_text("gitdir: ../common/worktrees/a\n")
+        git = self.root / "common"
+        (git / "worktrees/a").mkdir(parents=True)
+        (git / "worktrees/a/commondir").write_text("../..\n")
+        (git / "config").write_text('[remote "origin"]\nurl = git@github.com:Org/Alpha.git\n')
+        tick = {"conversation_id": "c", "cwd": str(work)}
+        self.cli("agy_statusline", tick)
+        timeline = self.state / "repo_timeline.json"
+        initial = timeline.stat().st_mtime_ns
+        self.cli("agy_statusline", dict(tick, email=""))
+        self.assertEqual(timeline.stat().st_mtime_ns, initial)
+        self.assertFalse((self.state / "account_timeline.json").exists())
+        self.settings["exclude_repos"] = ["org/alpha"]
+        self.config.write_text(json.dumps(self.settings))
+        self.cli("agy_statusline", dict(tick, email="a@example.test"))
+        raw = timeline.read_text()
+        self.assertNotIn(work.name, raw)
+        events = json.loads(raw)["conversations"]["c"]["events"]
+        self.assertEqual(
+            [(e["repo_key"], e["repo_match_kind"]) for e in events],
+            [("org/alpha", "remote"), ("__excluded__", "excluded")],
+        )
+        account = json.loads((self.state / "account_timeline.json").read_text())
+        self.assertEqual(events[-1]["observed_at"],
+                         account["conversations"]["c"]["events"][0]["observed_at"])
+
+    def append_step(self, conversation, index, **fields):
+        path = self.brain / conversation / ".system_generated/logs/transcript.jsonl"
+        path.parent.mkdir(exist_ok=True, parents=True)
+        step = {
+            "type": "PLANNER_RESPONSE",
+            "step_index": index,
+            "created_at": "2026-11-01T00:0%d:00Z" % index,
+            "model": "model-a",
+            "input_tokens": 10,
+            "cache_read_tokens": 0,
+            "output_tokens": 2,
+        }
+        with path.open("a") as f:
+            f.write(json.dumps({**step, **fields}) + "\n")
+
+    def test_legacy_push_omits_repo_rows_and_private_paths(self):
+        received = self.receiver()
+        self.append_step("c", 1)
+        self.cli("agy")
+        self.settings["ship_repo_usage"] = False
+        self.config.write_text(json.dumps(self.settings))
+        self.append_step("c", 2)
+        self.cli("agy")
+        self.assertEqual(len(received), 2)
+        for count, body in enumerate(received, 1):
+            payload = json.loads(body)
+            self.assertNotIn("repo_usage_buckets", payload)
+            self.assertEqual(payload["usage_buckets"][0]["unit_count"], count)
+            self.assertNotIn(self.root.name, body.decode())
+        self.assertNotIn(self.root.name, (self.state / ".bilan-agy-state.json").read_text())
+
+    def repo_timeline(self):
+        self.state.mkdir(exist_ok=True)
+        events = [
+            {"observed_at": "2026-11-01T00:02:00Z", "repo_key": "org/a", "repo_match_kind": "remote"},
+            {"observed_at": "2026-11-01T00:04:00Z", "repo_key": "alias:b", "repo_match_kind": "alias"},
+        ]
+        (self.state / "repo_timeline.json").write_text(
+            json.dumps({"version": 1, "conversations": {"c": {"events": events}}})
+        )
+
+    def test_repo_cutover_switch_and_conversation_isolation(self):
+        self.settings.update(ship_repo_usage=True, repo_cutover_at="2026-11-01T00:01:00Z")
+        received = self.receiver()
+        self.repo_timeline()
+        for index in (0, 1, 2, 2, 4):
+            self.append_step("c", index)
+        self.append_step("other", 3)
+        self.cli("agy")
+        payload = json.loads(received[0])
+        self.assertEqual(payload["usage_buckets"][0]["unit_count"], 5)
+        self.assertCountEqual(
+            [(r["repo_key"], r["repo_match_kind"], r["unit_count"])
+             for r in payload["repo_usage_buckets"]],
+            [("__unattributed__", "unattributed", 2), ("org/a", "remote", 1), ("alias:b", "alias", 1)],
+        )
+        self.append_step("c", 5, output_tokens=None)
+        self.cli("agy")
+        updated = json.loads(received[1])
+        self.assertEqual(updated["usage_buckets"][0]["unit_count"], 6)
+        (row,) = updated["repo_usage_buckets"]
+        self.assertNotIn("account", row)
+        self.assertEqual(row["repo_key"], "alias:b")
+        self.assertEqual(row["unit_count"], 2)
+        self.assertEqual(row["coverage_gaps"], 1)
+        self.assertEqual(row["input_tokens"], 20)
+        self.assertEqual(row["cached_tokens"], 0)
+        self.assertEqual(row["output_counted"], 1)
+        self.assertIsNone(row["uncached_tokens"])
+        self.assertEqual(row["uncached_counted"], 0)
+
+    def test_late_enable_replays_only_repo_totals_and_keeps_cutover(self):
+        received = self.receiver()
+        self.repo_timeline()
+        for index in (1, 2, 3):
+            self.append_step("c", index)
+        self.cli("agy")
+        self.settings["ship_repo_usage"] = True
+        self.config.write_text(json.dumps(self.settings))
+        self.cli("agy", {}, "--no-heartbeat")
+        self.assertEqual(len(received), 2)
+        replay = json.loads(received[1])
+        self.assertEqual(replay["usage_buckets"], [])
+        (row,) = replay["repo_usage_buckets"]
+        self.assertEqual((row["repo_key"], row["unit_count"]), ("org/a", 2))
+        (self.state / "repo_timeline.json").unlink()
+        self.append_step("other", 3)
+        self.cli("agy", {}, "--backfill")
+        (row,) = json.loads(received[2])["repo_usage_buckets"]
+        self.assertEqual((row["repo_key"], row["unit_count"]), ("__unattributed__", 1))
+        self.cli("agy", {}, "--backfill", "--no-heartbeat")
+        self.assertEqual(len(received), 3)
+
+    def test_combined_limit_and_exact_repo_retry(self):
+        self.settings.update(ship_repo_usage=True, repo_cutover_at="2026-11-01T00:00:00Z")
+        received = self.receiver(200, 500)
+        self.cli("agy_statusline", {
+            "email": "a@example.test",
+            "quota": {
+                "gemini-5h": {"remaining_fraction": 1},
+                "gemini-weekly": {"remaining_fraction": 1},
+            },
+        })
+        for index in range(749):
+            self.append_step("c", index, created_at="2026-11-01T00:00:00Z", model=f"m{index}")
+        self.assertNotEqual(self.cli("agy", {}, check=False).returncode, 0)
+        self.cli("agy", {}, "--no-heartbeat")
+        self.assertEqual([json.loads(b)["batch_seq"] for b in received], [1, 2, 2, 3, 4])
+        self.assertEqual(received[1], received[2])
+        mixed, last, quota = map(json.loads, received[2:])
+        self.assertEqual(len(mixed["usage_buckets"]), 249)
+        self.assertEqual(len(mixed["repo_usage_buckets"]), 251)
+        self.assertEqual(len(last["repo_usage_buckets"]), 498)
+        self.assertEqual(len(quota["quota_observations"]), 1)
+
+    def test_repo_envelopes_respect_utf8_byte_limit(self):
+        self.settings.update(ship_repo_usage=True, machine="m" * 116 + "\u6a21" * 12)
+        received = self.receiver()
+        self.repo_timeline()
+        for index in range(250):
+            # The combined JSON is just over 512 KiB including the repo field.
+            suffix = "\u6a21" * 125 if index < 249 else "\u6a21" * 108 + "a" * 17
+            self.append_step(
+                "c", index, created_at="2026-11-01T00:02:00Z", model=f"{index:03}" + suffix
+            )
+        self.cli("agy")
+        self.assertGreater(sum(map(len, received)), 512 * 1024)
+        self.assertLessEqual(max(map(len, received)), 512 * 1024)
+        self.assertEqual(sum(len(json.loads(b).get("repo_usage_buckets", [])) for b in received), 250)

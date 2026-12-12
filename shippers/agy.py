@@ -1,11 +1,13 @@
 """Ship AGY planner steps and passive quota snapshots to bilan."""
 
+import hashlib
 import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from git_repo import UNATTRIBUTED
 from agy_local import arguments, settings
 from common import (
     MAX_PAYLOAD_BYTES,
@@ -29,11 +31,11 @@ from common import (
 COUNTERS = {"input": "input_tokens", "cached": "cache_read_tokens", "output": "output_tokens"}
 
 
-def attribution(events, created):
-    for instant, account, version in reversed(events):
+def attribution(events, created, default=("unattributed", "unknown")):
+    for instant, key, detail in reversed(events):
         if instant <= created:
-            return account, version
-    return "unattributed", "unknown"
+            return key, detail
+    return default
 
 
 def account_events(directory):
@@ -51,6 +53,21 @@ def account_events(directory):
     return streams, sorted(event for stream in streams.values() for event in stream)
 
 
+def repo_events(directory):
+    timeline = load_json_file(directory / "repo_timeline.json") or {}
+    return {
+        conversation: sorted(
+            (
+                parse_utc_timestamp(event["observed_at"]),
+                event["repo_key"],
+                event["repo_match_kind"],
+            )
+            for event in stream["events"]
+        )
+        for conversation, stream in timeline.get("conversations", {}).items()
+    }
+
+
 def add_step(row, record):
     row["unit_count"] += 1
     gap = False
@@ -64,10 +81,10 @@ def add_step(row, record):
     row["coverage_gaps"] += int(gap)
 
 
-def new_bucket(machine, account, model, hour, version):
+def new_bucket(machine, model, hour, version, **dimension):
     row = {
         "source": "agy",
-        "account": account,
+        **dimension,
         "model": model,
         "effort": "",
         "actor_kind": "machine",
@@ -85,12 +102,23 @@ def new_bucket(machine, account, model, hour, version):
     return row
 
 
+def cursor_key(path):
+    return "sha256:" + hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def anonymize_cursors(state):
+    state["files"] = {
+        key if key.startswith("sha256:") else cursor_key(key): cursor
+        for key, cursor in state["files"].items()
+    }
+
+
 def records(path, cursors, backfill=False):
-    key = str(path)
+    key = cursor_key(path)
     saved = cursors.get(key, {})
     cursor = saved.get("offset", 0)
-    end, identity, restarted = inspect_source(key, cursor, saved.get("identity"))
-    for _, _, line in iter_log_lines(key, 0 if restarted or backfill else cursor, end):
+    end, identity, restarted = inspect_source(str(path), cursor, saved.get("identity"))
+    for _, _, line in iter_log_lines(str(path), 0 if restarted or backfill else cursor, end):
         try:
             data = json.loads(line)
         except (ValueError, UnicodeError):
@@ -102,20 +130,36 @@ def records(path, cursors, backfill=False):
 
 def collect(config, directory, state, roots, backfill):
     timelines, global_events = account_events(directory)
+    machine = config["machine"]
+    ship_repos = config.get("ship_repo_usage", False)
+    if ship_repos:
+        repos = repo_events(directory)
+        boundary = config.get("repo_cutover_at") or state.get("repo_cutover_at")
+        if not boundary:
+            first = min((events[0][0] for events in repos.values() if events), default=None)
+            boundary = first.isoformat() if first else utc_now_iso()
+            state["repo_cutover_at"] = boundary
+        cutover = parse_utc_timestamp(boundary)
+        state.setdefault("repo_steps", {})
+        state.setdefault("repo_buckets", {})
     touched = {}
+    repo_touched = {}
     for root in roots:
         for path in sorted(
             Path(root).expanduser().glob("*/.system_generated/logs/transcript.jsonl")
         ):
             conversation = path.parents[2].name
             seen = None
-            for record in records(path, state["files"], backfill):
+            replay = backfill or (ship_repos and conversation not in state["repo_steps"])
+            for record in records(path, state["files"], replay):
                 index = record.get("step_index")
                 if record.get("type") != "PLANNER_RESPONSE" or type(index) is not int:
                     continue
                 if seen is None:
                     seen = set(state["steps"].get(conversation, []))
-                if index in seen:
+                    if ship_repos:
+                        repo_seen = set(state["repo_steps"].get(conversation, []))
+                if index in seen and (not ship_repos or index in repo_seen):
                     continue
                 try:
                     created = parse_utc_timestamp(record.get("created_at"))
@@ -124,37 +168,62 @@ def collect(config, directory, state, roots, backfill):
                 account, version = attribution(timelines.get(conversation, global_events), created)
                 hour = utc_hour_start(created)
                 model = str(record.get("model") or "unknown")[:128]
-                key = json.dumps([account, config["machine"], model, hour])
-                if key not in state["buckets"]:
-                    state["buckets"][key] = new_bucket(
-                        config["machine"], account, model, hour, version
-                    )
-                row = state["buckets"][key]
-                add_step(row, record)
-                touched[key] = row
-                seen.add(index)
-            if seen is not None:
-                state["steps"][conversation] = sorted(seen)
+                if index not in seen:
+                    key = json.dumps([account, machine, model, hour])
+                    if key not in state["buckets"]:
+                        state["buckets"][key] = new_bucket(
+                            machine, model, hour, version, account=account
+                        )
+                    touched[key] = state["buckets"][key]
+                    add_step(touched[key], record)
+                    seen.add(index)
+                if ship_repos and created >= cutover and index not in repo_seen:
+                    repo, kind = attribution(repos.get(conversation, ()), created, UNATTRIBUTED)
+                    key = json.dumps([machine, repo, model, hour])
+                    if key not in state["repo_buckets"]:
+                        state["repo_buckets"][key] = new_bucket(
+                            machine, model, hour, version, repo_key=repo, repo_match_kind=kind
+                        )
+                    repo_touched[key] = state["repo_buckets"][key]
+                    add_step(repo_touched[key], record)
+                    repo_seen.add(index)
+            if seen is None:
+                continue
+            state["steps"][conversation] = sorted(seen)
+            if ship_repos:
+                state["repo_steps"][conversation] = sorted(repo_seen)
     spool = directory / "quota_spool.jsonl"
     observations = list(records(spool, state["files"])) if spool.exists() else []
-    return list(touched.values()), observations
+    return list(touched.values()), list(repo_touched.values()), observations
 
 
-def batches(seq, rows, samples):
+def array_overhead(batch, field):
+    if field not in batch:
+        return len(canonical_json_bytes({field: []})) - 1  # Replace braces with a comma.
+    return 1 if batch[field] else 0
+
+
+def batches(seq, rows, repo_rows, samples):
     batch = envelope(seq + 1, [])
     count = 0
     size = len(canonical_json_bytes(batch))
-    for field, items in (("usage_buckets", rows), ("quota_observations", samples)):
+    for field, items in (
+        ("usage_buckets", rows),
+        ("repo_usage_buckets", repo_rows),
+        ("quota_observations", samples),
+    ):
         for item in items:
             weight = 1 + len(item.get("windows", []))
-            length = len(canonical_json_bytes(item)) + 1
+            item_size = len(canonical_json_bytes(item))
+            length = item_size + array_overhead(batch, field)
             if count and (count + weight > MAX_PAYLOAD_ROWS or size + length > MAX_PAYLOAD_BYTES):
                 yield batch
                 batch = envelope(batch["batch_seq"] + 1, [])
                 count, size = 0, len(canonical_json_bytes(batch))
+                length = item_size + array_overhead(batch, field)
             if weight > MAX_PAYLOAD_ROWS or size + length > MAX_PAYLOAD_BYTES:
                 raise ShipperError("one AGY observation exceeds the ingest limit")
-            batch[field].append(item)
+            batch.setdefault(field, []).append(item)
             count += weight
             size += length
     if count:
@@ -163,7 +232,7 @@ def batches(seq, rows, samples):
 
 def compact_quota_spool(directory, committed):
     spool = directory / "quota_spool.jsonl"
-    cursor = committed["files"].get(str(spool))
+    cursor = committed["files"].get(cursor_key(spool))
     if not cursor or not cursor["offset"]:
         return
     try:
@@ -213,10 +282,13 @@ def run(args):
         }
         pending = load_json_file(outbox)
         if pending:
+            anonymize_cursors(pending["next"])
             state = flush(config, directory, pending, outbox, state_path)
-        previous_files = state["files"].copy()
-        rows, samples = collect(config, directory, state, roots, args.backfill)
-        queue = list(batches(state["batch_seq"], rows, samples))
+        previous_files = state["files"]
+        previous_cutover = state.get("repo_cutover_at")
+        anonymize_cursors(state)
+        rows, repo_rows, samples = collect(config, directory, state, roots, args.backfill)
+        queue = list(batches(state["batch_seq"], rows, repo_rows, samples))
         if not queue and not args.no_heartbeat and not pending:
             queue = [envelope(state["batch_seq"] + 1, [])]
         if queue:
@@ -224,7 +296,7 @@ def run(args):
             pending = {"batches": queue, "acked": 0, "next": state}
             atomic_write_json(outbox, pending)
             flush(config, directory, pending, outbox, state_path)
-        elif previous_files != state["files"]:
+        elif previous_files != state["files"] or previous_cutover != state.get("repo_cutover_at"):
             atomic_write_json(state_path, state)
 
 

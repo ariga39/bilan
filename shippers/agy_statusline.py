@@ -1,4 +1,4 @@
-"""Capture passive AGY account changes and whole quota snapshots from stdin."""
+"""Capture passive AGY repository and account changes and whole quota snapshots from stdin."""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
+from git_repo import resolve_repo
 from agy_local import arguments, settings
 from common import (
     InstanceLock,
@@ -65,18 +66,40 @@ def quota_windows(quota, tick):
 
 def capture(config, state, tick):
     email = str(tick.get("email") or "").strip().lower()
-    if not email:
-        return
-    account = {k.lower(): v for k, v in config.get("email_map", {}).items()}.get(email)
-    if not account:
-        account = (
-            "unattributed"
-            if config.get("unmapped_account_policy") == "unattributed"
-            else "acct-" + hashlib.sha256(email.encode()).hexdigest()[:12]
+    conversation = tick.get("conversation_id")
+    cwd = tick.get("cwd")
+    repo = None
+    if conversation and isinstance(cwd, str) and cwd:
+        repo = resolve_repo(
+            cwd,
+            allowed_hosts=config.get("allowed_hosts", ["github.com"]),
+            path_repo_map=config.get("path_repo_map"),
+            exclude_repos=config.get("exclude_repos", []),
         )
+    if not email and not repo:
+        return
     with InstanceLock(str(state / "capture.lock")):
         now = datetime.now(timezone.utc)
-        conversation = tick.get("conversation_id")
+        if repo:
+            path = state / "repo_timeline.json"
+            timeline = load_json_file(path) or {"version": 1, "conversations": {}}
+            events = timeline["conversations"].setdefault(conversation, {"events": []})["events"]
+            if not events or (events[-1]["repo_key"], events[-1]["repo_match_kind"]) != repo:
+                events.append({
+                    "observed_at": now.isoformat(),
+                    "repo_key": repo[0],
+                    "repo_match_kind": repo[1],
+                })
+                atomic_write_json(path, timeline)
+        if not email:
+            return
+        account = {k.lower(): v for k, v in config.get("email_map", {}).items()}.get(email)
+        if not account:
+            account = (
+                "unattributed"
+                if config.get("unmapped_account_policy") == "unattributed"
+                else "acct-" + hashlib.sha256(email.encode()).hexdigest()[:12]
+            )
         if conversation:
             path = state / "account_timeline.json"
             timeline = load_json_file(path) or {"version": 1, "conversations": {}}
