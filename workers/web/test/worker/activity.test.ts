@@ -11,6 +11,64 @@ const summary = async (query = "") =>
   (await app.request(url + "?window=7d" + query, {}, env)).json();
 const url = "https://bilan.example.com/api/v1/activity/summary";
 
+it("marks optional counters partial when only one of two hours reports them", async () => {
+  const key = "alias:scratch";
+  const earlier = hour(-2);
+  await env.DB.batch([
+    bucket(key, "alias", 2, "demo", "codex", earlier),
+    bucket(key, "alias", 2, "demo", "codex", hour(-1)),
+    env.DB.prepare(
+      "update repo_usage_buckets set cache_write_tokens=null,cache_write_counted=0 where bucket_start=?",
+    ).bind(earlier),
+  ]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: key, usage: { by_source: [{ unit_count: 4, is_partial: true }] } }],
+  });
+});
+
+it.each(["owner", "installation"])(
+  "hides unregistered GitHub remotes with only a configured %s",
+  async (config) => {
+    const key = "acme/private-tool";
+    await env.DB.batch([
+      config === "owner"
+        ? env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(
+            hour(),
+          )
+        : env.DB.prepare(
+            "insert into github_installations(installation_id,owner_github_id,owner_login,owner_type,updated_at) values(2,1,'acme','org',?)",
+          ).bind(hour()),
+      bucket(key, "remote", 4, "gpt-4.1"),
+      bucket("alias:scratch", "alias", 2, "gpt-4.1"),
+      bucket("git.example.com/acme/tool", "remote", 1, "gpt-4.1"),
+    ]);
+    const result = await summary();
+    expect(JSON.stringify(result)).not.toContain(key);
+    expect(result).toMatchObject({
+      repos: [{ repo_key: "alias:scratch" }, { repo_key: "git.example.com/acme/tool" }],
+      kpis: { attributed_estimated_usd: 3 },
+      unattributed_usage: [
+        { repo_key: "__excluded__", repo_match_kind: "excluded", unit_count: 4, estimated_usd: 4 },
+      ],
+      reconciliation: [{ local_attribution_share: { named_units: 3, total_local_units: 7 } }],
+    });
+    expect(await summary("&repo=" + key)).toMatchObject({
+      kpis: { attributed_estimated_usd: null },
+    });
+  },
+);
+it("redacts known private keys after GitHub configuration is removed", async () => {
+  await seedOpen();
+  await env.DB.exec(
+    "update github_repositories set is_private=1; delete from github_installations; delete from github_configured_owners",
+  );
+  await env.DB.batch([bucket("acme/worker-api"), bucket("octocat/demo-app")]);
+  expect(await summary()).toMatchObject({
+    repos: [{ repo_key: "octocat/demo-app" }],
+    unattributed_usage: [{ repo_key: "__excluded__", unit_count: 2 }],
+  });
+});
+
 it("keeps usage on a recreated repository only while the replacement is visible", async () => {
   await seedOpen();
   await env.DB.batch([

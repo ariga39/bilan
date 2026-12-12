@@ -11,6 +11,14 @@ import { and, gt, gte, lt, lte, max, eq, sql, isNull, or } from "drizzle-orm";
 import { loadRateBook } from "./rates";
 import type { ValueBucket } from "./rates";
 
+export const visibleRepository = and(
+  eq(r.isAccessible, 1),
+  eq(r.isExcluded, 0),
+  eq(i.status, "active"),
+  eq(i.ownerLogin, r.owner),
+  eq(i.ownerType, c.ownerType),
+  or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
+);
 const columns = {
   source: b.source,
   accounting_basis: b.accountingBasis,
@@ -66,6 +74,9 @@ function summarize(rows: [Bucket, ...Array<Bucket>], value: ValueBucket, missing
     priced_units = 0,
     eligible_units = 0,
     coverage_gaps = 0,
+    cacheWriteCounted = 0,
+    uncachedCounted = 0,
+    reasoningCounted = 0,
     usd = 0;
   const models = new Map<string, number>();
   const tokens: TokenTotals = { input_tokens: null, cached_tokens: null, output_tokens: null };
@@ -74,13 +85,9 @@ function summarize(rows: [Bucket, ...Array<Bucket>], value: ValueBucket, missing
     unit_count += row.unit_count;
     coverage_gaps += row.coverage_gaps;
     models.set(row.model, (models.get(row.model) ?? 0) + row.unit_count);
-    if (
-      [row.cache_write_counted, row.uncached_counted, row.reasoning_counted].some(
-        (count) => count > 0 && count < row.unit_count,
-      )
-    ) {
-      partial = true;
-    }
+    cacheWriteCounted += row.cache_write_counted;
+    uncachedCounted += row.uncached_counted;
+    reasoningCounted += row.reasoning_counted;
     for (const name of ["input", "cached", "output"] as const) {
       const field = `${name}_tokens` as const;
       const count = row[`${name}_counted`];
@@ -110,7 +117,12 @@ function summarize(rows: [Bucket, ...Array<Bucket>], value: ValueBucket, missing
     eligible_units,
     coverage_gaps,
     ...tokens,
-    is_partial: partial || coverage_gaps > 0,
+    is_partial:
+      partial ||
+      coverage_gaps > 0 ||
+      [cacheWriteCounted, uncachedCounted, reasoningCounted].some(
+        (count) => count > 0 && count < unit_count,
+      ),
     ...valuation(priced_units > 0, priced_units < eligible_units, usd),
     top_models: [...models]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -215,6 +227,7 @@ export async function readRepoUsage(
   start: string,
   end: string,
   now: Date,
+  githubConfigured: boolean,
   repo?: string,
 ) {
   const nonempty = gt(b.unitCount, 0);
@@ -233,31 +246,19 @@ export async function readRepoUsage(
   if (!rows.length) {
     return { named, latest, attributed: null, reconciliation: [], unattributed_usage: [] };
   }
-  const hidden = await db
-    .select({ key: r.repoKey })
-    .from(r)
-    .leftJoin(
-      i,
-      and(
-        eq(i.installationId, r.installationId),
-        eq(i.status, "active"),
-        eq(i.ownerLogin, r.owner),
-      ),
-    )
-    .leftJoin(
-      c,
-      and(
-        eq(c.ownerLogin, i.ownerLogin),
-        eq(c.ownerType, i.ownerType),
-        or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
-      ),
-    )
-    // A deleted private repo can share its key with a visible replacement.
-    .groupBy(r.repoKey).having(sql`max(${r.isPrivate}) = 1 and count(${c.ownerLogin})
-      filter (where ${r.isAccessible} = 1 and ${r.isExcluded} = 0) = 0`);
-  const revoked = new Set(hidden.map((item) => item.key));
+  // Purged private repositories leave no row. Once configured, only visible keys are safe.
+  const repositories = githubConfigured
+    ? await db
+        .select({ key: r.repoKey })
+        .from(r)
+        .innerJoin(i, eq(i.installationId, r.installationId))
+        .innerJoin(c, eq(c.ownerLogin, i.ownerLogin))
+        .where(visibleRepository)
+    : await db.select({ key: r.repoKey }).from(r).where(eq(r.isPrivate, 1));
+  const keys = new Set(repositories.map((item) => item.key));
   for (const row of rows) {
-    if (revoked.has(row.repoKey)) {
+    const githubRemote = row.repoMatchKind === "remote" && row.repoKey.split("/").length === 2;
+    if (githubConfigured ? githubRemote && !keys.has(row.repoKey) : keys.has(row.repoKey)) {
       row.repoKey = "__excluded__";
       row.repoMatchKind = "excluded";
     }

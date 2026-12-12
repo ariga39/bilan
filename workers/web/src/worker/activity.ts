@@ -17,7 +17,7 @@ import {
 } from "@bilan/shared/db";
 import type { SQLWrapper } from "drizzle-orm";
 import { desc, sql, eq, and, or, isNull } from "drizzle-orm";
-import { readRepoUsage } from "./repo-usage";
+import { readRepoUsage, visibleRepository } from "./repo-usage";
 import type { Env } from "./types";
 async function activityContext(
   binding: Env["DB"],
@@ -44,6 +44,8 @@ async function activityContext(
         sql`${i.installationId}=(select installation_id from github_installations where owner_login=${c.ownerLogin} and (expected_install_id is null or installation_id=expected_install_id) order by status='active' desc,updated_at desc limit 1)`,
       ),
     );
+  const githubConfigured =
+    owners.length > 0 || (await db.select({ id: i.installationId }).from(i).limit(1)).length > 0;
   const complete =
     owners.length > 0 &&
     owners.every(
@@ -68,15 +70,7 @@ async function activityContext(
     merged = within(p.mergedAt),
     closed = within(p.closedAt);
   const recent = or(opened, merged, closed, within(p.updatedAt));
-  const visible = and(
-    eq(p.isAccessible, 1),
-    eq(r.isAccessible, 1),
-    eq(r.isExcluded, 0),
-    eq(i.status, "active"),
-    eq(i.ownerLogin, r.owner),
-    eq(i.ownerType, c.ownerType),
-    or(isNull(c.expectedInstallId), eq(c.expectedInstallId, i.installationId)),
-  );
+  const visible = and(eq(p.isAccessible, 1), visibleRepository);
   const from = db
     .$with("visible")
     .as(
@@ -113,7 +107,20 @@ async function activityContext(
     .from(p)
     .innerJoin(from, eq(p.githubId, from.id))
     .where(scoped);
-  return { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery };
+  return {
+    db,
+    from,
+    owners,
+    githubConfigured,
+    complete,
+    now,
+    start,
+    end,
+    metrics,
+    recent,
+    scoped,
+    statsQuery,
+  };
 }
 const classification = {
   is_draft: p.isDraft,
@@ -125,11 +132,11 @@ const classification = {
   head_sha: p.headSha,
 };
 export async function readActivityToday(binding: Env["DB"], timezone: string) {
-  const { db, from, owners, complete, statsQuery } = await activityContext(binding, {
+  const { db, from, githubConfigured, complete, statsQuery } = await activityContext(binding, {
     window: "today",
     timezone,
   });
-  if (!owners.length && !(await db.select({ id: i.installationId }).from(i).limit(1)).length) {
+  if (!githubConfigured) {
     return null;
   }
   const [stats] = await statsQuery;
@@ -156,8 +163,20 @@ export async function readActivity(
   input: { timezone: string; window: string; repo?: string | undefined },
 ) {
   const { window, timezone, repo } = input;
-  const { db, from, owners, complete, now, start, end, metrics, recent, scoped, statsQuery } =
-    await activityContext(binding, input);
+  const {
+    db,
+    from,
+    owners,
+    githubConfigured,
+    complete,
+    now,
+    start,
+    end,
+    metrics,
+    recent,
+    scoped,
+    statsQuery,
+  } = await activityContext(binding, input);
   const [stats] = await statsQuery;
   const open = await db
     .with(from)
@@ -226,6 +245,7 @@ export async function readActivity(
     start,
     end,
     now,
+    githubConfigured,
     repo,
   );
   const githubRows = report.map(({ github, ...metadata }) => ({
