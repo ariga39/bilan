@@ -64,7 +64,20 @@ function overviewFor(input: UsageInput, scenario: StorybookScenario): OverviewRe
     scenario === "empty"
       ? buildEmptyOverview(input.timezone, input.month)
       : buildPopulatedOverview(input.timezone, input.month);
-  return buildScenarioOverview(base, scenario);
+  return {
+    ...buildScenarioOverview(base, scenario),
+    activity_today:
+      scenario === "empty"
+        ? null
+        : {
+            merged_today: 1,
+            opened_today: 3,
+            attention_count: scenario === "stale" ? 0 : 4,
+            active_repos_today: 2,
+            coverage_complete: scenario !== "stale",
+            synced_at: FIXED_NOW,
+          },
+  };
 }
 
 /** Storybook data sources stand in for the server functions, which own the public projection (anonymous labels + visibility). */

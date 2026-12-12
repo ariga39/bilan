@@ -79,3 +79,8 @@ export const ErrorState: Story = {
   name: "Error",
   args: { scenario: "failure" },
 };
+export const UnconfiguredMobile: Story = {
+  args: Empty.args,
+  globals: { viewport: { value: "mobile" } },
+};
+export const StaleMobile: Story = { args: Stale.args, globals: { viewport: { value: "mobile" } } };

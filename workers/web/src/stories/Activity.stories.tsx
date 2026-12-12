@@ -12,3 +12,5 @@ export const Desktop: Story = {};
 export const Mobile: Story = { globals: { viewport: { value: "mobile" } } };
 export const Empty: Story = { args: { scenario: "empty" } };
 export const Stale: Story = { args: { scenario: "stale" } };
+export const ClearMobile: Story = { ...Mobile, ...Empty };
+export const StaleMobile: Story = { ...Mobile, ...Stale };

@@ -45,7 +45,15 @@ function ActivityRoute() {
           void navigate({ to: "/activity/$window", params: { window: next }, search })
         }
         changeTimezone={(tz) => void navigate({ search: { ...search, tz } })}
-        clearRepo={() => void navigate({ search: search.tz ? { tz: search.tz } : {} })}
+        changeRepo={(repo) => {
+          const next = { ...search };
+          if (repo) {
+            next.repo = repo;
+          } else {
+            delete next.repo;
+          }
+          void navigate({ search: next });
+        }}
       />
     </>
   );

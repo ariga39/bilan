@@ -1,3 +1,4 @@
+import { readActivityToday } from "./activity";
 import { createDb } from "@bilan/shared/db";
 import type { D1Database } from "@cloudflare/workers-types";
 
@@ -16,12 +17,13 @@ import { getMonthlyUsage, getUsageRange } from "./usage";
 export async function readOverview(db: D1Database, input: { timezone: string; month: string }) {
   const database = createDb(db);
   const now = new Date();
-  const [producerRows, latestBalances, usage, quotas, labels] = await Promise.all([
+  const [producerRows, latestBalances, usage, quotas, labels, activity_today] = await Promise.all([
     loadProducers(database),
     loadLatestBalances(database),
     getMonthlyUsage(database, input.timezone, input.month, now),
     getQuotaOverview(database, now),
     dashboardAccountLabels(database),
+    readActivityToday(db, input.timezone),
   ]);
   const balances = await getBalanceViews(
     database,
@@ -31,6 +33,7 @@ export async function readOverview(db: D1Database, input: { timezone: string; mo
   );
   return projectOverview(
     {
+      activity_today,
       generated_at: now.toISOString(),
       producers: producerRows.map((row) => toProducerHealth(row, now.getTime())),
       balances,
