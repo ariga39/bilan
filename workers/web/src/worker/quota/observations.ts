@@ -74,13 +74,15 @@ function matchesOlderReplayValue(sample: QuotaSample, recent: ReadonlyArray<Quot
  * AGY's weekly snapshots can briefly replay an older exact remaining value
  * under the same reset deadline, then return to the preceding low within
  * seconds. Treat only that promptly-reverted pattern (including repeated
- * identical highs) as stale; a refill that stays high is kept.
+ * identical highs) as stale. After a reset, a low reading can also briefly
+ * return to the superseded deadline before normal consumption resumes.
  */
 export class StaleReplayFilter {
   private pending: Array<QuotaSample> = [];
   private baseline: QuotaSample | null = null;
   private pendingSince = 0;
   private previous: QuotaSample | null = null;
+  private superseded: QuotaSample | null = null;
   private recent: Array<QuotaSample> = [];
 
   push(sample: QuotaSample): Array<QuotaSample> {
@@ -111,12 +113,22 @@ export class StaleReplayFilter {
   }
 
   private isReplayCandidate(sample: QuotaSample): boolean {
+    const previous = this.previous;
+    if (!previous || crossesScheduledReset(previous, sample)) {
+      return false;
+    }
+    if (sameResetDeadline(previous, sample)) {
+      return (
+        dropsByReplayThreshold(previous, sample) && matchesOlderReplayValue(sample, this.recent)
+      );
+    }
     return (
-      this.previous !== null &&
-      sameResetDeadline(this.previous, sample) &&
-      !crossesScheduledReset(this.previous, sample) &&
-      dropsByReplayThreshold(this.previous, sample) &&
-      matchesOlderReplayValue(sample, this.recent)
+      this.superseded !== null &&
+      sameResetDeadline(this.superseded, sample) &&
+      previous.resets_at !== null &&
+      sample.resets_at !== null &&
+      Date.parse(sample.resets_at) < Date.parse(previous.resets_at) &&
+      dropsByReplayThreshold(sample, previous)
     );
   }
 
@@ -130,21 +142,24 @@ export class StaleReplayFilter {
       first !== undefined &&
       promptly &&
       !crossesScheduledReset(baseline, sample) &&
-      sameResetDeadline(sample, baseline)
+      !crossesScheduledReset(first, sample)
     ) {
-      if (sameRemaining(sample, first)) {
+      if (sameResetDeadline(sample, first) && sameRemaining(sample, first)) {
         this.pending.push(sample);
         return [];
       }
-      if (returnedToBaseline(sample, baseline)) {
-        // The reading came straight back: discard every replayed high.
+      if (
+        sameResetDeadline(sample, baseline) &&
+        returnedToBaseline(sample, baseline) &&
+        (sameResetDeadline(first, baseline) || dropsByReplayThreshold(first, sample))
+      ) {
         this.pending = [];
         this.baseline = null;
         this.accept(sample);
         return [sample];
       }
     }
-    // An ambiguous or sustained increase is real data, not a replay.
+    // Preserve ambiguous or sustained changes.
     const flushed = this.pending;
     this.pending = [];
     this.baseline = null;
@@ -157,6 +172,13 @@ export class StaleReplayFilter {
   private accept(sample: QuotaSample): void {
     if (effectiveUsed(sample) === null) {
       return;
+    }
+    if (
+      this.previous &&
+      !sameResetDeadline(this.previous, sample) &&
+      dropsByReplayThreshold(this.previous, sample)
+    ) {
+      this.superseded = this.previous;
     }
     this.previous = sample;
     const time = Date.parse(sample.sampled_at);

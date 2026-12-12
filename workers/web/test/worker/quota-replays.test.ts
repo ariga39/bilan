@@ -68,6 +68,47 @@ async function seedSustainedRefill(account: string, bucket: string) {
   await weeklySample(`${account}-4`, 7200, 44, { account, bucket });
 }
 
+it("keeps the upgrade reset without splitting the new week on old deadline snapshots", async () => {
+  const old = { reset: at(24 * 3600) };
+  await weeklySample("before", -36_000, 1, old);
+  await weeklySample("upgrade", -35_940, 100, { reset: at(7 * 24 * 3600 - 360) });
+  await weeklySample("current", 0, 88);
+  await weeklySample("old", 60, 74, old);
+  await weeklySample("old-repeat", 65, 74, old);
+  await weeklySample("current-1", 80, 87);
+  await weeklySample("old-again", 1500, 74, old);
+  await weeklySample("current-2", 1520, 86);
+
+  const resets = [{ detected_at: at(-35_940), reset_scope: "full" }];
+  expect(await (await get("resets")).json()).toMatchObject({ resets });
+  const history = await get("history?source=agy&range=7d&window=7d");
+  const body = await history.json<{ series: Array<{ points: Array<{ sampled_at: string }> }> }>();
+  expect(body).toMatchObject({ resets });
+  for (const time of [60, 65, 1500]) {
+    expect(body.series[0]?.points.map((point) => point.sampled_at)).not.toContain(at(time));
+  }
+  const weekly = await get("weekly-value?source=agy&weeks=1");
+  expect(await weekly.json()).toMatchObject({
+    series: [{ cycles: [{}, { started_at: at(-35_940), used_percent: 14 }] }],
+  });
+});
+
+it("preserves a refill above the pre-dip balance even after an old deadline reappears", async () => {
+  const old = { reset: at(24 * 3600) };
+  await weeklySample("before", 0, 1, old);
+  await weeklySample("upgrade", 60, 100);
+  await weeklySample("current", 600, 80);
+  await weeklySample("earlier", 660, 70, old);
+  await weeklySample("refilled", 720, 90);
+
+  expect(await (await get("resets")).json()).toMatchObject({
+    resets: [
+      { window_start: at(660), detected_at: at(720), reset_scope: "partial" },
+      { detected_at: at(60), reset_scope: "full" },
+    ],
+  });
+});
+
 it("keeps only canonical weekly resets in the default and mid-cycle reset logs", async () => {
   await seedSnapshotReplay("agy-stale", "Gemini Models");
   await seedSustainedRefill("agy-real", "Claude and GPT models");
