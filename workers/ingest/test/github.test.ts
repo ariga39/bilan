@@ -185,6 +185,20 @@ function upstream<T>(
     return Response.json(await graph((await request.json<{ variables: Variables }>()).variables));
   });
 }
+it.each(["MERGED", "CLOSED", "OPEN"])(
+  "only waits for unknown mergeability while the PR is open (%s)",
+  async (state) => {
+    await appKey();
+    const prNode = { ...node, state, mergeable: "UNKNOWN" };
+    upstream((v) => (v.number ? { data: { repository: { pullRequest: prNode } } } : empty));
+    await post("pull_request", { action: state === "OPEN" ? "opened" : "closed", number: 7 });
+    await cron();
+    expect(await row()).toMatchObject({ state });
+    expect(
+      await env.DB.prepare("select last_status from github_installations").first("last_status"),
+    ).toBe(state === "OPEN" ? "in_progress" : "ok");
+  },
+);
 it("keeps a closed private PR through inventory page failure, purges it after confirmed removal", async () => {
   await appKey();
   upstream(() => ({ data: { repository: { pullRequest: { ...node, state: "CLOSED" } } } }));

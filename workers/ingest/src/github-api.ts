@@ -213,7 +213,7 @@ on conflict(repo_github_id,pr_number) do update set ${cols.map((c) => c + "=excl
   }
   return [
     write,
-    p.mergeable === "UNKNOWN" && job.attempts < 4
+    p.state === "OPEN" && p.mergeable === "UNKNOWN" && job.attempts < 4
       ? retry(db, job, "unknown_mergeable")
       : db
           .prepare(`delete from github_pending_refreshes where ${match} and ${membership}`)
