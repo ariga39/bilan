@@ -157,12 +157,23 @@ select ?,?,?,?,?,?,?,${revision},? where ${gate} on conflict(installation_id) do
       [])
     : [r];
   for (const repo of repos) {
-    if (
-      action === "removed" ||
-      action === "deleted" ||
-      excluded(cfg, repo.full_name, repo.private)
-    ) {
+    if (action === "removed" || action === "deleted") {
       batch.push(...revoke(db, id, repo.id, gate));
+      continue;
+    }
+    if (excluded(cfg, repo.full_name, repo.private)) {
+      batch.push(
+        db
+          .prepare(`update github_repositories set is_excluded=1,sync_revision=${revision}
+          where installation_id=? and repo_github_id=? and ${gate}`)
+          .bind(id, repo.id),
+        db
+          .prepare(`update github_pull_requests set is_accessible=0,sync_revision=${revision}
+          where repo_github_id in (select repo_github_id from github_repositories
+          where installation_id=? and repo_github_id=?) and ${gate}`)
+          .bind(id, repo.id),
+        clearPending(db, id, repo.id, gate),
+      );
       continue;
     }
     if (repo.full_name.split("/")[0]?.toLowerCase() !== owner.login) {
@@ -270,10 +281,13 @@ function revoke(db: D1Database, id: number, repo: number, gate: string) {
         `update github_repositories set is_accessible=0,sync_revision=${revision} where installation_id=? and repo_github_id=? and ${gate}`,
       )
       .bind(id, repo),
-    db
-      .prepare(
-        `delete from github_pending_refreshes where installation_id=? and repo_github_id=? and ${gate}`,
-      )
-      .bind(id, repo),
+    clearPending(db, id, repo, gate),
   ];
+}
+function clearPending(db: D1Database, id: number, repo: number, gate: string) {
+  return db
+    .prepare(
+      `delete from github_pending_refreshes where installation_id=? and repo_github_id=? and ${gate}`,
+    )
+    .bind(id, repo);
 }

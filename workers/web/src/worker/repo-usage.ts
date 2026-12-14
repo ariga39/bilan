@@ -273,7 +273,7 @@ export async function readRepoUsage(
         .where(eq(r.isPrivate, 1));
   const visibleKeys = new Set<string>();
   const tombstones = await db
-    .select({ key: githubExcludedRepos.repoKey })
+    .selectDistinct({ key: githubExcludedRepos.repoKey })
     .from(githubExcludedRepos);
   const excludedKeys = new Set(tombstones.map(({ key }) => key));
   for (const { key, visible } of repositories) {

@@ -248,11 +248,15 @@ export const githubInstallations = sqliteTable("github_installations", {
   lastError: text("last_error"),
   updatedAt: text("updated_at").notNull(),
 });
-export const githubExcludedRepos = sqliteTable("github_excluded_repos", {
-  repoKey: text("repo_key").primaryKey(),
-  reason: text("reason", { enum: ["config_excluded", "revoked"] }).notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const githubExcludedRepos = sqliteTable(
+  "github_excluded_repos",
+  {
+    repoKey: text("repo_key").notNull(),
+    reason: text("reason", { enum: ["config_excluded", "revoked"] }).notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repoKey, t.reason] })],
+);
 export const githubRepositories = sqliteTable(
   "github_repositories",
   {

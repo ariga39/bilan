@@ -81,7 +81,7 @@ export function syncExcludedRepos(db: D1Database, cfg: Config, now: string, guar
     db
       .prepare(`insert into github_excluded_repos(repo_key,reason,updated_at)
       select value,'config_excluded',? from json_each(?) where ${guard}
-      on conflict(repo_key) do update set reason=excluded.reason,updated_at=excluded.updated_at`)
+      on conflict(repo_key,reason) do update set updated_at=excluded.updated_at`)
       .bind(now, keys),
   ];
 }

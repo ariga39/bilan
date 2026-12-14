@@ -61,7 +61,7 @@ function purge(db: D1Database, now: string) {
       select r.repo_key,'revoked',?
       from github_repositories r join github_installations i using(installation_id)
       where r.is_private=1 and (r.is_accessible=0 or i.status!='active')
-      on conflict(repo_key) do update set updated_at=excluded.updated_at`)
+      on conflict(repo_key,reason) do update set updated_at=excluded.updated_at`)
       .bind(now),
     db.prepare(`delete from github_repositories where repo_github_id in (${revoked})`),
     clearRestoredRepos(db),
