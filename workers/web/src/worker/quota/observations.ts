@@ -17,6 +17,7 @@ const REPLAY_LOOKBACK_MS = 2 * 60 * 60_000;
 const REPLAY_REVERT_MS = 10 * 60_000;
 const REPLAY_DROP_PP = 5;
 const REPLAY_EPSILON = 1e-6;
+const NEAR_FULL_USED_PERCENT = 5;
 
 function sameResetDeadline(left: QuotaSample, right: QuotaSample): boolean {
   if (left.resets_at === null || right.resets_at === null) {
@@ -71,11 +72,9 @@ function matchesOlderReplayValue(sample: QuotaSample, recent: ReadonlyArray<Quot
 }
 
 /**
- * AGY's weekly snapshots can briefly replay an older exact remaining value
- * under the same reset deadline, then return to the preceding low within
- * seconds. Treat only that promptly-reverted pattern (including repeated
- * identical highs) as stale. After a reset, a low reading can also briefly
- * return to the superseded deadline before normal consumption resumes.
+ * AGY weekly readings from different observers can briefly jump back up.
+ * A near-full jump might be a reset, so require an exact earlier reading
+ * before treating it as a replay. A low can also repeat a superseded deadline.
  */
 export class StaleReplayFilter {
   private pending: Array<QuotaSample> = [];
@@ -86,6 +85,14 @@ export class StaleReplayFilter {
   private recent: Array<QuotaSample> = [];
 
   push(sample: QuotaSample): Array<QuotaSample> {
+    // A delayed observer can report an already expired week while the current
+    // week is still running. It must not replace the baseline for the next read.
+    if (this.previous?.resets_at && sample.resets_at && effectiveUsed(sample) !== null) {
+      const time = Date.parse(sample.sampled_at);
+      if (Date.parse(sample.resets_at) <= time && time < Date.parse(this.previous.resets_at)) {
+        return [];
+      }
+    }
     if (this.pending.length > 0) {
       return this.resolvePending(sample);
     }
@@ -118,8 +125,11 @@ export class StaleReplayFilter {
       return false;
     }
     if (sameResetDeadline(previous, sample)) {
+      const used = effectiveUsed(sample);
       return (
-        dropsByReplayThreshold(previous, sample) && matchesOlderReplayValue(sample, this.recent)
+        dropsByReplayThreshold(previous, sample) &&
+        ((used !== null && used > NEAR_FULL_USED_PERCENT) ||
+          matchesOlderReplayValue(sample, this.recent))
       );
     }
     return (
@@ -298,6 +308,7 @@ export function quotaSeriesKey(identity: QuotaSeriesIdentity) {
 
 export function detectQuotaReset(
   identity: QuotaSeriesIdentity,
+  window: QuotaHistoryWindow,
   prev: QuotaSample,
   curr: QuotaSample,
 ): QuotaReset | null {
@@ -306,15 +317,16 @@ export function detectQuotaReset(
   if (before === null || after === null) {
     return null;
   }
-  const reset = prev.resets_at === null ? 0 : Date.parse(prev.resets_at);
-  const scheduled = Date.parse(prev.sampled_at) < reset && reset <= Date.parse(curr.sampled_at);
-  if (!scheduled && after > before - 5) {
+  const scheduled = crossesScheduledReset(prev, curr);
+  const full = after <= NEAR_FULL_USED_PERCENT;
+  const agyWeekly = identity.source === "agy" && window === "7d";
+  if (!scheduled && (after > before - 5 || (agyWeekly && !full))) {
     return null;
   }
   return {
     ...identity,
     kind: scheduled ? "scheduled_reset" : "mid_cycle_reset",
-    reset_scope: scheduled ? null : after <= 5 ? "full" : "partial",
+    reset_scope: scheduled ? null : full ? "full" : "partial",
     window_start: prev.sampled_at,
     detected_at: curr.sampled_at,
     before_remaining_percent: effectiveRemaining(prev),

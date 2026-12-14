@@ -98,7 +98,7 @@ export function quotaHistoryFixture(
       resets.push({
         ...identity,
         kind,
-        reset_scope: kind === "mid_cycle_reset" ? "partial" : null,
+        reset_scope: kind === "mid_cycle_reset" ? "full" : null,
         window_start: timestamp(previous),
         detected_at,
         before_remaining_percent: before,
@@ -116,8 +116,8 @@ export function quotaHistoryFixture(
       point(shift + 2, 96, resetAt, week < 12 && Date.parse(timestamp(shift - 2)) >= start);
       point(shift + 24, mid && week === 0 ? 61 : 83, resetAt);
       if (mid && week === 0) {
-        reset(shift + 24, shift + 28, 61, 87, resetAt, resetAt, "mid_cycle_reset");
-        point(shift + 28, 87, resetAt, true);
+        reset(shift + 24, shift + 28, 61, 100, resetAt, resetAt, "mid_cycle_reset");
+        point(shift + 28, 100, resetAt, true);
       }
       point(shift + 48, 73, resetAt);
       if (week === 0) {
@@ -204,7 +204,7 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
         const in_progress = lookback === 0;
         const insufficient = (in_progress && scenario === "insufficient") || lookback === 5;
         const partial = lookback === 2 && pool === 2;
-        const refill =
+        const earlyReset =
           in_progress &&
           scenario === "mid-cycle" &&
           identity.source === "agy" &&
@@ -236,7 +236,7 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
           unpriced_models: partial ? ["gpt-preview-fixture"] : [],
           status: insufficient ? "insufficient_sample" : partial ? "partial" : "ok",
         };
-        if (!refill) {
+        if (!earlyReset) {
           return [interval];
         }
         return [
@@ -246,13 +246,17 @@ export function weeklyQuotaFixture(weeks: number, scenario: QuotaStory): WeeklyQ
             in_progress: false,
             used_percent: 35,
             observed_usd: price * 0.35,
+            projection_basis_ended_at: timestamp(start + 24),
+            projection_basis_percent: 35,
           },
           {
             ...interval,
             started_at: timestamp(start + 28),
-            started_by_reset: { kind: "mid_cycle_reset", reset_scope: "partial" },
-            used_percent: 29,
-            observed_usd: price * 0.29,
+            started_by_reset: { kind: "mid_cycle_reset", reset_scope: "full" },
+            used_percent: 42,
+            observed_usd: price * 0.42,
+            projection_basis_started_at: timestamp(start + 28),
+            projection_basis_percent: 42,
           },
         ];
       }).flat(),

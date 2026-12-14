@@ -59,8 +59,8 @@ async function seedSnapshotReplay(account: string, bucket: string) {
   await weeklySample(`${account}-8`, 7200, 44, { account, bucket });
 }
 
-/** A same-deadline refill that stays high instead of reverting within seconds. */
-async function seedSustainedRefill(account: string, bucket: string) {
+/** A sustained increase below the near-full threshold. */
+async function seedSustainedIncrease(account: string, bucket: string) {
   await weeklySample(`${account}-0`, 0, 72, { account, bucket });
   await weeklySample(`${account}-1`, 600, 48, { account, bucket });
   await weeklySample(`${account}-2`, 2640, 72, { account, bucket });
@@ -93,17 +93,17 @@ it("keeps the upgrade reset without splitting the new week on old deadline snaps
   });
 });
 
-it("preserves a refill above the pre-dip balance even after an old deadline reappears", async () => {
+it("recognizes a near-full reset above the pre-dip balance even after an old deadline reappears", async () => {
   const old = { reset: at(24 * 3600) };
   await weeklySample("before", 0, 1, old);
   await weeklySample("upgrade", 60, 100);
   await weeklySample("current", 600, 80);
   await weeklySample("earlier", 660, 70, old);
-  await weeklySample("refilled", 720, 90);
+  await weeklySample("refilled", 720, 95);
 
   expect(await (await get("resets")).json()).toMatchObject({
     resets: [
-      { window_start: at(660), detected_at: at(720), reset_scope: "partial" },
+      { window_start: at(660), detected_at: at(720), reset_scope: "full" },
       { detected_at: at(60), reset_scope: "full" },
     ],
   });
@@ -111,7 +111,10 @@ it("preserves a refill above the pre-dip balance even after an old deadline reap
 
 it("keeps only canonical weekly resets in the default and mid-cycle reset logs", async () => {
   await seedSnapshotReplay("agy-stale", "Gemini Models");
-  await seedSustainedRefill("agy-real", "Claude and GPT models");
+  await seedSustainedIncrease("agy-partial", "Claude and GPT models");
+  await weeklySample("before", 600, 80, { account: "agy-reset" });
+  await weeklySample("below", 1200, 94.99, { account: "agy-reset" });
+  await weeklySample("near-full", 2640, 100, { account: "agy-reset" });
   await seedQuotaObservation({
     source: "agy",
     account: "agy-short",
@@ -150,11 +153,11 @@ it("keeps only canonical weekly resets in the default and mid-cycle reset logs",
   expect(await all.json()).toMatchObject({
     resets: [
       {
-        bucket_id: "Claude and GPT models",
+        bucket_id: "Gemini Models",
         slot: "gemini-weekly",
         kind: "mid_cycle_reset",
-        reset_scope: "partial",
-        window_start: at(600),
+        reset_scope: "full",
+        window_start: at(1200),
         detected_at: at(2640),
       },
     ],
@@ -165,7 +168,7 @@ it("keeps only canonical weekly resets in the default and mid-cycle reset logs",
   expect(await midCycle.json()).toMatchObject({
     resets: [
       {
-        bucket_id: "Claude and GPT models",
+        bucket_id: "Gemini Models",
         kind: "mid_cycle_reset",
         detected_at: at(2640),
       },
@@ -186,8 +189,8 @@ it("keeps a retired account's weekly event in a longer reset range", async () =>
   for (const [index, seconds, remaining] of [
     [0, 0, 72],
     [1, 600, 48],
-    [2, 2640, 72],
-    [3, 3840, 69],
+    [2, 2640, 99],
+    [3, 3840, 96],
   ] as const) {
     await seedQuotaObservation({
       source: "agy",
@@ -237,8 +240,34 @@ it("drops snapshot-replay highs from weekly history markers and segmentation", a
   );
 });
 
-it("keeps a sustained same-deadline weekly refill in history markers and segmentation", async () => {
-  await seedSustainedRefill("agy-real", "Gemini Models");
+it("keeps delayed partial spikes out of hourly points across expired and current deadlines", async () => {
+  await weeklySample("start", 0, 82);
+  await weeklySample("baseline", 3400, 51);
+  await weeklySample("expired", 3598, 76, { reset: at(-3600) });
+  await weeklySample("delayed", 3599, 71);
+  await weeklySample("back", 3680, 51);
+  await weeklySample("low", 6960, 48);
+  await weeklySample("other-high", 7199, 68);
+  await weeklySample("continued", 7230, 47);
+
+  expect(await (await get("history?source=agy&range=7d&window=7d")).json()).toMatchObject({
+    resets: [],
+    series: [
+      {
+        points: [82, 51, 48, 47].map((remaining_percent) => ({
+          remaining_percent,
+          reset_before: false,
+        })),
+      },
+    ],
+  });
+  expect(await (await get("weekly-value?source=agy&weeks=1")).json()).toMatchObject({
+    series: [{ cycles: [{ started_at: at(0), ended_at: at(7230), used_percent: 35 }] }],
+  });
+});
+
+it("retains sustained partial increases without weekly reset markers or gaps", async () => {
+  await seedSustainedIncrease("agy-partial", "Gemini Models");
 
   const response = await get("history?source=agy&range=7d&window=7d");
   expect(response.status).toBe(200);
@@ -246,11 +275,11 @@ it("keeps a sustained same-deadline weekly refill in history markers and segment
     series: Array<{ points: Array<{ sampled_at: string; reset_before: boolean }> }>;
     resets: Array<{ kind: string; detected_at: string; window_start: string }>;
   }>();
-  expect(body.resets).toMatchObject([
-    { kind: "mid_cycle_reset", window_start: at(600), detected_at: at(2640) },
-  ]);
+  expect(body.resets).toEqual([]);
   expect(body.series[0]?.points).toEqual(
-    expect.arrayContaining([expect.objectContaining({ sampled_at: at(2640), reset_before: true })]),
+    expect.arrayContaining([
+      expect.objectContaining({ sampled_at: at(2640), reset_before: false }),
+    ]),
   );
 });
 
@@ -298,9 +327,9 @@ it("keeps a scheduled reset that lands on a previously seen percentage", async (
   });
 });
 
-it("keeps weekly valuation continuous across replays but splits on a sustained refill", async () => {
+it("keeps weekly valuation continuous across replays and sustained partial increases", async () => {
   await seedSnapshotReplay("agy-stale", "Gemini Models");
-  await seedSustainedRefill("agy-real", "Claude and GPT models");
+  await seedSustainedIncrease("agy-partial", "Claude and GPT models");
 
   const response = await get("weekly-value?source=agy&weeks=1");
   expect(response.status).toBe(200);
@@ -316,7 +345,7 @@ it("keeps weekly valuation continuous across replays but splits on a sustained r
     }>;
   }>();
   const stale = body.series.find((series) => series.bucket_id === "Gemini Models");
-  const real = body.series.find((series) => series.bucket_id === "Claude and GPT models");
+  const partial = body.series.find((series) => series.bucket_id === "Claude and GPT models");
   expect(stale?.cycles).toHaveLength(1);
   expect(stale?.cycles[0]).toMatchObject({
     started_at: at(0),
@@ -324,9 +353,7 @@ it("keeps weekly valuation continuous across replays but splits on a sustained r
     used_percent: 28,
     started_by_reset: null,
   });
-  expect(real?.cycles).toHaveLength(2);
-  expect(real?.cycles[1]?.started_by_reset).toEqual({
-    kind: "mid_cycle_reset",
-    reset_scope: "partial",
-  });
+  expect(partial?.cycles).toMatchObject([
+    { started_at: at(0), ended_at: at(7200), used_percent: 28, started_by_reset: null },
+  ]);
 });
