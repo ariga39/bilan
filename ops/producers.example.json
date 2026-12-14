@@ -5,6 +5,12 @@
     "expected_interval_seconds": 3600,
     "scopes": [{ "source": "codex", "kind": "usage_buckets" }]
   },
+  "codex-repo-host-a": {
+    "token_sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+    "display_name": "Codex repository usage (machine-a)",
+    "expected_interval_seconds": 0,
+    "scopes": [{ "source": "codex", "kind": "repo_usage_buckets" }]
+  },
   "orihsus-main": {
     "token_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
     "display_name": "orihsus (OpenCode Go)",
@@ -20,6 +26,7 @@
     "expected_interval_seconds": 0,
     "scopes": [
       { "source": "agy", "kind": "usage_buckets" },
+      { "source": "agy", "kind": "repo_usage_buckets" },
       { "source": "agy", "kind": "quota_observations" }
     ]
   },

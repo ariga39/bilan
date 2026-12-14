@@ -5,7 +5,8 @@ Personal AI consumption aggregator on Cloudflare Workers + D1. It collects multi
 and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation steps and quotas from direct push and balance snapshots from OpenRouter and DeepSeek.
 
 - Write Worker (`bilan-ingest`): scoped, replay-safe `POST /api/v1/ingest` on
-  its own HTTPS hostname, plus scheduled pull adapters, D1 writes, and
+  its own HTTPS hostname, signed `POST /api/v1/webhooks/github` events,
+  scheduled pull adapters, D1 writes, and
   per-provider failure isolation. Zero read or UI routes.
 - Read Worker (`bilan-web`): TanStack Start SSR Overview, Usage, and Quotas application
   (file routes, URL search, TanStack Query hydration) plus the read-only JSON
@@ -18,7 +19,11 @@ and AGY plus Codex quota windows pushed by `telemetre`, plus AGY workstation ste
 - Host shippers: `shippers/debitmetre.py` for Codex usage,
   `shippers/orihsus.py` for OpenCode Go usage plus quota history,
   `shippers/telemetre.py` for AGY and Codex quota history, and `shippers/agy.py` for AGY workstation steps and quota. All use the Python 3
-  standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats; AGY workstation hooks push on demand.
+  standard library only, durable cursors/outboxes, and monotonic `batch_seq`. Scheduled shippers send idle heartbeats.
+- [Workstation hooks](docs/OPERATIONS.md#codex-workstation-setup) push on demand.
+  `shippers/codex_hook.py` wakes `shippers/codex_repo.py` to attribute rollout
+  usage by repository. Codex and opt-in AGY `repo_usage_buckets` provide
+  a separate breakdown of usage already counted in platform totals.
 
 Usage values each hourly bucket using versioned D1 rates synced hourly from models.dev. The Quotas page shows remaining quota, detected resets, and implied weekly value by subscription. For AGY CLI steps and passive quota snapshots, see [workstation setup](docs/OPERATIONS.md#agy-workstation-setup).
 

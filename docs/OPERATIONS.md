@@ -23,6 +23,74 @@ Canonical design authority: [DESIGN.md](DESIGN.md). Task framing:
 | OpenRouter | Worker Cron Pull | `/api/v1/credits` | — | — |
 | DeepSeek | Worker Cron Pull | `/user/balance` | — | — |
 
+### Codex workstation setup
+
+Give each workstation its own `codex-repo-host-a` equivalent, token and persistent
+state directory. Keep `debitmetre` running for overall usage. Repository buckets
+are a separate attribution view and must never be added to those totals.
+Save a private `codex-repo.json` like this, adjusting paths for the host:
+
+```json
+{
+  "endpoint": "https://ingest.example.com/api/v1/ingest",
+  "machine": "machine-a",
+  "token_file": "~/.config/bilan-codex/token",
+  "sessions_dir": "~/.codex/sessions",
+  "min_push_interval_seconds": 60
+}
+```
+
+Point `sessions_dir` at the actual rollout directory if you use a custom
+`CODEX_HOME`. State defaults to `%LOCALAPPDATA%/bilan-codex` on Windows and
+`~/.local/state/bilan-codex` on POSIX. Override it with `state_dir`,
+`BILAN_CODEX_REPO_STATE_DIR` or `--state-dir` in increasing priority order.
+For an optional initial backfill, run
+`python shippers/codex_repo.py --config /etc/bilan/codex-repo.json --backfill --since YYYY-MM-DD`
+with a UTC date. The date applies to that run only. Subsequent unrestricted
+scans can include older rollouts.
+
+Merge these entries into the existing event arrays in `$CODEX_HOME/hooks.json`
+(normally `~/.codex/hooks.json`). Use trusted absolute paths outside project
+worktrees for Python, the installed shipper scripts and the config. Keep the
+token out of commands. Review and trust the commands in Codex via `/hooks`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /opt/bilan/shippers/codex_hook.py --config /etc/bilan/codex-repo.json --event SessionStart",
+            "commandWindows": "C:/Python312/python.exe C:/bilan/shippers/codex_hook.py --config C:/bilan/codex-repo.json --event SessionStart",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /opt/bilan/shippers/codex_hook.py --config /etc/bilan/codex-repo.json --event Stop",
+            "commandWindows": "C:/Python312/python.exe C:/bilan/shippers/codex_hook.py --config C:/bilan/codex-repo.json --event Stop",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook returns `{}` immediately. The detached shipper retries `pending.json`
+first. Stop wakes are throttled for 60 seconds after a POST attempt by default.
+SessionStart observes that cooldown only with a pending batch. For diagnostics,
+run `codex_repo.py` manually with the same config and state. Local hook errors
+appear as exception names in `codex-hook.log`.
+
 ### AGY workstation setup
 
 Use a separate producer token and machine alias per workstation. Copy the AGY entry from
@@ -37,6 +105,11 @@ AGY configuration. Use absolute, quoted script and Python paths on Windows.
 Keep the state directory across upgrades and use a separate one for each producer.
 Do not point multiple producers at synchronized copies of the same transcript directory.
 
+For repository attribution, grant `(agy, repo_usage_buckets)` first and set
+`"ship_repo_usage": true`. Set `repo_cutover_at` to a UTC timestamp if you need
+an explicit start. Review `exclude_repos` (for example `["octocat/demo-app"]`)
+and `allowed_hosts` (default `["github.com"]`) before enabling the hooks.
+
 Run `python shippers/agy.py --config <config-path> --no-heartbeat` for a manual flush.
 The first run reads existing transcripts; steps before the first account observation
 are unattributed. Later runs read new complete lines. To rescan after file changes,
@@ -44,8 +117,15 @@ add `--backfill`. A short session inside the push cooldown flushes on the next s
 
 ## 2. Two Workers, one D1 database
 
-`bilan-ingest` owns every write: `POST /api/v1/ingest` plus the scheduled
-OpenRouter/DeepSeek pullers. `bilan-web` owns every read: the read-only JSON API
+`bilan-ingest` owns every write, including `POST /api/v1/ingest`, scheduled
+balance and price pulls, and GitHub activity. Point the GitHub App at
+`POST /api/v1/webhooks/github`. Ingest verifies the raw body signature with
+`GITHUB_WEBHOOK_SECRET` and checks the owner and installation allowlists.
+The 30-minute Cron reconciles PR, review and CI state in D1 after missed events.
+Keep the App credentials and sync configuration on ingest only. See the
+[GitHub activity and repository attribution design](GITHUB_ACTIVITY_AND_REPO_ATTRIBUTION_DESIGN.md).
+
+`bilan-web` owns every read: the read-only JSON API
 and the TanStack Start SSR dashboard through the Cloudflare Vite plugin. Both
 bind the **same** D1 database, but they never share secrets.
 
@@ -57,7 +137,7 @@ Provisioning order:
    `pnpm --filter bilan-ingest exec wrangler d1 migrations apply bilan --remote`.
 3. Keep `workers_dev = false` and `preview_urls = false` in both configs.
    For upgrades, apply migration 0005 before deploying either Worker. Keep both
-   ingest cron triggers in the deployment config: `*/30 * * * *` for balances
+   ingest cron triggers in the deployment config: `*/30 * * * *` for balances and GitHub reconciliation
    and `0 * * * *` for model prices at the start of each hour.
 4. Put `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, and `INGEST_PRODUCERS_JSON`
    only on `bilan-ingest`.
@@ -102,8 +182,9 @@ placeholder hash:
 | `producer_id` | Allowed scopes |
 | :--- | :--- |
 | `debitmetre-main` | `(codex, usage_buckets)` |
+| `codex-repo-host-a` | `(codex, repo_usage_buckets)` |
 | `orihsus-main` | `(opencode, usage_buckets)`, `(opencode, quota_observations)` |
-| `agy-host-a` | `(agy, usage_buckets)`, `(agy, quota_observations)` |
+| `agy-host-a` | `(agy, usage_buckets)`, `(agy, quota_observations)`, `(agy, repo_usage_buckets)` |
 | `telemetre-quota` | `(agy, quota_observations)`, `(codex, quota_observations)` |
 
 The scopes are explicit tuples, not a source/kind Cartesian product. In
@@ -112,7 +193,7 @@ particular `telemetre-quota` must not be able to write Codex or AGY usage, and
 
 Token handling:
 
-- Use `token_file` in the AGY host config and `--token-file` for the scheduled shippers.
+- Use `token_file` in Codex and AGY host configs and `--token-file` for the scheduled shippers.
 - Store the token file as `root:bilan` mode `0640`, or `0600` owned by the
   shipper user. Never make it world-readable.
 - Put the same token on exactly one active writer for that `producer_id`.
@@ -153,7 +234,7 @@ no upstream/ingest secret. The verification commands and failure handling are in
 
 ## 5. Independent host schedules
 
-The three scheduled collectors below each run on their own timer. AGY workstations use CLI hooks. There is no central scheduler and
+The three scheduled collectors below each run on their own timer. Codex and AGY workstations use CLI hooks. There is no central scheduler and
 no manual pull step. The shipper lockfile is the single-writer guard: never run
 two timers or a manual run against the same state file at the same time.
 
