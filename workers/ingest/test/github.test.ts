@@ -10,12 +10,17 @@ beforeEach(async () => {
       "github_pending_refreshes",
       "github_webhook_deliveries",
       "sync_cursors",
+      "github_excluded_repos",
       "github_configured_owners",
     ]
       .map((t) => env.DB.prepare("delete from " + t))
       .concat(env.DB.prepare("delete from sqlite_sequence where name='github_webhook_deliveries'")),
   );
 });
+const exclusionReason = (key: string) =>
+  env.DB.prepare("select reason from github_excluded_repos where repo_key=?")
+    .bind(key)
+    .first("reason");
 const row = () => env.DB.prepare("select * from github_pull_requests").first();
 const count = () =>
   env.DB.prepare("select count(*) as n from github_pull_requests where state='OPEN'").first("n");
@@ -232,6 +237,12 @@ it("keeps a closed private PR through inventory page failure, purges it after co
   await cron();
   expect(await env.DB.prepare("select * from github_pull_requests").first()).toBeNull();
   expect(await env.DB.prepare("select * from github_repositories").first()).toBeNull();
+  expect(await exclusionReason("acme/worker-api")).toBe("revoked");
+  await post("installation_repositories", {
+    action: "added",
+    repositories_added: [{ ...repository, id: 4 }],
+  });
+  expect(await exclusionReason("acme/worker-api")).toBeNull();
 });
 it("delayed Cron hydration cannot overwrite a later pending status or dequeue its work", async () => {
   await appKey();
@@ -489,21 +500,26 @@ it("rechecks exclusions for all repositories on the next unrelated signed delive
     bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
       allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
       include_private: true,
-      exclude_repos: ["ACME/worker-api"],
+      exclude_repos: ["ACME/worker-api", "ACME/unlisted"],
     });
     await post("repository", { action: "renamed", repository: other }, "prior");
+    expect(await exclusionReason("acme/unlisted")).toBeNull();
     expect(
       await env.DB.prepare(
         "select is_excluded from github_repositories where repo_github_id=3",
       ).first("is_excluded"),
     ).toBe(0);
     await post("repository", { action: "archived", repository: other });
+    expect(await exclusionReason("acme/unlisted")).toBe("config_excluded");
     expect(
       await env.DB.prepare(
         "select is_excluded from github_repositories where repo_github_id=3",
       ).first("is_excluded"),
     ).toBe(1);
     expect(await env.DB.prepare("select * from github_pending_refreshes").first()).toBeNull();
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+    await cron();
+    expect(await exclusionReason("acme/unlisted")).toBeNull();
   } finally {
     bindings.GITHUB_SYNC_CONFIG_JSON = original;
   }

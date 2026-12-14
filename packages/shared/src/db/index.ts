@@ -45,6 +45,7 @@ export type BilanDb = ReturnType<typeof createDb>;
 export {
   githubConfiguredOwners,
   githubInstallations,
+  githubExcludedRepos,
   githubRepositories,
   githubPullRequests,
   githubPendingRefreshes,

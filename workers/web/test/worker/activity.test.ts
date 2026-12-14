@@ -4,7 +4,7 @@ import { seedUsageBucket } from "./seed";
 import { app } from "../../src/worker/app";
 beforeEach(async () => {
   await env.DB.exec(
-    "DELETE FROM repo_usage_buckets; DELETE FROM usage_buckets; DELETE FROM github_pull_requests; DELETE FROM github_repositories; DELETE FROM github_installations; DELETE FROM github_configured_owners;",
+    "DELETE FROM repo_usage_buckets; DELETE FROM usage_buckets; DELETE FROM github_pull_requests; DELETE FROM github_repositories; DELETE FROM github_installations; DELETE FROM github_configured_owners; DELETE FROM github_excluded_repos;",
   );
 });
 const summary = async (query = "") =>
@@ -27,9 +27,10 @@ it("marks optional counters partial when only one of two hours reports them", as
 });
 
 it.each(["owner", "installation"])(
-  "hides unregistered GitHub remotes with only a configured %s",
+  "masks unregistered GitHub remotes with only a configured %s",
   async (config) => {
-    const key = "acme/private-tool";
+    const key = "acme/secret-app";
+    const display = config === "owner" ? "acme/s…p" : "a…e/s…p";
     await env.DB.batch([
       config === "owner"
         ? env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(
@@ -45,18 +46,75 @@ it.each(["owner", "installation"])(
     const result = await summary();
     expect(JSON.stringify(result)).not.toContain(key);
     expect(result).toMatchObject({
-      repos: [{ repo_key: "alias:scratch" }, { repo_key: "git.example.com/acme/tool" }],
-      kpis: { attributed_estimated_usd: 3 },
-      unattributed_usage: [
-        { repo_key: "__excluded__", repo_match_kind: "excluded", unit_count: 4, estimated_usd: 4 },
+      repos: [
+        { repo_key: "alias:scratch" },
+        { repo_key: "git.example.com/acme/tool" },
+        { repo_key: "masked:" + display, full_name: display, html_url: null, is_private: true },
       ],
-      reconciliation: [{ local_attribution_share: { named_units: 3, total_local_units: 7 } }],
+      kpis: { attributed_estimated_usd: 7 },
+      unattributed_usage: [],
+      reconciliation: [{ local_attribution_share: { named_units: 7, total_local_units: 7 } }],
+    });
+    expect(await summary("&repo=masked:" + display)).toMatchObject({
+      kpis: { attributed_estimated_usd: 4 },
+      reconciliation: [{ local_attribution_share: { named_units: 7, total_local_units: 7 } }],
     });
     expect(await summary("&repo=" + key)).toMatchObject({
       kpis: { attributed_estimated_usd: null },
     });
   },
 );
+it("orders masked collisions by display key and preserves separate valuation and fleet coverage", async () => {
+  await seedUsageBucket({ bucketStart: hour(-1), unitCount: 5 });
+  await env.DB.batch([
+    env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(hour()),
+    bucket("acme/aaz", "remote", 1, "gpt-4.1"),
+    bucket("acme/alpha", "remote", 2, "gpt-4.1"),
+    bucket("acme/arena", "remote", 1, "missing"),
+    bucket("acme/arena", "remote", 3, "gpt-4.1", "agy"),
+    env.DB.prepare(
+      "update repo_usage_buckets set reasoning_counted=0,reasoning_tokens=null where model='missing'",
+    ),
+  ]);
+  expect(await summary("&repo=masked:acme/a…a")).toMatchObject({
+    repos: [
+      {
+        repo_key: "masked:acme/a…a",
+        usage: {
+          estimated_usd: 5,
+          valuation_status: "partial",
+          missing_models: ["missing"],
+          by_source: [
+            { source: "agy", unit_count: 3, estimated_usd: 3 },
+            { source: "codex", unit_count: 3, priced_units: 2, is_partial: true, estimated_usd: 2 },
+          ],
+        },
+      },
+      { repo_key: "masked:acme/a…z" },
+    ],
+    kpis: { attributed_estimated_usd: 5 },
+    reconciliation: [
+      { source: "agy", local_attribution_share: { named_units: 3, total_local_units: 3 } },
+      {
+        source: "codex",
+        local_attribution_share: { named_units: 4, total_local_units: 4 },
+        client_vs_gateway_fleet_comparison: { gateway_units: 5 },
+      },
+    ],
+  });
+});
+it("masks short and Unicode segments by code point outside configured owners", async () => {
+  await env.DB.batch([
+    env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(hour()),
+    ...["x", "ai", "abc", "🌙a", "secret-app"].map((name) => bucket("other/" + name)),
+  ]);
+  const result = await summary();
+  for (const name of ["…", "a…", "a…c", "🌙…", "s…p"]) {
+    expect(result).toMatchObject({
+      repos: expect.arrayContaining([expect.objectContaining({ repo_key: "masked:o…r/" + name })]),
+    });
+  }
+});
 it("redacts known private keys after GitHub configuration is removed", async () => {
   await seedOpen();
   await env.DB.exec(
@@ -69,9 +127,28 @@ it("redacts known private keys after GitHub configuration is removed", async () 
   });
 });
 
+it("keeps configured and purged repositories excluded alongside host exclusions", async () => {
+  await env.DB.batch([
+    env.DB.prepare("insert into github_configured_owners values('acme','org',2,?)").bind(hour()),
+    env.DB.prepare(
+      "insert into github_excluded_repos values('acme/hidden','config_excluded',?),('acme/gone','revoked',?)",
+    ).bind(hour(), hour()),
+    bucket("acme/hidden"),
+    bucket("acme/gone"),
+    bucket("__excluded__", "excluded", 1),
+  ]);
+  expect(await summary()).toMatchObject({
+    repos: [],
+    unattributed_usage: [{ repo_key: "__excluded__", unit_count: 5 }],
+    reconciliation: [{ local_attribution_share: { named_units: 0, total_local_units: 5 } }],
+  });
+});
 it("keeps usage on a recreated repository only while the replacement is visible", async () => {
   await seedOpen();
   await env.DB.batch([
+    env.DB.prepare("insert into github_excluded_repos values('acme/worker-api','revoked',?)").bind(
+      hour(),
+    ),
     bucket("acme/worker-api"),
     env.DB
       .prepare(`insert into github_repositories(repo_github_id,installation_id,repo_key,full_name,owner,name,html_url,updated_at,is_private,is_accessible)

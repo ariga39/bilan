@@ -7,7 +7,9 @@ import {
   excluded,
   excludeStored,
   health,
+  clearRestoredRepos,
   configuredOwners,
+  syncExcludedRepos,
   repoRow,
   revision,
 } from "./github-store";
@@ -44,7 +46,7 @@ async function inventory(token: string, installations: boolean) {
     return all;
   }
 }
-function purge(db: D1Database) {
+function purge(db: D1Database, now: string) {
   const revoked =
     "select repo_github_id from github_repositories join github_installations using(installation_id) where is_accessible=0 or is_excluded=1 or status!='active'";
   return [
@@ -54,7 +56,16 @@ function purge(db: D1Database) {
     db.prepare(
       `delete from github_pull_requests where repo_github_id in (${revoked}) or is_accessible=0`,
     ),
+    db
+      .prepare(`insert into github_excluded_repos(repo_key,reason,updated_at)
+      select repo_key,case when is_excluded=1 then 'config_excluded' else 'revoked' end,?
+      from github_repositories where is_private=1 and repo_github_id in (${revoked})
+      on conflict(repo_key) do update set reason=case
+        when github_excluded_repos.reason='config_excluded' or excluded.reason='config_excluded'
+        then 'config_excluded' else 'revoked' end, updated_at=excluded.updated_at`)
+      .bind(now),
     db.prepare(`delete from github_repositories where repo_github_id in (${revoked})`),
+    clearRestoredRepos(db),
     db.prepare(
       "delete from sync_cursors where producer_id in (select 'pull-github:'||installation_id from github_installations where status!='active')",
     ),
@@ -106,7 +117,7 @@ async function reconcile(
           `update github_installations set last_inventory_at=? where installation_id=? and ${gate}`,
         )
         .bind(now, id),
-      ...purge(db),
+      ...purge(db, now),
     ]);
     const result = await drain(db, id, cfg, token);
     if (result === "in_progress") {
@@ -142,11 +153,12 @@ export async function syncGithub(env: Env, now: string) {
     const rev = Number(await db.prepare("select " + revision + " as rev").first("rev"));
     await db.batch([
       ...configuredOwners(db, cfg, now),
+      ...syncExcludedRepos(db, cfg, now),
       db.prepare(
         `update github_installations set status='removed',last_full_sync_at=null where not exists(select 1 from github_configured_owners c where c.owner_login=github_installations.owner_login and c.owner_type=github_installations.owner_type and (expected_install_id is null or expected_install_id=installation_id))`,
       ),
       excludeStored(db, cfg),
-      ...purge(db),
+      ...purge(db, now),
     ]);
     const app = await jwt(env);
     const installations = (await inventory(app, true)).filter((i) => allowed(cfg, i.id, i.account));
@@ -172,7 +184,7 @@ values(?,?,?,?,?,?,?,?,?) on conflict(installation_id) do update set status=excl
           "update github_installations set status='removed',last_full_sync_at=null where sync_revision<=? and installation_id not in(select value from json_each(?))",
         )
         .bind(rev, JSON.stringify(installations.map((i) => i.id))),
-      ...purge(db),
+      ...purge(db, now),
     ]);
     const results = await Promise.allSettled(
       installations.filter((i) => !i.suspended_at).map((i) => reconcile(db, cfg, app, i, now, rev)),
