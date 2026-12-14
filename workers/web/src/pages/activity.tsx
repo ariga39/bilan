@@ -3,7 +3,7 @@ import { inputIncludingCache, prStates } from "@bilan/shared";
 import type { PRStateFilter } from "@bilan/shared";
 import { subscriptionPlugin } from "../plugins";
 import { formatCompactNumber, Card, formatAge, SelectPills, TimezoneSelect, cn } from "@bilan/ui";
-import { GitMerge, GitPullRequest, GitPullRequestClosed, ExternalLink } from "lucide-react";
+import { GitMerge, GitPullRequest, GitPullRequestClosed, ExternalLink, Lock } from "lucide-react";
 import type { ActivitySummary } from "../worker/activity";
 function Diff({ added, deleted }: { added: number | null; deleted: number | null }) {
   return (
@@ -151,7 +151,7 @@ export function Activity({
               className="rounded-full border px-3 py-1 text-xs break-all"
               onClick={() => changeRepo()}
             >
-              {repo} ×
+              {repo.replace(/^masked:/u, "")} ×
             </button>
           )}
           <SelectPills
@@ -266,7 +266,7 @@ export function Activity({
               <option value="">All repositories</option>
               {data.repos.map((r) => (
                 <option key={r.repo_key} value={r.repo_key}>
-                  {r.repo_key}
+                  {r.full_name}
                 </option>
               ))}
             </select>
@@ -536,7 +536,7 @@ function RepoReport({
   });
   const cell = (row: ActivitySummary["repos"][number]) =>
     sort.key === "repo_key"
-      ? row.repo_key
+      ? row.full_name
       : sort.key === "estimated_usd"
         ? (row.usage?.estimated_usd ?? null)
         : (row.github?.[sort.key] ?? null);
@@ -594,7 +594,7 @@ function RepoReport({
             </tr>
           </thead>
           <tbody>
-            {sorted.map(({ repo_key, github: g, usage }) => {
+            {sorted.map(({ repo_key, full_name, is_private, github: g, usage }) => {
               const active = selected === repo_key;
               return (
                 <tr
@@ -611,7 +611,14 @@ function RepoReport({
                       className="cursor-pointer hover:underline"
                       aria-pressed={active}
                     >
-                      {repo_key}
+                      {full_name}
+                      {is_private ? (
+                        <Lock
+                          role="img"
+                          aria-label="Private repository"
+                          className="ml-1 inline size-3 text-muted-foreground"
+                        />
+                      ) : null}
                     </button>
                   </th>
                   <td>

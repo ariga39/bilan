@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OpenCodeOverview } from "@bilan/opencode/ui";
 import type { QuotaSubject } from "@bilan/shared";
 
-import { RepoValuation, RepoValuationMobile } from "@/stories/Activity.stories";
+import {
+  MaskedRepo,
+  MaskedRepoMobile,
+  RepoValuation,
+  RepoValuationMobile,
+} from "@/stories/Activity.stories";
 import { AgyStates } from "@/stories/providers/agy.stories";
 import { CodexStates } from "@/stories/providers/codex.stories";
 import { DeepSeekStates } from "@/stories/providers/deepseek.stories";
@@ -417,6 +422,19 @@ it("shows repo valuation and separate token totals, sorting missing values last"
   await screen.findByText("alias:scratch ×");
   expect(screen.getAllByText("$16.00")).toHaveLength(2);
 });
+it.each([MaskedRepo, MaskedRepoMobile])(
+  "shows a private lock and friendly masked repository filters",
+  async (story) => {
+    render(<StoryRouter view="activity" scenario={story.args?.scenario ?? "empty"} />);
+    const table = within(await screen.findByRole("table", { name: "GitHub Repo Report" }));
+    const button = table.getByRole("button", { name: /acme\/s…p/ });
+    expect(within(button).getByLabelText("Private repository")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "acme/s…p" })).toBeTruthy();
+    fireEvent.click(button);
+    await screen.findByText("acme/s…p ×");
+    expect(document.body.textContent).not.toContain("masked:");
+  },
+);
 it.each([RepoValuation, RepoValuationMobile])(
   "shows split fleet coverage and exclusions in repo valuation stories",
   async (story) => {

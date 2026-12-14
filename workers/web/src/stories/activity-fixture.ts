@@ -226,7 +226,8 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
       (input.state === "draft" ? pr.is_draft : pr.state === input.state.toUpperCase()),
   );
   const merged = feed.some((p) => p.state === "MERGED") ? 1 : 0;
-  const valued = scenario === "repo-valuation";
+  const masked = scenario === "masked-repo";
+  const valued = scenario === "repo-valuation" || masked;
   const repos: ActivitySummary["repos"] = Array.from(
     new Set(allFeed.map((p) => p.repo_key)),
     (repo_key) => {
@@ -262,10 +263,10 @@ export function activityFixture(input: ActivityInput, scenario: string): Activit
   );
   if (valued) {
     repos.push({
-      repo_key: "alias:scratch",
-      full_name: "alias:scratch",
+      repo_key: masked ? "masked:acme/s…p" : "alias:scratch",
+      full_name: masked ? "acme/s…p" : "alias:scratch",
       html_url: null,
-      is_private: false,
+      is_private: masked,
       github: null,
       usage: {
         estimated_usd: 16,

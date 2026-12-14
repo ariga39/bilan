@@ -252,7 +252,7 @@ export async function readActivity(binding: Env["DB"], input: ActivityInput) {
     start,
     end,
     now,
-    githubConfigured,
+    githubConfigured ? new Set(owners.map((o) => o.owner_login)) : undefined,
     repo,
   );
   const githubRows = report.map(({ github, ...metadata }) => ({
@@ -273,9 +273,9 @@ export async function readActivity(binding: Env["DB"], input: ActivityInput) {
       .filter(([key]) => !seen.has(key))
       .map(([repo_key, usage]) => ({
         repo_key,
-        full_name: repo_key,
+        full_name: repo_key.replace(/^masked:/u, ""),
         html_url: null,
-        is_private: false,
+        is_private: repo_key.startsWith("masked:"),
         github: null,
         usage,
       })),

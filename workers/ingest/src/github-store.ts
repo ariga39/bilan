@@ -71,6 +71,24 @@ export function configuredOwners(db: D1Database, cfg: Config, now: string, guard
     ),
   ];
 }
+export function syncExcludedRepos(db: D1Database, cfg: Config, now: string, guard = "1") {
+  const keys = JSON.stringify(cfg.exclude_repos);
+  return [
+    db
+      .prepare(`delete from github_excluded_repos where ${guard} and reason='config_excluded'
+      and repo_key not in (select value from json_each(?))`)
+      .bind(keys),
+    db
+      .prepare(`insert into github_excluded_repos(repo_key,reason,updated_at)
+      select value,'config_excluded',? from json_each(?) where ${guard}
+      on conflict(repo_key,reason) do update set updated_at=excluded.updated_at`)
+      .bind(now, keys),
+  ];
+}
+export function clearRestoredRepos(db: D1Database, guard = "1") {
+  return db.prepare(`delete from github_excluded_repos where ${guard} and reason='revoked'
+    and repo_key in (select r.repo_key from ${members} where ${active})`);
+}
 export function excludeStored(db: D1Database, cfg: Config, gate = "1") {
   return db
     .prepare(`update github_repositories set is_excluded=1,sync_revision=${revision}

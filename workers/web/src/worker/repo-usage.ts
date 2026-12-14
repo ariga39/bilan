@@ -2,6 +2,7 @@ import { HOUR_MS, utcSecondIso } from "@bilan/shared";
 import {
   repoUsageBuckets as b,
   usageBuckets as g,
+  githubExcludedRepos,
   githubRepositories as r,
   githubInstallations as i,
   githubConfiguredOwners as c,
@@ -160,8 +161,23 @@ function completeInputs(rows: Array<Bucket>) {
     0,
   );
 }
+function maskSegment(segment: string) {
+  const chars = Array.from(segment);
+  if (chars.length < 2) {
+    return "…";
+  }
+  return chars.length === 2 ? `${chars[0]}…` : `${chars[0]}…${chars.at(-1)}`;
+}
+function maskGithubRepo(repoKey: string, configuredOwners: Set<string>) {
+  const [owner = "", name = ""] = repoKey.split("/");
+  return `${configuredOwners.has(owner) ? owner : maskSegment(owner)}/${maskSegment(name)}`;
+}
 function isNamed(row: { repoMatchKind: string }) {
-  return row.repoMatchKind === "remote" || row.repoMatchKind === "alias";
+  return (
+    row.repoMatchKind === "remote" ||
+    row.repoMatchKind === "alias" ||
+    row.repoMatchKind === "masked"
+  );
 }
 async function reconcile(
   db: BilanDb,
@@ -227,7 +243,7 @@ export async function readRepoUsage(
   start: string,
   end: string,
   now: Date,
-  githubConfigured: boolean,
+  configuredOwners: Set<string> | undefined,
   repo?: string,
 ) {
   const nonempty = gt(b.unitCount, 0);
@@ -239,30 +255,52 @@ export async function readRepoUsage(
   const rows = await db
     .select(columns)
     .from(b)
-    .where(and(nonempty, gte(b.bucketStart, start), lt(b.bucketStart, end)))
-    .orderBy(b.repoKey, b.source);
+    .where(and(nonempty, gte(b.bucketStart, start), lt(b.bucketStart, end)));
   const named = new Map<string, ReturnType<typeof usage>>();
   const latest = fresh?.latest ?? null;
   if (!rows.length) {
     return { named, latest, attributed: null, reconciliation: [], unattributed_usage: [] };
   }
-  // Purged private repositories leave no row. Once configured, only visible keys are safe.
-  const repositories = githubConfigured
+  const repositories = configuredOwners
     ? await db
-        .select({ key: r.repoKey })
+        .select({ key: r.repoKey, visible: sql<number>`${visibleRepository}` })
         .from(r)
-        .innerJoin(i, eq(i.installationId, r.installationId))
-        .innerJoin(c, eq(c.ownerLogin, i.ownerLogin))
-        .where(visibleRepository)
-    : await db.select({ key: r.repoKey }).from(r).where(eq(r.isPrivate, 1));
-  const keys = new Set(repositories.map((item) => item.key));
+        .leftJoin(i, eq(i.installationId, r.installationId))
+        .leftJoin(c, eq(c.ownerLogin, i.ownerLogin))
+    : await db
+        .select({ key: r.repoKey, visible: sql<number>`0` })
+        .from(r)
+        .where(eq(r.isPrivate, 1));
+  const visibleKeys = new Set<string>();
+  const tombstones = await db
+    .selectDistinct({ key: githubExcludedRepos.repoKey })
+    .from(githubExcludedRepos);
+  const excludedKeys = new Set(tombstones.map(({ key }) => key));
+  for (const { key, visible } of repositories) {
+    (visible ? visibleKeys : excludedKeys).add(key);
+  }
   for (const row of rows) {
-    const githubRemote = row.repoMatchKind === "remote" && row.repoKey.split("/").length === 2;
-    if (githubConfigured ? githubRemote && !keys.has(row.repoKey) : keys.has(row.repoKey)) {
+    if (
+      row.repoMatchKind !== "remote" ||
+      row.repoKey.split("/").length !== 2 ||
+      visibleKeys.has(row.repoKey)
+    ) {
+      continue;
+    }
+    if (excludedKeys.has(row.repoKey)) {
       row.repoKey = "__excluded__";
       row.repoMatchKind = "excluded";
+    } else if (configuredOwners) {
+      row.repoKey = "masked:" + maskGithubRepo(row.repoKey, configuredOwners);
+      row.repoMatchKind = "masked";
     }
   }
+  rows.sort(
+    (a, b) =>
+      a.repoKey.localeCompare(b.repoKey) ||
+      a.source.localeCompare(b.source) ||
+      a.model.localeCompare(b.model),
+  );
   const value = await loadRateBook(db);
   const unattributed_usage = [];
   for (const list of groups(rows, (r) => r.repoKey)) {

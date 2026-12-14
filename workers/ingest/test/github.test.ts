@@ -10,12 +10,17 @@ beforeEach(async () => {
       "github_pending_refreshes",
       "github_webhook_deliveries",
       "sync_cursors",
+      "github_excluded_repos",
       "github_configured_owners",
     ]
       .map((t) => env.DB.prepare("delete from " + t))
       .concat(env.DB.prepare("delete from sqlite_sequence where name='github_webhook_deliveries'")),
   );
 });
+const exclusionReason = (key: string) =>
+  env.DB.prepare("select reason from github_excluded_repos where repo_key=?")
+    .bind(key)
+    .first("reason");
 const row = () => env.DB.prepare("select * from github_pull_requests").first();
 const count = () =>
   env.DB.prepare("select count(*) as n from github_pull_requests where state='OPEN'").first("n");
@@ -232,6 +237,12 @@ it("keeps a closed private PR through inventory page failure, purges it after co
   await cron();
   expect(await env.DB.prepare("select * from github_pull_requests").first()).toBeNull();
   expect(await env.DB.prepare("select * from github_repositories").first()).toBeNull();
+  expect(await exclusionReason("acme/worker-api")).toBe("revoked");
+  await post("installation_repositories", {
+    action: "added",
+    repositories_added: [{ ...repository, id: 4 }],
+  });
+  expect(await exclusionReason("acme/worker-api")).toBeNull();
 });
 it("delayed Cron hydration cannot overwrite a later pending status or dequeue its work", async () => {
   await appKey();
@@ -364,6 +375,62 @@ it("keeps stale opens on partial GraphQL errors then rechecks all 51 before reco
     ).first("n"),
   ).toBe(51);
 });
+it("preserves a private revocation across a temporary configuration exclusion", async () => {
+  const original = bindings.GITHUB_SYNC_CONFIG_JSON;
+  try {
+    await appKey();
+    upstream(
+      () => empty,
+      () => Response.json({ repositories: [], total_count: 0 }),
+    );
+    await post("repository", { action: "archived" });
+    await post("repository", { action: "deleted" });
+    await cron();
+    expect(await exclusionReason("acme/worker-api")).toBe("revoked");
+    bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
+      allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
+      include_private: true,
+      exclude_repos: ["acme/worker-api"],
+    });
+    await cron();
+    expect(
+      await env.DB.prepare(
+        "select reason from github_excluded_repos where repo_key='acme/worker-api' order by reason",
+      ).raw(),
+    ).toEqual([["config_excluded"], ["revoked"]]);
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+    await cron();
+    expect(await exclusionReason("acme/worker-api")).toBe("revoked");
+  } finally {
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+  }
+});
+it("omits private PRs without recording a revocation when private sync is disabled", async () => {
+  const original = bindings.GITHUB_SYNC_CONFIG_JSON;
+  try {
+    await appKey();
+    upstream(() => ({ data: { repository: { pullRequest: node } } }));
+    await post("pull_request", { action: "opened", number: 7 });
+    expect(await row()).toMatchObject({ is_accessible: 1 });
+    bindings.GITHUB_SYNC_CONFIG_JSON = original.replace(
+      '"include_private":true',
+      '"include_private":false',
+    );
+    expect((await post("pull_request", { action: "edited", number: 7 })).status).toBe(202);
+    const stored = await env.DB.prepare(
+      "select is_accessible,is_excluded from github_repositories",
+    ).first();
+    const pr = await row();
+    upstream(() => empty);
+    await cron();
+    expect(await env.DB.prepare("select * from github_repositories").first()).toBeNull();
+    expect(await exclusionReason("acme/worker-api")).toBeNull();
+    expect(stored).toEqual({ is_accessible: 1, is_excluded: 1 });
+    expect(pr).toMatchObject({ is_accessible: 0 });
+  } finally {
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+  }
+});
 it("applies new privacy policy on the next signed event, including already queued work", async () => {
   const original = bindings.GITHUB_SYNC_CONFIG_JSON;
   try {
@@ -489,21 +556,26 @@ it("rechecks exclusions for all repositories on the next unrelated signed delive
     bindings.GITHUB_SYNC_CONFIG_JSON = JSON.stringify({
       allowed_owners: [{ login: "acme", type: "org", installation_id: 2 }],
       include_private: true,
-      exclude_repos: ["ACME/worker-api"],
+      exclude_repos: ["ACME/worker-api", "ACME/unlisted"],
     });
     await post("repository", { action: "renamed", repository: other }, "prior");
+    expect(await exclusionReason("acme/unlisted")).toBeNull();
     expect(
       await env.DB.prepare(
         "select is_excluded from github_repositories where repo_github_id=3",
       ).first("is_excluded"),
     ).toBe(0);
     await post("repository", { action: "archived", repository: other });
+    expect(await exclusionReason("acme/unlisted")).toBe("config_excluded");
     expect(
       await env.DB.prepare(
         "select is_excluded from github_repositories where repo_github_id=3",
       ).first("is_excluded"),
     ).toBe(1);
     expect(await env.DB.prepare("select * from github_pending_refreshes").first()).toBeNull();
+    bindings.GITHUB_SYNC_CONFIG_JSON = original;
+    await cron();
+    expect(await exclusionReason("acme/unlisted")).toBeNull();
   } finally {
     bindings.GITHUB_SYNC_CONFIG_JSON = original;
   }

@@ -236,8 +236,10 @@ The queue and its counts include accessible open PRs **created within the select
 
 - Read queries in `bilan-web` join `github_pull_requests` → `github_repositories` → `github_installations` → `github_configured_owners` and filter strictly to `github_installations.status = 'active'` AND `github_repositories.is_accessible = 1` AND `github_repositories.is_excluded = 0`.
 - When an installation is uninstalled/suspended, a repo is removed/transferred/deleted, or `exclude_repos` / `include_private: false` is updated, affected private metadata disappears from read responses **immediately** on the next webhook or reconciliation pass, and pending refreshes for those repos are deleted.
-- **Usage-only revoked repo names**: If a repository is marked `is_excluded = 1` or `is_accessible = 0` in `github_repositories` (while `is_private = 1`), read queries for the Repo Report also collapse any matching `repo_usage_buckets` rows into the `__excluded__` summary bucket (never re-exposing revoked private repo names via the usage-only union).
-- An explicit purge routine during reconciliation deletes PR and repo rows whose `is_accessible = 0` or `is_excluded = 1` after a short grace window (or immediately on config revocation) so revoked private titles/names do not linger indefinitely in D1.
+- Cron and accepted webhook deliveries mirror `exclude_repos` into `github_excluded_repos` as `config_excluded`, including keys never seen in inventory. They remove stale configuration entries. Duplicate deliveries cannot change this policy.
+- Before purging a private repository that lost access or whose installation became inactive, reconciliation writes a `revoked` record in the same D1 batch. The primary key `(repo_key, reason)` lets `config_excluded` and `revoked` coexist. Removing a temporary configuration exclusion preserves any revocation. Restoring access clears only the revocation. A visible replacement takes precedence over stale records for the same key.
+- Usage for repositories in `exclude_repos` (`config_excluded`) and revoked private repositories (`revoked`) stays in `__excluded__` alongside host exclusions, even after inventory cleanup. Tombstone keys stay server-side.
+- When `include_private: false` alone excludes a private repository from PR sync, the webhook hides its PRs and cancels pending refreshes while preserving repository access. Usage stays in `__excluded__` while the excluded inventory row exists. Once reconciliation removes that row, usage falls back to first/last-character masking (§4.3) because this policy creates no tombstone.
 
 ---
 
@@ -307,6 +309,10 @@ Empirically verified against local Codex rollout logs (`~/.codex/sessions/YYYY/M
 `shippers/opencode_repo.py` reads local `opencode.db` (`project`, `session`, `message`), resolves `project.worktree` / `session.directory` via `shippers/git_repo.py`, and emits cumulative `repo_usage_buckets` (`source = "opencode"`, `accounting_basis = "opencode-local-v1"`, `unit_kind = "message"`). Until configured, OpenCode Go appears in the reconciliation footer as uncollected for repo attribution (never `0`).
 
 ### 4.3 Valuation & Honest Reconciliation Rules
+
+With GitHub configured, the server rewrites two-segment GitHub remotes before grouping, sorting usage-only rows or applying the repository filter. Visible keys keep their names. After exclusions (§3.3), unlisted remotes use `masked:<display>`. Configured owner logins remain visible because coverage already lists them. Other owners and all unlisted repository names retain only the first and last Unicode code points separated by `…`. Two code points become the first plus `…`, and shorter segments become `…`. Aliases and host-qualified remotes keep their keys.
+
+The report shows masked names without the prefix, with a private indicator and no link. Only the masked key selects the group. For example, `acme/alpha` and `acme/arena` share `masked:acme/a…a` with no hash or per-repository identifier. Their usage counts as named attribution, with separate counters and pricing coverage per source, accounting basis and unit kind. Filtering changes the attributed estimate while local and gateway comparisons retain fleet-wide denominators.
 
 1. **Server-side USD valuation reuse**:
    - `bilan-web` values `repo_usage_buckets` with existing `resolveRate()` + `bucketValue()` (`packages/shared/src/valuation.ts`) against D1 `model_rates` and `model_rate_aliases` at each row's `bucket_start` (`codex-auto-review` stays excluded at `$0`).
