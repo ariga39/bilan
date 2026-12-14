@@ -102,7 +102,7 @@ function splitIntervals(
     if (used === null) {
       continue;
     }
-    const reset = interval ? detectQuotaReset(identity, interval.end, sample) : null;
+    const reset = interval ? detectQuotaReset(identity, "7d", interval.end, sample) : null;
     if (!interval || reset) {
       if (interval) {
         interval.nextReset = true;

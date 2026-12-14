@@ -222,7 +222,7 @@ async function correctedAgyWeeklyResets(
         continue;
       }
       if (previousValid !== null) {
-        const reset = detectQuotaReset(identity, previousValid, sample);
+        const reset = detectQuotaReset(identity, "7d", previousValid, sample);
         if (reset !== null) {
           resets.push(reset);
         }

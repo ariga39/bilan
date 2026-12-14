@@ -162,7 +162,7 @@ export async function getQuotaHistory(
     const time = Date.parse(sample.sampled_at);
     const valid = effectiveUsed(sample) !== null;
     const reset = run.previousValid
-      ? detectQuotaReset(run.identity, run.previousValid, sample)
+      ? detectQuotaReset(run.identity, input.window, run.previousValid, sample)
       : null;
     const boundary = reset !== null || valid !== (effectiveUsed(run.pending) !== null);
     const point = { ...sample, reset_before: reset !== null };
