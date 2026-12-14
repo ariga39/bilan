@@ -2,13 +2,13 @@
 (or BILAN_CODEX_REPO_TOKEN). Use a dedicated state directory per producer.
 """
 
-import argparse
 import json
 import os
 import sys
 from datetime import date
 from pathlib import Path
 
+from codex_local import arguments, settings
 from common import (
     MAX_PAYLOAD_BYTES,
     MAX_PAYLOAD_ROWS,
@@ -224,8 +224,7 @@ def batches(sequence, rows):
 
 
 def run(args):
-    config = load_json_file(args.config)
-    directory = Path(config["state_dir"]).expanduser()
+    config, directory = settings(args)
     state_path = directory / "state.json"
     outbox = directory / "pending.json"
 
@@ -235,33 +234,43 @@ def run(args):
             or Path(config["token_file"]).expanduser().read_text().strip()
         )
         for index in range(pending["acked"], len(pending["batches"])):
+            (directory / "last_attempt").touch()
             post_envelope(config["endpoint"], token, pending["batches"][index])
             pending["acked"] = index + 1
             atomic_write_json(outbox, pending)
         atomic_write_json(state_path, pending["next"])
         outbox.unlink()
 
+    def dirty_time():
+        try:
+            return (directory / "dirty").stat().st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    since = args.since.isoformat() if args.since else ""
     with InstanceLock(str(directory / "push.lock")):
-        pending = load_json_file(outbox)
-        if pending:
-            flush(pending)
-        state = load_json_file(state_path) or {"batch_seq": 0, "files": {}, "buckets": {}}
-        rows, changed = collect(
-            config, state, args.backfill, args.since.isoformat() if args.since else ""
-        )
-        if rows:
-            queue = list(batches(state["batch_seq"], rows))
-            state["batch_seq"] = queue[-1]["batch_seq"]
-            pending = {"batches": queue, "acked": 0, "next": state}
-            atomic_write_json(outbox, pending)
-            flush(pending)
-        elif changed:
-            atomic_write_json(state_path, state)
+        for attempt in range(3):
+            pending = load_json_file(outbox)
+            if pending:
+                flush(pending)
+            state = load_json_file(state_path) or {"batch_seq": 0, "files": {}, "buckets": {}}
+            dirty_before = dirty_time()
+            rows, changed = collect(config, state, args.backfill and attempt == 0, since)
+            if rows:
+                queue = list(batches(state["batch_seq"], rows))
+                state["batch_seq"] = queue[-1]["batch_seq"]
+                pending = {"batches": queue, "acked": 0, "next": state}
+                atomic_write_json(outbox, pending)
+                flush(pending)
+            elif changed:
+                atomic_write_json(state_path, state)
+            dirty_after = dirty_time()
+            if dirty_after is None or dirty_after == dirty_before:
+                break
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True)
+    parser = arguments(__doc__)
     parser.add_argument("--backfill", action="store_true")
     parser.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD")
     try:

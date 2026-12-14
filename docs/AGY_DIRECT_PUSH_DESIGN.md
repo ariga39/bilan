@@ -172,10 +172,17 @@ Default state directory: `~/.local/state/bilan-agy/` (Linux/macOS) or `%LOCALAPP
   },
   "unmapped_account_policy": "hash",
   "min_push_interval_seconds": 60,
+  "ship_repo_usage": true,
+  "repo_cutover_at": "2026-11-01T00:00:00Z",
+  "exclude_repos": ["octocat/demo-app"],
+  "allowed_hosts": ["github.com"],
   "statusline_output": ""
 }
 ```
 
+- `ship_repo_usage` defaults to false. Grant the producer `(agy, repo_usage_buckets)` before enabling it. These hourly step buckets provide a separate view of the same usage.
+- `repo_cutover_at` includes steps at or after the specified UTC timestamp. When omitted, the shipper saves the earliest recorded repository observation or the current time if none exists.
+- `allowed_hosts` limits remote matching to trusted Git hosts (default `["github.com"]`). `exclude_repos` groups matching keys under `__excluded__`.
 - **`email_map`**: Maps lowercase `email` to a stable `account` alias (consistent with `telemetre` and `bilan`). Raw emails are never stored in D1.
 - **`unmapped_account_policy`**:
   - `"hash"` (default): `"acct-" + sha256(email.lower())[:12]` so unexpected accounts remain distinct without leaking raw email addresses.
@@ -262,6 +269,7 @@ One producer entry per machine (disjoint shard):
     "expected_interval_seconds": 0,
     "scopes": [
       { "source": "agy", "kind": "usage_buckets" },
+      { "source": "agy", "kind": "repo_usage_buckets" },
       { "source": "agy", "kind": "quota_observations" }
     ]
   }

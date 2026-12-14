@@ -30,11 +30,13 @@ def count(n, **extra):
     )
 
 
-class CodexRepo(unittest.TestCase):
+class CodexFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.env = {**os.environ, "BILAN_CODEX_REPO_TOKEN": "test-token"}
+        self.env.pop("BILAN_CODEX_REPO_STATE_DIR", None)
         self.received = []
         self.status = 200
         test = self
@@ -42,6 +44,8 @@ class CodexRepo(unittest.TestCase):
         class Receiver(BaseHTTPRequestHandler):
             def do_POST(self):
                 test.received.append(self.rfile.read(int(self.headers["Content-Length"])))
+                if hasattr(test, "on_post"):
+                    test.on_post()
                 self.send_response(
                     200 if len(test.received) == getattr(test, "ack_at", None) else test.status
                 )
@@ -82,7 +86,7 @@ class CodexRepo(unittest.TestCase):
         script = Path(__file__).resolve().parents[1] / "codex_repo.py"
         result = subprocess.run(
             [sys.executable, str(script), "--config", str(config), *args],
-            env={**os.environ, "BILAN_CODEX_REPO_TOKEN": "test-token"},
+            env=self.env,
             capture_output=True,
             text=True,
             timeout=10,
@@ -92,6 +96,8 @@ class CodexRepo(unittest.TestCase):
     def rows(self):
         return json.loads(self.received[-1])["repo_usage_buckets"]
 
+
+class CodexRepo(CodexFixture):
     def test_full_hour_across_incremental_retry_and_backfill(self):
         self.write("a", *(count(n) for n in range(1, 11)))
         self.push()
@@ -272,3 +278,19 @@ class CodexRepo(unittest.TestCase):
         self.push("--since", "2026-11-01")
         hours = {r["bucket_start"]: r["unit_count"] for r in self.rows()}
         self.assertEqual(hours["2026-11-01T02:00:00Z"], 3)
+
+    def test_wake_during_post_includes_tail_in_same_run(self):
+        self.write("a", count(1))
+
+        def append_turn():
+            if len(self.received) == 1:
+                with (self.sessions / "a.jsonl").open("a") as rollout:
+                    rollout.write(json.dumps(count(2)) + "\n")
+                (self.root / "state/dirty").touch()
+
+        self.on_post = append_turn
+        self.push()
+        self.assertEqual(
+            [json.loads(body)["repo_usage_buckets"][0]["unit_count"] for body in self.received],
+            [1, 2],
+        )
