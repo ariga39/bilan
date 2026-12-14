@@ -6,7 +6,10 @@ import threading
 import time
 from pathlib import Path
 
-from test_codex_repo import CodexFixture, count
+if __package__:
+    from .test_codex_repo import CodexFixture, count
+else:
+    from test_codex_repo import CodexFixture, count
 
 
 class CodexHook(CodexFixture):
