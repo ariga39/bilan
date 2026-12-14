@@ -58,11 +58,10 @@ function purge(db: D1Database, now: string) {
     ),
     db
       .prepare(`insert into github_excluded_repos(repo_key,reason,updated_at)
-      select repo_key,case when is_excluded=1 then 'config_excluded' else 'revoked' end,?
-      from github_repositories where is_private=1 and repo_github_id in (${revoked})
-      on conflict(repo_key) do update set reason=case
-        when github_excluded_repos.reason='config_excluded' or excluded.reason='config_excluded'
-        then 'config_excluded' else 'revoked' end, updated_at=excluded.updated_at`)
+      select r.repo_key,'revoked',?
+      from github_repositories r join github_installations i using(installation_id)
+      where r.is_private=1 and (r.is_accessible=0 or i.status!='active')
+      on conflict(repo_key) do update set updated_at=excluded.updated_at`)
       .bind(now),
     db.prepare(`delete from github_repositories where repo_github_id in (${revoked})`),
     clearRestoredRepos(db),
