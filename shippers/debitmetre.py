@@ -163,6 +163,8 @@ def _canonical_record(raw: bytes) -> Optional[dict[str, Any]]:
         return None
     if record.get("schema_version") != 1 or record.get("kind") != "request":
         return None
+    if _failed_without_usage(record):
+        return None
     try:
         parse_utc_timestamp(record.get("timestamp"))
     except ValueError:
@@ -189,8 +191,6 @@ def _accumulate_record(
     *,
     by_account: bool = True,
 ) -> None:
-    if _failed_without_usage(record):
-        return
     account = record.get("account_hash") if by_account else None
     key = (
         hour,
@@ -775,6 +775,8 @@ def run_once(
                 timeout,
                 quiet,
             )
+        state["cursor"] = extent
+        _save_state(state_path, state)
         return True
 
     active_hour = state["active_hour"]

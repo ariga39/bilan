@@ -715,6 +715,15 @@ class DebitmetreShipperTests(unittest.TestCase):
         self.assertEqual(state["batch_seq"], 1)
         self.assertEqual(state["cursor"], 0)
 
+    def test_rejections_alone_advance_the_cursor_without_a_disabled_heartbeat(self) -> None:
+        self.write_records([
+            dict(audit_record("2026-11-01T10:05:00Z", usage=None, model=None),
+                 outcome="upstream_error", upstream_status=405),
+        ])
+        self.assert_ok(self.run_cli(extra=["--no-heartbeat"]))
+        self.assertEqual(self.ingest.snapshot_requests(), [])
+        self.assertEqual(self.read_state()["cursor"], os.path.getsize(self.usage_path))
+
     def test_idle_heartbeat_can_be_disabled_without_moving_data_age(self) -> None:
         self.write_records([audit_record("2026-11-01T10:05:00Z")])
         self.assert_ok(self.run_cli())
