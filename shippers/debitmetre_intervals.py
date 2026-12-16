@@ -78,6 +78,7 @@ if __package__:
         ACCOUNT_HASH,
         TOKEN_COLUMNS,
         _add_token,
+        _failed_without_usage,
         _label_model,
         _new_accumulator,
         _token_value,
@@ -96,6 +97,7 @@ else:
         ACCOUNT_HASH,
         TOKEN_COLUMNS,
         _add_token,
+        _failed_without_usage,
         _label_model,
         _new_accumulator,
         _token_value,
@@ -509,6 +511,8 @@ def _scan(
             if latest is None or timestamp > latest:
                 latest = timestamp
 
+            if _failed_without_usage(record):
+                continue
             account = record.get("account_hash")
             if not isinstance(account, str) or ACCOUNT_HASH.fullmatch(account) is None:
                 unattributed += 1

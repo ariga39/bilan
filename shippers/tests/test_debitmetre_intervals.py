@@ -253,6 +253,8 @@ class ReplayCase(unittest.TestCase):
                 audit_record("2026-12-01T10:15:00Z", "evt-at-start"),
                 audit_record("2026-12-01T10:15:01Z", "evt-start-plus-one"),
                 audit_record("2026-12-01T10:30:00Z", "evt-mid"),
+                audit_record("2026-12-01T10:31:00Z", "evt-rejected", usage=None,
+                             outcome="upstream_error", upstream_status=405),
                 audit_record("2026-12-01T10:59:59Z", "evt-first-hour-end"),
                 audit_record("2026-12-01T11:00:00Z", "evt-next-hour"),
                 audit_record("2026-12-01T11:44:59Z", "evt-before-end"),
