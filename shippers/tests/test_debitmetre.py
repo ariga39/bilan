@@ -578,6 +578,23 @@ class DebitmetreShipperTests(unittest.TestCase):
         self.assertEqual(second_buckets[(hour, "machine-a", "gpt-5", "high")]["input_tokens"], 200)
         self.assertEqual(second_buckets[(hour, "machine-a", "gpt-5", "high")]["input_counted"], 3)
 
+    def test_counts_only_meterable_requests_on_push_and_backfill(self) -> None:
+        self.write_records([
+            dict(audit_record("2026-11-01T00:01:00Z", usage=None, model=None),
+                 outcome="upstream_error", upstream_status=405),
+            dict(audit_record("2026-11-01T00:02:00Z", usage=None),
+                 outcome="transport_error", upstream_status=None),
+            audit_record("2026-11-01T00:03:00Z", usage=None),
+            dict(audit_record("2026-11-01T00:04:00Z"), outcome="client_cancelled"),
+        ])
+        for args in ([], ["--backfill"]):
+            self.assert_ok(self.run_cli(extra=args))
+            rows = self.ingest.snapshot_requests()[-1]["payload"]["usage_buckets"]
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual((row["unit_count"], row["coverage_gaps"]), (2, 1))
+            self.assertEqual((row["input_tokens"], row["input_counted"]), (100, 1))
+
     def test_preserves_utc_hours_for_utc_plus_8_month_slicing(self) -> None:
         self.write_records(
             [

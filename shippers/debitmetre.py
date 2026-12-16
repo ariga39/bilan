@@ -13,7 +13,7 @@ maps its facts onto bilan's unified ``usage_buckets`` Push contract:
     effort          = AuditRecord.reasoning_effort (or "" when not declared)
     bucket_start    = the complete touched UTC hour
     unit_kind       = "request"
-    unit_count      = accepted audit records in the bucket
+    unit_count      = requests excluding unmetered upstream and transport errors
     coverage_gaps   = records missing one or more mapped token fields
 
 Token columns are summed independently; a field absent from every record in a
@@ -174,6 +174,14 @@ def _record_hour(record: dict[str, Any]) -> str:
     return utc_hour_start(parse_utc_timestamp(record["timestamp"]))
 
 
+def _failed_without_usage(record: dict[str, Any]) -> bool:
+    # A rejected handshake (e.g. HTTP 405) never reached inference. Keep
+    # successful or interrupted responses with missing counters as gaps.
+    return record.get("usage") is None and record.get("outcome") in (
+        "upstream_error", "transport_error"
+    )
+
+
 def _accumulate_record(
     groups: Dict[BucketKey, Dict[str, Any]],
     hour: str,
@@ -181,6 +189,8 @@ def _accumulate_record(
     *,
     by_account: bool = True,
 ) -> None:
+    if _failed_without_usage(record):
+        return
     account = record.get("account_hash") if by_account else None
     key = (
         hour,
