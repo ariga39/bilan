@@ -117,6 +117,10 @@ def capture(config, state, tick):
         if not isinstance(tick.get("quota"), dict) or not tick["quota"]:
             return
         windows = quota_windows(tick["quota"], tick)
+        deadlines = [w["resets_at"] for w in windows if w["resets_at"]]
+        sampled_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not windows or (deadlines and max(deadlines) <= sampled_at):
+            return
         fingerprint = hashlib.sha256(
             canonical_json_bytes(
                 [(w["slot"], w["remaining_percent"], w["resets_at"]) for w in windows]
@@ -124,12 +128,24 @@ def capture(config, state, tick):
         ).hexdigest()
         path = state / "last_quota.json"
         last = load_json_file(path) or {}
-        if not windows or last.get(account) == fingerprint:
+        previous = last.get(account, {})
+        if isinstance(previous, str):
+            previous = {"latest": previous}
+        conversations = previous.setdefault("conversations", {})
+        if conversation:
+            if conversations.get(conversation) == fingerprint:
+                return
+            # Remember even a shared initial reading before another session advances.
+            conversations[conversation] = fingerprint
+        if previous.get("latest") == fingerprint:
+            if conversation:
+                last[account] = previous
+                atomic_write_json(path, last)
             return
         sample = {
             "sample_id": now.isoformat() + "-" + fingerprint[:16] + "-" + account,
             "account": account,
-            "sampled_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "sampled_at": sampled_at,
             "source": "agy",
             "observer_machine": config["machine"],
             "status": "ok",
@@ -140,7 +156,8 @@ def capture(config, state, tick):
             spool.write(canonical_json_bytes(sample) + b"\n")
             spool.flush()
             os.fsync(spool.fileno())
-        last[account] = fingerprint
+        previous["latest"] = fingerprint
+        last[account] = previous
         atomic_write_json(path, last)
 
 

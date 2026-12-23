@@ -13,7 +13,6 @@ import { QUOTA_SOURCES } from "../../plugins";
 export const DAY_MS = 86_400_000;
 export type QuotaSample = Omit<QuotaHistoryPoint, "reset_before">;
 
-const REPLAY_LOOKBACK_MS = 2 * 60 * 60_000;
 const REPLAY_REVERT_MS = 10 * 60_000;
 const REPLAY_DROP_PP = 5;
 const REPLAY_EPSILON = 1e-6;
@@ -58,19 +57,6 @@ function returnedToBaseline(sample: QuotaSample, baseline: QuotaSample): boolean
   return used !== null && baselineUsed !== null && used >= baselineUsed - REPLAY_EPSILON;
 }
 
-function matchesOlderReplayValue(sample: QuotaSample, recent: ReadonlyArray<QuotaSample>): boolean {
-  const time = Date.parse(sample.sampled_at);
-  return recent.some((older) => {
-    const olderTime = Date.parse(older.sampled_at);
-    return (
-      olderTime < time &&
-      time - olderTime <= REPLAY_LOOKBACK_MS &&
-      sameResetDeadline(older, sample) &&
-      sameRemaining(older, sample)
-    );
-  });
-}
-
 /**
  * AGY weekly readings from different observers can briefly jump back up.
  * A near-full jump might be a reset, so require an exact earlier reading
@@ -82,7 +68,7 @@ export class StaleReplayFilter {
   private pendingSince = 0;
   private previous: QuotaSample | null = null;
   private superseded: QuotaSample | null = null;
-  private recent: Array<QuotaSample> = [];
+  private nearFullReadings = new Set<number>();
 
   push(sample: QuotaSample): Array<QuotaSample> {
     // A delayed observer can report an already expired week while the current
@@ -125,11 +111,11 @@ export class StaleReplayFilter {
       return false;
     }
     if (sameResetDeadline(previous, sample)) {
-      const used = effectiveUsed(sample);
+      const remaining = effectiveRemaining(sample);
       return (
         dropsByReplayThreshold(previous, sample) &&
-        ((used !== null && used > NEAR_FULL_USED_PERCENT) ||
-          matchesOlderReplayValue(sample, this.recent))
+        remaining !== null &&
+        (remaining < 100 - NEAR_FULL_USED_PERCENT || this.nearFullReadings.has(remaining))
       );
     }
     return (
@@ -155,6 +141,17 @@ export class StaleReplayFilter {
       !crossesScheduledReset(first, sample)
     ) {
       if (sameResetDeadline(sample, first) && sameRemaining(sample, first)) {
+        this.pending.push(sample);
+        return [];
+      }
+      // An active observer can still be slightly behind the baseline on its
+      // first read. Wait for confirmation within the original ten minutes.
+      if (
+        sameResetDeadline(first, baseline) &&
+        sameResetDeadline(sample, baseline) &&
+        !returnedToBaseline(sample, baseline) &&
+        !dropsByReplayThreshold(baseline, sample)
+      ) {
         this.pending.push(sample);
         return [];
       }
@@ -190,16 +187,17 @@ export class StaleReplayFilter {
     ) {
       this.superseded = this.previous;
     }
-    this.previous = sample;
-    const time = Date.parse(sample.sampled_at);
-    this.recent.push(sample);
-    while (this.recent.length > 0) {
-      const oldest = this.recent[0];
-      if (!oldest || time - Date.parse(oldest.sampled_at) <= REPLAY_LOOKBACK_MS) {
-        break;
-      }
-      this.recent.shift();
+    if (
+      this.previous &&
+      (!sameResetDeadline(this.previous, sample) || crossesScheduledReset(this.previous, sample))
+    ) {
+      this.nearFullReadings.clear();
     }
+    const remaining = effectiveRemaining(sample);
+    if (remaining !== null && remaining >= 100 - NEAR_FULL_USED_PERCENT) {
+      this.nearFullReadings.add(remaining);
+    }
+    this.previous = sample;
   }
 }
 
