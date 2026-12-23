@@ -124,7 +124,21 @@ def capture(config, state, tick):
         ).hexdigest()
         path = state / "last_quota.json"
         last = load_json_file(path) or {}
-        if not windows or last.get(account) == fingerprint:
+        if not windows:
+            return
+        previous = last.get(account, {})
+        if isinstance(previous, str):
+            previous = {"latest": previous}
+        conversations = previous.setdefault("conversations", {})
+        if conversation:
+            if conversations.get(conversation) == fingerprint:
+                return
+            # Remember even a shared initial reading before another session advances.
+            conversations[conversation] = fingerprint
+        if previous.get("latest") == fingerprint:
+            if conversation:
+                last[account] = previous
+                atomic_write_json(path, last)
             return
         sample = {
             "sample_id": now.isoformat() + "-" + fingerprint[:16] + "-" + account,
@@ -140,7 +154,8 @@ def capture(config, state, tick):
             spool.write(canonical_json_bytes(sample) + b"\n")
             spool.flush()
             os.fsync(spool.fileno())
-        last[account] = fingerprint
+        previous["latest"] = fingerprint
+        last[account] = previous
         atomic_write_json(path, last)
 
 

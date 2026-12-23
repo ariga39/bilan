@@ -63,6 +63,29 @@ class AgyDirectPush(unittest.TestCase):
         self.assertEqual(samples[-1]["windows"][0]["remaining_percent"], 40)
         self.assertIsNone(samples[-1]["windows"][1]["resets_at"])
 
+    def test_idle_conversation_cannot_republish_unchanged_quota_after_another_advances(self):
+        def report(conversation, remaining):
+            self.cli("agy_statusline", {
+                "email": "a@example.test",
+                "conversation_id": conversation,
+                "quota": {"gemini-weekly": {
+                    "remaining_fraction": remaining,
+                    "reset_time": "2099-01-01T00:00:00Z",
+                }},
+            })
+
+        report("active", 0.98)
+        report("idle", 0.98)
+        report("active", 0.42)
+        report("idle", 0.98)
+        report("active", 0.42)
+        report("idle", 0.39)
+        lines = (self.state / "quota_spool.jsonl").read_text().splitlines()
+        self.assertEqual(
+            [json.loads(line)["windows"][0]["remaining_percent"] for line in lines],
+            [98, 42, 39],
+        )
+
     def receiver(self, *responses):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

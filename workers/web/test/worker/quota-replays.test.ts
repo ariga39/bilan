@@ -12,6 +12,21 @@ const get = (path: string) => app.request(`https://bilan.example/api/v1/quotas/$
 
 beforeEach(clearDatabase);
 
+it("keeps one AGY week when an idle session repeats yesterday's near-full snapshot", async () => {
+  await weeklySample("early", -86_400, 98);
+  await weeklySample("current", 0, 42);
+  await weeklySample("idle", 60, 98);
+  await weeklySample("active", 120, 39);
+
+  expect(await (await get("resets")).json()).toMatchObject({ resets: [] });
+  expect(await (await get("history?source=agy&range=7d&window=7d")).json()).toMatchObject({
+    resets: [],
+  });
+  expect(await (await get("weekly-value?source=agy&weeks=1")).json()).toMatchObject({
+    series: [{ cycles: [{ started_at: at(-86_400), ended_at: at(120), used_percent: 59 }] }],
+  });
+});
+
 async function weeklySample(
   sampleId: string,
   seconds: number,
