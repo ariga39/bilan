@@ -148,6 +148,7 @@ Implementers **must** handle these four behaviors observed during live `agy` v1.
 4. **Quota cache lag & whole-snapshot deduplication in `statusLine`**:
    - Immediately after a turn finishes, `statusLine.quota` may still carry the previous cached fraction until the CLI refreshes in the background.
    - Because `bilan-web` renders quota cards strictly from the **single latest valid observation** per `(source, account)`, omitting unchanged windows would make them disappear from the card.
+   - When a snapshot has dated windows and all their deadlines have passed at capture, skip it after recording account attribution. Ignore epoch sentinels. The dashboard also excludes these snapshots from latest valid selection while retaining the latest attempt.
    - Compare the entire normalized snapshot of (slot, remaining_percent, resets_at) tuples with the last reading for this account and conversation. Ignore unchanged callbacks even when another conversation has advanced the account. Remember a conversation's first reading even if it matches the account's latest snapshot.
    - Emit all windows together only when the account snapshot changes. Without a conversation ID, use account-level deduplication alone. Keep conversation identifiers local. sampled_at records the callback time, not a provider refresh time.
 

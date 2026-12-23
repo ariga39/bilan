@@ -12,10 +12,25 @@ const get = (path: string) => app.request(`https://bilan.example/api/v1/quotas/$
 
 beforeEach(clearDatabase);
 
+it("keeps the last live AGY snapshot when later callbacks only carry expired deadlines", async () => {
+  await weeklySample("live", 0, 1);
+  await weeklySample("expired", 3600, 74, { reset: at(-86_400) });
+  const response = await app.request("https://bilan.example/api/v1/quotas", {}, env);
+  expect(await response.json()).toMatchObject({
+    subjects: [
+      {
+        latest_valid: { sampled_at: at(0), windows: [{ remaining_percent: 1 }] },
+        latest_attempt: { sampled_at: at(3600) },
+      },
+    ],
+  });
+});
+
 it("keeps one AGY week when an idle session repeats yesterday's near-full snapshot", async () => {
   await weeklySample("early", -86_400, 98);
   await weeklySample("current", 0, 42);
   await weeklySample("idle", 60, 98);
+  await weeklySample("slightly-higher", 90, 42.04);
   await weeklySample("active", 120, 39);
 
   expect(await (await get("resets")).json()).toMatchObject({ resets: [] });

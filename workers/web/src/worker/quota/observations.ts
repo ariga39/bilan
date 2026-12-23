@@ -144,6 +144,17 @@ export class StaleReplayFilter {
         this.pending.push(sample);
         return [];
       }
+      // An active observer can still be slightly behind the baseline on its
+      // first read. Wait for confirmation within the original ten minutes.
+      if (
+        sameResetDeadline(first, baseline) &&
+        sameResetDeadline(sample, baseline) &&
+        !returnedToBaseline(sample, baseline) &&
+        !dropsByReplayThreshold(baseline, sample)
+      ) {
+        this.pending.push(sample);
+        return [];
+      }
       if (
         sameResetDeadline(sample, baseline) &&
         returnedToBaseline(sample, baseline) &&

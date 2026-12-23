@@ -18,6 +18,7 @@ import { and, asc, desc, eq, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { dashboardAccountLabels, projectQuotaOverview } from "../dashboard-accounts";
+import { observationWindowJoin, sampledEpoch } from "./observations";
 import type { Env } from "../types";
 
 const PASSIVE_STALE_AFTER_SECONDS = 24 * 60 * 60;
@@ -161,6 +162,12 @@ function attemptView(row: AttemptRow, nowMs: number): QuotaAttempt {
 }
 
 async function loadLatestValidRows(database: BilanDb) {
+  // A cached callback can carry only expired windows alongside undated pools.
+  // Compare against capture time so genuine historical observations stay valid.
+  const lastDeadline = database
+    .select({ deadline: sql<number>`max(unixepoch(${windows.resetsAt}, 'subsec'))` })
+    .from(windows)
+    .where(and(observationWindowJoin, sql`unixepoch(${windows.resetsAt}) > 0`));
   const assessed = database.$with("assessed").as(
     database
       .select({
@@ -179,7 +186,13 @@ async function loadLatestValidRows(database: BilanDb) {
         is_anomaly: anomalyExpression().as("is_anomaly"),
       })
       .from(observations)
-      .where(eq(observations.status, "ok")),
+      .where(
+        and(
+          eq(observations.status, "ok"),
+          sql`CASE WHEN ${observations.source} = 'agy'
+          THEN coalesce((${lastDeadline}) > ${sampledEpoch}, 1) ELSE 1 END`,
+        ),
+      ),
   );
   const latestValid = database.$with("latest_valid").as(
     database

@@ -117,6 +117,10 @@ def capture(config, state, tick):
         if not isinstance(tick.get("quota"), dict) or not tick["quota"]:
             return
         windows = quota_windows(tick["quota"], tick)
+        deadlines = [w["resets_at"] for w in windows if w["resets_at"]]
+        sampled_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not windows or (deadlines and max(deadlines) <= sampled_at):
+            return
         fingerprint = hashlib.sha256(
             canonical_json_bytes(
                 [(w["slot"], w["remaining_percent"], w["resets_at"]) for w in windows]
@@ -124,8 +128,6 @@ def capture(config, state, tick):
         ).hexdigest()
         path = state / "last_quota.json"
         last = load_json_file(path) or {}
-        if not windows:
-            return
         previous = last.get(account, {})
         if isinstance(previous, str):
             previous = {"latest": previous}
@@ -143,7 +145,7 @@ def capture(config, state, tick):
         sample = {
             "sample_id": now.isoformat() + "-" + fingerprint[:16] + "-" + account,
             "account": account,
-            "sampled_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "sampled_at": sampled_at,
             "source": "agy",
             "observer_machine": config["machine"],
             "status": "ok",

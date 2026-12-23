@@ -86,6 +86,23 @@ class AgyDirectPush(unittest.TestCase):
             [98, 42, 39],
         )
 
+    def test_expired_snapshot_does_not_refresh_quota_or_lose_account_attribution(self):
+        tick = {
+            "email": "a@example.test",
+            "conversation_id": "idle",
+            "quota": {
+                "gemini-weekly": {"remaining_fraction": 0.74, "reset_time": "2001-01-01T00:00:00Z"},
+                "3p-weekly": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
+            },
+        }
+        self.cli("agy_statusline", tick)
+        self.assertTrue((self.state / "account_timeline.json").exists())
+        self.assertFalse((self.state / "quota_spool.jsonl").exists())
+        tick["quota"]["gemini-weekly"]["reset_time"] = "2099-01-01T00:00:00Z"
+        self.cli("agy_statusline", tick)
+        sample = json.loads((self.state / "quota_spool.jsonl").read_text())
+        self.assertEqual(len(sample["windows"]), 2)
+
     def receiver(self, *responses):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
