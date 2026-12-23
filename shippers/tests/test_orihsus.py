@@ -466,6 +466,51 @@ class OrihsusShipperTests(unittest.TestCase):
 
     # -- audit.jsonl -> identity usage -----------------------------------
 
+    def test_same_caller_can_use_two_upstream_keys_and_have_unattributed_requests(self):
+        self.write_audit([
+            dict(audit_record("2026-11-26T14:05:00Z", gateway_key="legacy",
+                              request_id=str(i), output_tokens=i), key_fingerprint=fp)
+            for i, fp in enumerate(["a" * 12, "b" * 12, "a" * 12, None, "not-a-fingerprint"], 1)
+        ])
+        self.assert_ok(self.run_cli())
+        rows = self.ingest.snapshot_requests()[0]["payload"]["usage_buckets"]
+        self.assertEqual(
+            sorted((r["actor_id"], r["account"], r["unit_count"], r["output_tokens"]) for r in rows),
+            [("legacy", "a" * 12, 2, 4), ("legacy", "b" * 12, 1, 2), ("legacy", "default", 2, 9)],
+        )
+
+    def test_upgrade_replaces_legacy_totals_once_and_keeps_unresolved_usage(self):
+        hour = "2026-11-26T14:00:00Z"
+        records = [
+            dict(audit_record("2026-11-26T14:01:00Z"), key_fingerprint="a" * 12),
+            dict(audit_record("2026-11-26T14:02:00Z", model="other"), key_fingerprint=None),
+            dict(audit_record("2026-11-26T14:03:00Z", model="other"), key_fingerprint="b" * 12),
+        ]
+        # Leave only one slot before the first two-row replacement.
+        records.extend(
+            dict(audit_record("2026-11-26T14:00:00Z", model=f"base-{i}"), key_fingerprint=None)
+            for i in range(499)
+        )
+        size = self.write_audit(records)
+        info = os.stat(self.audit_path)
+        with open(self.state_path, "w", encoding="utf-8") as handle:
+            json.dump({
+                "version": 4, "producer_id": "orihsus-main", "batch_seq": 1,
+                "audit_cursor": size, "audit_file_id": [info.st_dev, info.st_ino],
+                "audit_active_hour": hour, "audit_active_hour_offset": 0,
+                "usage_cursors": {}, "usage_files": {}, "pending": None,
+            }, handle)
+        self.assert_ok(self.run_cli())
+        self.assert_ok(self.run_cli())
+        chunks = [req["payload"]["usage_buckets"] for req in self.ingest.snapshot_requests()]
+        self.assertEqual([len(chunk) for chunk in chunks if chunk], [499, 4])
+        rows = [r for chunk in chunks for r in chunk if not r["model"].startswith("base-")]
+        self.assertEqual(
+            sorted((r["model"], r["account"], r["unit_count"]) for r in rows),
+            [("deepseek-chat", "a" * 12, 1), ("deepseek-chat", "default", 0),
+             ("other", "b" * 12, 1), ("other", "default", 1)],
+        )
+
     def test_audit_usage_is_grouped_by_gateway_identity_with_nullable_tokens(self) -> None:
         hour = "2026-11-26T14:00:00Z"
         self.write_audit(
@@ -1412,7 +1457,7 @@ class OrihsusShipperTests(unittest.TestCase):
         self.assertEqual(self.read_state()["usage_cursors"]["2026-11-26"], truncated_size)
 
     def test_legacy_v3_state_keeps_sequence_pending_and_cursors(self) -> None:
-        self.write_audit([audit_record("2026-11-26T14:05:00.000Z")])
+        self.write_audit([dict(audit_record("2026-11-26T14:05:00.000Z"), key_fingerprint="a" * 12)])
         path = self.write_usage(
             "2026-11-26",
             [
@@ -1452,11 +1497,16 @@ class OrihsusShipperTests(unittest.TestCase):
         self.assert_ok(self.run_cli())
 
         requests = self.ingest.snapshot_requests()
-        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(requests), 2)
         self.assertEqual(requests[0]["payload"], payload)
+        replay = requests[1]["payload"]
+        self.assertEqual(replay["batch_seq"], 9)
+        self.assertEqual(replay["quota_observations"], [])
+        self.assertEqual({r["account"]: r["unit_count"] for r in replay["usage_buckets"]},
+                         {"a" * 12: 1, "default": 0})
         state = self.read_state()
         self.assertEqual(state["version"], 4)
-        self.assertEqual(state["batch_seq"], 8)
+        self.assertEqual(state["batch_seq"], 9)
         self.assertEqual(state["audit_cursor"], audit_size)
         self.assertEqual(state["usage_cursors"], {"2026-11-26": usage_size})
         self.assertIsNone(state["pending"])

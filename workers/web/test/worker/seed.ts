@@ -48,6 +48,7 @@ export async function seedProducer(input: {
 
 export async function seedUsageBucket(input: {
   bucketStart: string;
+  account?: string;
   producerId?: string;
   source?: string;
   actorId?: string;
@@ -80,11 +81,12 @@ export async function seedUsageBucket(input: {
       uncached_tokens, uncached_counted, cache_write_tokens, cache_write_counted,
       output_tokens, output_counted, reasoning_tokens, reasoning_counted,
       accounting_basis, source_version, batch_seq, updated_at
-    ) VALUES (?, ?, 'default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'test', ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'test', ?, ?)`,
   )
     .bind(
       input.producerId ?? "debitmetre-main",
       input.source ?? "codex",
+      input.account ?? "default",
       input.actorKind ?? "machine",
       input.actorId ?? "machine-a",
       input.model ?? "gpt-5",
