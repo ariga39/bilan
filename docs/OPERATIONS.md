@@ -244,6 +244,24 @@ two timers or a manual run against the same state file at the same time.
 | `host-b` | `orihsus.py` | `audit.jsonl` + `usage/` | 5 minutes |
 | `host-c` | `telemetre.py` | centre quota SQLite (read-only) | 15 minutes |
 
+AGY workstations can also schedule a one-shot refresh while idle.
+
+```sh
+python shippers/agy_refresh.py --config <config-path> --agy <agy-executable>
+```
+
+Run as the signed-in user, sharing the same state directory as the hooks. Use a
+different minute on each machine (for example, hourly at :13 and :41).
+Disable overlapping runs and skip missed starts to avoid synchronized catch-up.
+The timer is optional. Removing it leaves normal status line capture enabled.
+
+The refresh checks `agy login --status` on both sides of `agy usage --json`
+(verified with AGY 1.6.2). Only the currently signed-in account is eligible.
+A changed identity or incomplete response aborts capture. The host maps email
+locally, queues changed snapshots with origin `agy-usage`, and flushes the
+regular outbox without a heartbeat. The timestamp is the local observation
+time. An unchanged reading does not advance quota freshness.
+
 Templates live under [`ops/systemd/`](../ops/systemd/). They use synthetic
 paths (`/opt/bilan`, `/var/lib/bilan/host-a`, `/etc/bilan`) and do **not**
 install anything. A cron alternative is in

@@ -72,8 +72,8 @@ And each model turn in `transcript.jsonl` writes a `PLANNER_RESPONSE` line with 
 ### Compliance & Safety Boundaries (Antigravity Terms Section 6)
 
 This design strictly stays within officially supported, unmodified `agy` interfaces:
-- Uses only `statusLine` (`settings.json`), `SessionStart` / `Stop` hooks (`hooks.json`), and local `transcript.jsonl` files.
-- Reads only AGY callback payloads and transcript records. Retains and transmits allowlisted usage and quota fields. OAuth tokens, cookies, keychain entries and prompt text are outside the collection contract.
+- Supports optional scheduled refreshes via the official agy login status and usage commands alongside `statusLine` (`settings.json`), `SessionStart` / `Stop` hooks (`hooks.json`), and local `transcript.jsonl` files.
+- Reads AGY callback payloads, official command output and transcript records. Retains and transmits allowlisted usage and quota fields. OAuth tokens, cookies, keychain entries and prompt text are outside the collection contract.
 - **Never** probes undocumented local Language Server RPCs or DevTools/CDP ports.
 - **Never** spawns periodic background `agy -p /usage` polls by default (zero extra backend load).
 - Raw `email` from `statusLine` is mapped locally to a user-defined `account` alias (or hashed/unattributed fallback) before leaving the host.
@@ -338,7 +338,7 @@ Window key normalization from `statusLine.quota`:
 - `remaining_percent` is the finite fraction clamped to [0, 1], multiplied by 100 and rounded to four decimal places. Missing or invalid fractions give `null`. A clamped value carries `out_of_range: true` in the window metadata.
 - `used_percent` is always `null`.
 - `resets_at`: `reset_time` if valid RFC3339 and `> 1970-01-01T00:00:00Z`, else `null` (epoch zero means window not yet triggered).
-- `meta_json`: bounded JSON with `{"origin": "agy-statusline", "plan_tier": ..., "agy_version": ...}`.
+- `meta_json` contains `origin`, `plan_tier` and `agy_version`. The origin is `agy-statusline` for passive callbacks and `agy-usage` for explicit CLI refreshes.
 
 ---
 
