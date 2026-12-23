@@ -144,13 +144,13 @@ export class StaleReplayFilter {
         this.pending.push(sample);
         return [];
       }
-      // An active observer can still be slightly behind the baseline on its
-      // first read. Wait for confirmation within the original ten minutes.
+      // A missing reading or small lag cannot confirm a replay. Keep the
+      // original deadline and preserve gaps even if the high is discarded.
       if (
         sameResetDeadline(first, baseline) &&
         sameResetDeadline(sample, baseline) &&
-        !returnedToBaseline(sample, baseline) &&
-        !dropsByReplayThreshold(baseline, sample)
+        (effectiveUsed(sample) === null ||
+          (!returnedToBaseline(sample, baseline) && !dropsByReplayThreshold(baseline, sample)))
       ) {
         this.pending.push(sample);
         return [];
@@ -160,10 +160,11 @@ export class StaleReplayFilter {
         returnedToBaseline(sample, baseline) &&
         (sameResetDeadline(first, baseline) || dropsByReplayThreshold(first, sample))
       ) {
+        const gaps = this.pending.filter((point) => effectiveUsed(point) === null);
         this.pending = [];
         this.baseline = null;
         this.accept(sample);
-        return [sample];
+        return [...gaps, sample];
       }
     }
     // Preserve ambiguous or sustained changes.

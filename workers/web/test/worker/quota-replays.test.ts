@@ -45,7 +45,7 @@ it("keeps one AGY week when an idle session repeats yesterday's near-full snapsh
 async function weeklySample(
   sampleId: string,
   seconds: number,
-  remaining: number,
+  remaining: number | null,
   options: {
     account?: string;
     bucket?: string;
@@ -63,7 +63,7 @@ async function weeklySample(
         bucketId: options.bucket ?? "Gemini Models",
         slot: options.slot ?? "gemini-weekly",
         remainingPercent: remaining,
-        usedPercent: 100 - remaining,
+        usedPercent: remaining === null ? null : 100 - remaining,
         resetsAt: options.reset ?? deadline,
         windowDurationMins:
           options.slot === undefined || options.slot === "gemini-weekly" ? 10_080 : null,
@@ -248,6 +248,29 @@ it("keeps a retired account's weekly event in a longer reset range", async () =>
         bucket_id: "Gemini Models",
         kind: "mid_cycle_reset",
         detected_at: oldAt(2640),
+      },
+    ],
+  });
+});
+
+it("retains a missing weekly reading between a replay and its confirmation", async () => {
+  await weeklySample("early", 0, 99);
+  await weeklySample("baseline", 60, 40);
+  await weeklySample("replay", 120, 99);
+  await weeklySample("missing", 180, null);
+  await weeklySample("confirmed", 240, 39);
+
+  expect(await (await get("history?source=agy&range=7d&window=7d")).json()).toMatchObject({
+    resets: [],
+    series: [
+      {
+        points: expect.arrayContaining([
+          expect.objectContaining({
+            sampled_at: at(180),
+            remaining_percent: null,
+            used_percent: null,
+          }),
+        ]),
       },
     ],
   });
