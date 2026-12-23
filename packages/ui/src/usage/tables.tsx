@@ -38,6 +38,7 @@ import {
   estimateValue,
   formatCoverageTag,
   formatMetric,
+  groupBreakdownRows,
   isAggregatePartial,
   meteredCaption,
   overallCoverageBasis,
@@ -110,7 +111,7 @@ export function TokenCell({
   );
 }
 
-type View = "Detail" | "By machine" | "By model";
+type View = "Detail" | "By machine" | "By model" | "By API token";
 
 function TreeLabel({ row, actor }: { row: TableRow<BreakdownNode>; actor: string }) {
   const node = row.original;
@@ -180,7 +181,7 @@ function DetailTable({
         : buildBreakdownTree(group.rows, view === "By model" ? "model" : "actor"),
     [group.rows, view],
   );
-  const actor = actorLabel(group.rows[0]?.actor_kind ?? "");
+  const actor = view === "By API token" ? "API token" : actorLabel(group.rows[0]?.actor_kind ?? "");
   const label = `Usage breakdown for ${sourceLabel(group.source, group.account, presentations?.(group.source))} · ${group.accountingBasis} · ${group.unitKind}`;
   const hasTokens = group.rows.some((row) => TOKEN_COLUMNS.some((col) => row[col.value] !== null));
   const tokenCols = hasTokens ? TOKEN_COLUMNS : [];
@@ -416,7 +417,22 @@ export function RollingBreakdown({
   mode: NumberMode;
   presentations?: UsagePresentationResolver | undefined;
 }) {
-  const [view, setView] = useState<View>("By machine");
+  const [selected, setView] = useState<View>("By machine");
+  const hasIdentities = groups.some((group) =>
+    group.rows.some((row) => row.actor_kind === "identity"),
+  );
+  const view = selected === "By API token" && !hasIdentities ? "By machine" : selected;
+  const visibleGroups = useMemo(() => {
+    if (view !== "By API token") {
+      return groups;
+    }
+    const rows = groups.flatMap((group) =>
+      group.rows
+        .filter((row) => row.actor_kind === "identity")
+        .map((row) => ({ ...row, account: null })),
+    );
+    return groupBreakdownRows(rows, presentations);
+  }, [groups, presentations, view]);
   return (
     <Card className="min-w-0 gap-3 py-4">
       <CardHeader className="px-4 pb-0">
@@ -433,7 +449,11 @@ export function RollingBreakdown({
 
           <SelectPills
             label="Breakdown view"
-            values={["By machine", "By model", "Detail"]}
+            values={
+              hasIdentities
+                ? ["By machine", "By API token", "By model", "Detail"]
+                : ["By machine", "By model", "Detail"]
+            }
             current={view}
             onChange={setView}
           />
@@ -447,7 +467,7 @@ export function RollingBreakdown({
           </div>
         ) : (
           <div className="space-y-3" role="group" aria-label="Rolling breakdown summary">
-            {groups.map((group) => {
+            {visibleGroups.map((group) => {
               const metered = groupMeteredCaption(group, presentations);
               const accent = sourceAccent(group.source, presentations);
               const estimate = estimateValue(group.rows);
