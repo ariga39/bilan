@@ -103,6 +103,54 @@ class AgyDirectPush(unittest.TestCase):
         sample = json.loads((self.state / "quota_spool.jsonl").read_text())
         self.assertEqual(len(sample["windows"]), 2)
 
+    def fake_agy(self, second="a@example.test"):
+        script = self.root / "fake.py"
+        script.write_text(
+            """import json, sys
+from pathlib import Path
+seen = Path(__file__).with_suffix('.seen')
+if sys.argv[1:] == ['login', '--status']:
+    email = SECOND if seen.exists() else 'a@example.test'
+    print(f'Signed in as {email} (Google OAuth).')
+elif sys.argv[1:] == ['usage', '--json']:
+    seen.touch()
+    buckets = [dict(id=k, remaining_fraction=0.42, reset_time='2099-01-01T00:00:00Z')
+               for k in ['gemini-5h','gemini-weekly','3p-5h','3p-weekly']]
+    print(json.dumps(dict(status='SUCCESS', command=dict(name='usage',
+          data=dict(groups=[dict(buckets=buckets)])))))
+else:
+    sys.exit(1)
+""".replace("SECOND", repr(second))
+        )
+        if os.name == "nt":
+            exe = self.root / "agy.cmd"
+            exe.write_text(f'@echo off\n"{sys.executable}" "{script}" %*\n')
+        else:
+            exe = self.root / "agy"
+            exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+            exe.chmod(0o700)
+        return str(exe)
+
+    def test_refresh_reports_current_account_without_an_active_conversation(self):
+        received = self.receiver()
+        self.cli("agy_refresh", None, "--agy", self.fake_agy())
+        self.assertEqual(len(received), 1)
+        self.assertNotIn(b"@example.test", received[0])
+        sample, = json.loads(received[0])["quota_observations"]
+        self.assertEqual(sample["account"], "pro-a")
+        self.assertEqual(len(sample["windows"]), 4)
+        self.assertEqual(sample["windows"][0]["remaining_percent"], 42)
+        self.assertEqual(json.loads(sample["windows"][0]["meta_json"])["origin"], "agy-usage")
+        self.assertFalse((self.state / "account_timeline.json").exists())
+
+    def test_refresh_rejects_account_switch_during_query(self):
+        received = self.receiver()
+        result = self.cli("agy_refresh", None, "--agy", self.fake_agy("b@example.test"), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("@example.test", result.stderr)
+        self.assertEqual(received, [])
+        self.assertFalse((self.state / "quota_spool.jsonl").exists())
+
     def receiver(self, *responses):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

@@ -26,7 +26,7 @@ BUCKETS = {
 }
 
 
-def quota_windows(quota, tick):
+def quota_windows(quota, tick, origin):
     windows = []
     for slot, raw in sorted(quota.items()):
         if not isinstance(raw, dict) or not slot or len(slot) > 64:
@@ -34,7 +34,7 @@ def quota_windows(quota, tick):
         bucket, minutes = BUCKETS.get(slot, (slot, None))
         fraction = raw.get("remaining_fraction")
         meta = {
-            "origin": "agy-statusline",
+            "origin": origin,
             "agy_version": str(tick.get("version", ""))[:80],
             "plan_tier": str(tick.get("plan_tier", ""))[:128],
         }
@@ -64,7 +64,7 @@ def quota_windows(quota, tick):
     return windows
 
 
-def capture(config, state, tick):
+def capture(config, state, tick, *, origin="agy-statusline"):
     email = str(tick.get("email") or "").strip().lower()
     conversation = tick.get("conversation_id")
     cwd = tick.get("cwd")
@@ -116,7 +116,7 @@ def capture(config, state, tick):
                 atomic_write_json(path, timeline)
         if not isinstance(tick.get("quota"), dict) or not tick["quota"]:
             return
-        windows = quota_windows(tick["quota"], tick)
+        windows = quota_windows(tick["quota"], tick, origin)
         deadlines = [w["resets_at"] for w in windows if w["resets_at"]]
         sampled_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         if not windows or (deadlines and max(deadlines) <= sampled_at):

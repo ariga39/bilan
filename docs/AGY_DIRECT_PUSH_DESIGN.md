@@ -72,8 +72,8 @@ And each model turn in `transcript.jsonl` writes a `PLANNER_RESPONSE` line with 
 ### Compliance & Safety Boundaries (Antigravity Terms Section 6)
 
 This design strictly stays within officially supported, unmodified `agy` interfaces:
-- Uses only `statusLine` (`settings.json`), `SessionStart` / `Stop` hooks (`hooks.json`), and local `transcript.jsonl` files.
-- Reads only AGY callback payloads and transcript records. Retains and transmits allowlisted usage and quota fields. OAuth tokens, cookies, keychain entries and prompt text are outside the collection contract.
+- Supports optional scheduled refreshes via the official agy login status and usage commands alongside `statusLine` (`settings.json`), `SessionStart` / `Stop` hooks (`hooks.json`), and local `transcript.jsonl` files.
+- Reads AGY callback payloads, official command output and transcript records. Retains and transmits allowlisted usage and quota fields. OAuth tokens, cookies, keychain entries and prompt text are outside the collection contract.
 - **Never** probes undocumented local Language Server RPCs or DevTools/CDP ports.
 - **Never** spawns periodic background `agy -p /usage` polls by default (zero extra backend load).
 - Raw `email` from `statusLine` is mapped locally to a user-defined `account` alias (or hashed/unattributed fallback) before leaving the host.
