@@ -23,6 +23,16 @@ Canonical design authority: [DESIGN.md](DESIGN.md). Task framing:
 | OpenRouter | Worker Cron Pull | `/api/v1/credits` | — | — |
 | DeepSeek | Worker Cron Pull | `/user/balance` | — | — |
 
+### OpenCode Go downstream usage
+
+In Usage → Rolling breakdown, select **By API token** to group requests by
+the downstream `gateway_key` name across upstream Go accounts. Expand a name
+to see its models. Only identity-based usage appears in this view.
+To distinguish clients, assign each a separate named entry in orihsus
+`gateway_keys`. The shared `gateway_token` appears as `legacy`. Historical
+requests under that name cannot be split by client. Token secrets are never
+needed by bilan for this grouping.
+
 ### Codex workstation setup
 
 Give each workstation its own `codex-repo-host-a` equivalent, token and persistent

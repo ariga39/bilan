@@ -298,6 +298,42 @@ describe("Token usage dashboard section", () => {
     expect(screen.getAllByRole("columnheader", { name: "Effort" })).toHaveLength(2);
   });
 
+  it("groups downstream API tokens across upstream accounts and preserves the account view", () => {
+    const base = usage.rows[2]!;
+    const rows = [
+      usage.rows[0]!,
+      { ...base, account: "Go#1" },
+      { ...base, account: "Go#2" },
+      { ...base, account: "Go#2", actor_id: "desktop-key" },
+    ];
+    render(
+      <UsageSection
+        presentations={usagePresentation}
+        range={{ ...buildPopulatedRange("UTC", "24h"), rows }}
+        timezone="Asia/Shanghai"
+        onTimezoneChange={() => undefined}
+      />,
+    );
+    const summary = within(screen.getByRole("group", { name: "Rolling breakdown summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "By API token" }));
+    const table = within(
+      summary.getByLabelText("Usage breakdown for OpenCode Go · orihsus-audit-v1 · request"),
+    );
+    expect(summary.queryByText(/Go#|machine-a/u)).toBeNull();
+    expect(table.getByText("API token / Model")).toBeTruthy();
+    const laptop = within(table.getByRole("row", { name: /laptop-key/u }));
+    expect(laptop.getByText("4")).toBeTruthy();
+    expect(laptop.getByText("240")).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /desktop-key/u })).getByText("120")).toBeTruthy();
+    fireEvent.click(table.getByRole("button", { name: "Expand laptop-key" }));
+    expect(
+      within(table.getByRole("row", { name: /deepseek-chat/u })).getByText("240"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "By machine" }));
+    expect(summary.getAllByText("laptop-key")).toHaveLength(2);
+    expect(summary.getByText("machine-a")).toBeTruthy();
+  });
+
   it("separates platform rolling breakdowns with partial counters and without Today or Daily charts", () => {
     render(
       <UsageSection

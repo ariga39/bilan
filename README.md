@@ -282,6 +282,10 @@ B3 adds the `orihsus` shipper and two read surfaces:
   (status `200` with no model, selected key, caller key, upstream attempt,
   outcome, or token counter) are excluded, while errors, canceled streams, and
   unclassified records remain visible in `unit_count` / `coverage_gaps`.
+  The upstream `key_fingerprint` identifies the account displayed as `Go#N`.
+  Unresolved `default` rows retain their usage with a null public account.
+  Choose **By API token** to combine accounts by downstream `gateway_key`
+  and expand each caller to inspect its models.
 - Per-key quota history from `usage/YYYY-MM-DD.jsonl`. Each key fingerprint is
   its own `(source, account)` subject, and only the single latest valid
   observation (`status = 'ok'` and `time_anomaly IS NULL`) supplies current
