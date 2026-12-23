@@ -24,7 +24,7 @@ Mapping onto bilan's unified Push contract
 Usage buckets (``audit.jsonl``)::
 
     source          = "opencode"
-    account         = "default"
+    account         = key_fingerprint (or "default" when no key is known)
     actor_kind      = "identity"
     actor_id        = AuditRecord.gateway_key (or "unknown" when null)
     model           = AuditRecord.model (or "unknown" when null)
@@ -96,6 +96,8 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
+from itertools import groupby
+from operator import itemgetter
 from typing import Any, Dict, Iterable, Optional
 
 if __package__:
@@ -281,12 +283,21 @@ def _record_hour(record: dict[str, Any]) -> str:
     return utc_hour_start(parse_utc_timestamp(record["timestamp"]))
 
 
+AuditGroups = Dict[tuple[str, str, str, str], Dict[str, Any]]
+
+
 def _accumulate_audit_record(
-    groups: Dict[tuple[str, str, str], Dict[str, Any]],
+    groups: AuditGroups,
     hour: str,
     record: dict[str, Any],
 ) -> None:
-    key = (hour, _identity(record.get("gateway_key")), _model(record.get("model")))
+    fingerprint = record.get("key_fingerprint")
+    account = (
+        fingerprint
+        if isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{12}", fingerprint)
+        else "default"
+    )
+    key = (hour, _identity(record.get("gateway_key")), _model(record.get("model")), account)
     accumulator = groups.get(key)
     if accumulator is None:
         accumulator = _new_audit_accumulator()
@@ -312,13 +323,13 @@ def _accumulate_audit_record(
 
 
 def _rows_from_audit_groups(
-    groups: Dict[tuple[str, str, str], Dict[str, Any]],
+    groups: AuditGroups,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for (hour, actor_id, model), accumulator in sorted(groups.items()):
+    for (hour, actor_id, model, account), accumulator in sorted(groups.items()):
         row: Dict[str, Any] = {
             "source": SOURCE,
-            "account": "default",
+            "account": account,
             "actor_kind": "identity",
             "actor_id": actor_id,
             "model": model,
@@ -349,7 +360,7 @@ def aggregate_audit_records(
     metadata reads are excluded; a metadata-only hour yields a zero tombstone.
     """
 
-    groups: Dict[tuple[str, str, str], Dict[str, Any]] = {}
+    groups: AuditGroups = {}
     for record in records:
         hour = _record_hour(record)
         if touched_hours is not None and hour not in touched_hours:
@@ -372,8 +383,8 @@ def _aggregate_audit_window(
     start: int,
     extent: int,
     touched_hours: Optional[set[str]] = None,
-    groups: Optional[Dict[tuple[str, str, str], Dict[str, Any]]] = None,
-) -> tuple[Dict[tuple[str, str, str], Dict[str, Any]], Dict[str, int]]:
+    groups: Optional[AuditGroups] = None,
+) -> tuple[AuditGroups, Dict[str, int]]:
     groups = groups if groups is not None else {}
     first_offsets: Dict[str, int] = {}
     for line_start, _line_end, raw in iter_log_lines(audit_path, start, extent):
@@ -461,7 +472,7 @@ def _iter_archive_records(
 
 
 def _accumulate_archive_groups(
-    groups: Dict[tuple[str, str, str], Dict[str, Any]],
+    groups: AuditGroups,
     archives: Iterable[tuple[int, str, str, bool]],
     hours: Optional[set[str]] = None,
 ) -> Optional[str]:
@@ -480,14 +491,21 @@ def _scan_retained_audit(
     audit_path: str,
     archives: Iterable[tuple[int, str, str, bool]],
     extent: int,
+    replace_legacy: bool = False,
 ) -> tuple[list[dict[str, Any]], Optional[str], Optional[str], int]:
     """Combine every retained generation with the active log."""
 
-    groups: Dict[tuple[str, str, str], Dict[str, Any]] = {}
+    groups: AuditGroups = {}
     archive_hour = _accumulate_archive_groups(groups, archives)
     groups, first_offsets = _aggregate_audit_window(
         audit_path, 0, extent, None, groups
     )
+    if replace_legacy:
+        # The old account key covered all upstream keys. Replace it with only
+        # the unresolved requests, or an empty bucket if all were attributed.
+        for hour, actor, model, account in list(groups):
+            if account != "default":
+                groups.setdefault((hour, actor, model, "default"), _new_audit_accumulator())
     active_hour = max(first_offsets) if first_offsets else None
     active_offset = first_offsets[active_hour] if active_hour is not None else 0
     return (
@@ -836,6 +854,7 @@ def _load_state(state_path: str, producer_id: str) -> Dict[str, Any]:
             "version": STATE_VERSION,
             "producer_id": producer_id,
             "batch_seq": 0,
+            "audit_by_key": True,
             "audit_cursor": 0,
             "audit_active_hour": None,
             "audit_active_hour_offset": 0,
@@ -1139,26 +1158,28 @@ def _ship_work(
         cursor_updates = {}
         return True
 
+    # Sorted audit rows for one old bucket must commit together, including
+    # the replacement for its default account.
+    for _, group in groupby(audit_rows, itemgetter("bucket_start", "actor_id", "model")):
+        replacement = list(group)
+        if len(replacement) > MAX_PAYLOAD_ROWS:
+            raise ShipperError("one audit bucket exceeds the per-batch key limit")
+        if used + len(replacement) > MAX_PAYLOAD_ROWS and not flush():
+            return False, sent_any
+        usage_chunk.extend(replacement)
+        audit_index += len(replacement)
+        used += len(replacement)
+
     quota_iter = iter(quota_items)
     pending_item: Optional[tuple[Optional[dict[str, Any]], str, int]] = None
     quota_done = False
     while True:
-        if audit_index < len(audit_rows) and used < MAX_PAYLOAD_ROWS:
-            usage_chunk.append(audit_rows[audit_index])
-            audit_index += 1
-            used += 1
-            continue
         if pending_item is None and not quota_done:
             try:
                 pending_item = next(quota_iter)
             except StopIteration:
                 quota_done = True
         if pending_item is None:
-            if audit_index < len(audit_rows):
-                # The quota stream is exhausted but audit rows still need room.
-                if not flush():
-                    return False, sent_any
-                continue
             break
         observation, day, line_end = pending_item
         if observation is None or observation["sample_id"] in seen:
@@ -1227,9 +1248,10 @@ def run_once(
 
     archive_hour = state.get("audit_archive_hour")
     archives_changed = archive_fingerprint != state.get("audit_archives", [])
-    if archives_changed:
+    replace_legacy = not state.get("audit_by_key") and state["batch_seq"] > 0
+    if archives_changed or replace_legacy:
         usage_rows, archive_hour, active_hour, active_offset = _scan_retained_audit(
-            audit_path, archives, extent
+            audit_path, archives, extent, replace_legacy
         )
         _verify_scan_snapshot(audit_path, archive_fingerprint, identity, extent)
         audit_after: Optional[Dict[str, Any]] = {
@@ -1262,7 +1284,8 @@ def run_once(
     if not ok:
         return False
     # Persist the scan boundary only after the absolute rows are acknowledged.
-    if archives_changed:
+    if archives_changed or not state.get("audit_by_key"):
+        state["audit_by_key"] = True
         state["audit_archives"] = archive_fingerprint
         state["audit_archive_hour"] = archive_hour
         _save_state(state_path, state)

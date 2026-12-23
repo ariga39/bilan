@@ -41,7 +41,10 @@ describe("client provider descriptors", () => {
   it("keeps existing labels, accents, and coverage behavior for known and unknown sources", () => {
     expect(sourceLabel("codex", "ChatGPT#1", usagePresentation("codex"))).toBe("Codex · ChatGPT#1");
     expect(sourceLabel("agy", "Google#1", usagePresentation("agy"))).toBe("AGY · Google#1");
-    expect(sourceLabel("opencode", "Go#1", usagePresentation("opencode"))).toBe("OpenCode Go");
+    expect(sourceLabel("opencode", "Go#1", usagePresentation("opencode"))).toBe(
+      "OpenCode Go · Go#1",
+    );
+    expect(sourceLabel("opencode", null, usagePresentation("opencode"))).toBe("OpenCode Go");
     expect(sourceLabel("future-source", "public", usagePresentation("future-source"))).toBe(
       "future-source",
     );
