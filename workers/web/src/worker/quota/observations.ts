@@ -68,6 +68,7 @@ export class StaleReplayFilter {
   private pendingSince = 0;
   private previous: QuotaSample | null = null;
   private superseded: QuotaSample | null = null;
+  private beforeRefill: QuotaSample | null = null;
   private nearFullReadings = new Set<number>();
 
   push(sample: QuotaSample): Array<QuotaSample> {
@@ -111,6 +112,9 @@ export class StaleReplayFilter {
       return false;
     }
     if (sameResetDeadline(previous, sample)) {
+      if (dropsByReplayThreshold(sample, previous)) {
+        return this.beforeRefill !== null && sameRemaining(sample, this.beforeRefill);
+      }
       const remaining = effectiveRemaining(sample);
       return (
         dropsByReplayThreshold(previous, sample) &&
@@ -144,20 +148,24 @@ export class StaleReplayFilter {
         this.pending.push(sample);
         return [];
       }
+      const replayedLow =
+        sameResetDeadline(first, baseline) && dropsByReplayThreshold(first, baseline);
       // A missing reading or small lag cannot confirm a replay. Keep the
       // original deadline and preserve gaps even if the high is discarded.
       if (
         sameResetDeadline(first, baseline) &&
         sameResetDeadline(sample, baseline) &&
         (effectiveUsed(sample) === null ||
-          (!returnedToBaseline(sample, baseline) && !dropsByReplayThreshold(baseline, sample)))
+          (!replayedLow &&
+            !returnedToBaseline(sample, baseline) &&
+            !dropsByReplayThreshold(baseline, sample)))
       ) {
         this.pending.push(sample);
         return [];
       }
       if (
         sameResetDeadline(sample, baseline) &&
-        returnedToBaseline(sample, baseline) &&
+        (replayedLow ? sameRemaining(sample, baseline) : returnedToBaseline(sample, baseline)) &&
         (sameResetDeadline(first, baseline) || dropsByReplayThreshold(first, sample))
       ) {
         const gaps = this.pending.filter((point) => effectiveUsed(point) === null);
@@ -178,7 +186,8 @@ export class StaleReplayFilter {
   }
 
   private accept(sample: QuotaSample): void {
-    if (effectiveUsed(sample) === null) {
+    const used = effectiveUsed(sample);
+    if (used === null) {
       return;
     }
     if (
@@ -193,6 +202,13 @@ export class StaleReplayFilter {
       (!sameResetDeadline(this.previous, sample) || crossesScheduledReset(this.previous, sample))
     ) {
       this.nearFullReadings.clear();
+      this.beforeRefill = null;
+    } else if (
+      this.previous &&
+      used <= NEAR_FULL_USED_PERCENT &&
+      dropsByReplayThreshold(this.previous, sample)
+    ) {
+      this.beforeRefill = this.previous;
     }
     const remaining = effectiveRemaining(sample);
     if (remaining !== null && remaining >= 100 - NEAR_FULL_USED_PERCENT) {
