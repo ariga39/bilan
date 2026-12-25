@@ -42,6 +42,24 @@ it("keeps one AGY week when an idle session repeats yesterday's near-full snapsh
   });
 });
 
+it("keeps one weekly reset when a callback briefly repeats the pre-reset balance", async () => {
+  await weeklySample("before", 0, 2);
+  await weeklySample("reset", 3600, 100);
+  await weeklySample("steady", 7200, 100);
+  await weeklySample("stale", 7430, 2);
+  await weeklySample("back", 7434, 100);
+  await weeklySample("active", 8000, 99);
+
+  const resets = [{ detected_at: at(3600), kind: "mid_cycle_reset" }];
+  expect(await (await get("resets")).json()).toMatchObject({ resets });
+  expect(await (await get("history?source=agy&range=7d&window=7d")).json()).toMatchObject({
+    resets,
+  });
+  expect(await (await get("weekly-value?source=agy&weeks=1")).json()).toMatchObject({
+    series: [{ cycles: [{}, { started_at: at(3600), ended_at: at(8000), used_percent: 1 }] }],
+  });
+});
+
 async function weeklySample(
   sampleId: string,
   seconds: number,
