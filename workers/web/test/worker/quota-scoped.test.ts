@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 import { app } from "../../src/worker/app";
 import { quotaHistoryPage } from "../../src/worker/quota/history";
-import { correctedAgySamples } from "../../src/worker/quota/resets";
+import { weeklyResetSamples } from "../../src/worker/quota/resets";
 import { clearDatabase, seedQuotaObservation } from "./seed";
 
 const get = (path: string) => app.request(`https://bilan.example/api/v1/quotas/${path}`, {}, env);
@@ -87,6 +87,47 @@ it("scopes history to the requested window and keeps exact reset and null bounda
   });
 });
 
+it("reports the first observed consumption deadline after weekly refills without crossing rollovers", async () => {
+  await clearDatabase();
+  const base = Date.now() - 3_600_000;
+  const at = (minute: number) => new Date(base + minute * 60_000).toISOString();
+  for (const source of ["agy", "codex"] as const) {
+    for (const [minute, used, deadline] of [
+      [0, 25, 30],
+      [1, 0, 30],
+      [2, 0, 30],
+      [3, 1, source === "agy" ? 90 : 30],
+      [4, 20, 10],
+      [5, 0, 10],
+      [11, 3, 90],
+    ] as const) {
+      await seedQuotaObservation({
+        source,
+        account: "account-a",
+        sampleId: source + minute,
+        sampledAt: at(minute),
+        windows: [{ slot: "weekly", bucketId: "pool", usedPercent: used, resetsAt: at(deadline) }],
+      });
+    }
+  }
+  expect(await (await get("resets?midCycleOnly=true")).json()).toMatchObject({
+    resets: [
+      { source: "agy", detected_at: at(5), first_consumption: null },
+      { source: "codex", detected_at: at(5), first_consumption: null },
+      {
+        source: "agy",
+        after_resets_at: at(30),
+        first_consumption: { sampled_at: at(3), resets_at: at(90) },
+      },
+      {
+        source: "codex",
+        after_resets_at: at(30),
+        first_consumption: { sampled_at: at(3), resets_at: at(30) },
+      },
+    ],
+  });
+});
+
 it("uses the source/status/time index for a 90d history query", async () => {
   const query = quotaHistoryPage(
     createDb(env.DB),
@@ -107,7 +148,11 @@ it("uses the source/status/time index for a 90d history query", async () => {
 });
 
 it("uses the source/status/time index for the corrected weekly AGY reset query", async () => {
-  const query = correctedAgySamples(createDb(env.DB), { range: "7d" }, new Date()).toSQL();
+  const query = weeklyResetSamples(
+    createDb(env.DB),
+    { range: "7d", source: "agy" },
+    new Date(),
+  ).toSQL();
   const { results } = await env.DB.prepare("EXPLAIN QUERY PLAN " + query.sql)
     .bind(...query.params)
     .all<{ detail: string }>();

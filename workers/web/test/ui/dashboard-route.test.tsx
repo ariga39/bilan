@@ -713,6 +713,64 @@ it("uses the selected account's available windows and hides the single-window se
   expect(screen.queryByRole("group", { name: "Quota window" })).toBeNull();
 });
 
+it("shows weekly deadline evidence for Google and ChatGPT mid-cycle events", async () => {
+  const reset = {
+    source: "agy",
+    account: "Google#1",
+    bucket_id: "Gemini Models",
+    slot: "gemini-weekly",
+    kind: "mid_cycle_reset" as const,
+    reset_scope: "full" as const,
+    window_start: "2026-01-01T00:00:00Z",
+    detected_at: "2026-01-01T01:00:00Z",
+    before_remaining_percent: 86.4,
+    after_remaining_percent: 100,
+    before_resets_at: "2026-01-05T00:00:00Z",
+    after_resets_at: "2026-01-05T00:00:00.000Z",
+  };
+  const source = {
+    ...scopedSource(),
+    quotaResets: async () => ({
+      generated_at: FIXED_NOW,
+      resets: [
+        {
+          ...reset,
+          first_consumption: {
+            sampled_at: "2026-01-01T01:30:00Z",
+            resets_at: reset.after_resets_at,
+          },
+        },
+        {
+          ...reset,
+          account: "Google#2",
+          first_consumption: {
+            sampled_at: "2026-01-01T01:30:00Z",
+            resets_at: "2026-01-08T01:30:00Z",
+          },
+        },
+        {
+          ...reset,
+          source: "codex",
+          account: "ChatGPT#1",
+          bucket_id: "codex",
+          slot: "weekly",
+          after_resets_at: "2026-01-08T01:00:00Z",
+        },
+      ],
+    }),
+  };
+  const { router, queryClient } = createRouterFor(source, "/quotas/resets", "tz=UTC");
+  rendered(router, queryClient);
+  const table = await screen.findByRole("region", { name: "Reset events table" });
+  expect(
+    within(table).getByRole("row", { name: /Google#1.*Same deadline at first use/u }),
+  ).toBeTruthy();
+  expect(
+    within(table).getByRole("row", { name: /Google#2.*Deadline moved later at first use.*Jan 8/u }),
+  ).toBeTruthy();
+  expect(within(table).getByRole("row", { name: /ChatGPT#1.*Deadline moved later/u })).toBeTruthy();
+});
+
 it("opens the standalone reset log with only the bounded 7d reset query", async () => {
   const source = scopedSource();
   const { router, queryClient } = createRouterFor(source, "/quotas/resets", "tz=UTC");

@@ -122,6 +122,7 @@ export interface QuotaReset extends QuotaSeriesIdentity {
   after_remaining_percent: number | null;
   before_resets_at: string | null;
   after_resets_at: string | null;
+  first_consumption?: { sampled_at: string; resets_at: string | null } | null;
 }
 
 export interface QuotaHistoryResponse extends QuotaResetsResponse {
