@@ -408,6 +408,28 @@ function AccountHistory({
   );
 }
 
+function deadlineEvidence(reset: QuotaReset, time: (value: string | null) => string) {
+  if (reset.kind !== "mid_cycle_reset" || (reset.source !== "agy" && reset.source !== "codex")) {
+    return null;
+  }
+  const first = reset.first_consumption;
+  const deadline = first ? first.resets_at : reset.after_resets_at;
+  if (!reset.before_resets_at || !deadline) {
+    return "Deadline unavailable";
+  }
+  const shift = Date.parse(deadline) - Date.parse(reset.before_resets_at);
+  const change =
+    shift === 0 ? "Same deadline" : shift > 0 ? "Deadline moved later" : "Deadline moved earlier";
+  if (first) {
+    return (
+      <span title={`First observed use · ${time(first.sampled_at)}`}>
+        {change} at first use{shift !== 0 && ` · ${time(deadline)}`}
+      </span>
+    );
+  }
+  return first === null ? `${change} · awaiting use` : change;
+}
+
 export function ResetHistory({
   resets,
   timezone,
@@ -466,6 +488,7 @@ export function ResetHistory({
         >
           {resets.map((reset) => {
             const key = seriesKey(reset);
+            const evidence = deadlineEvidence(reset, time);
             return (
               <tr key={`${key}:${reset.detected_at}:${reset.kind}`} className={TABLE_ROW}>
                 <td className={TIME_CELL}>
@@ -513,6 +536,9 @@ export function ResetHistory({
                   <span className="text-muted-foreground">{time(reset.before_resets_at)}</span>
                   <span className="mx-1 text-starlight-gold/60">→</span>
                   <span className="text-starlight-parchment/90">{time(reset.after_resets_at)}</span>
+                  {evidence && (
+                    <span className="block text-xs text-muted-foreground">{evidence}</span>
+                  )}
                 </td>
               </tr>
             );
